@@ -1,7 +1,7 @@
 {
- "asof": "2026-11-23",
- "generated": "2026-11-24T13:31:12.740278",
- "git_sha": "0868dd9",
+ "asof": "2026-11-27",
+ "generated": "2026-11-30T17:55:31.714993",
+ "git_sha": "b43cfba",
  "model": {
   "name": "AD50_full",
   "core": 0.5,
@@ -15,34 +15,34 @@
  "live_effect": "shadow \u2014 no live/paper config reads this file (adoption rule not met; see docs/PHASE9_IMPROVE.md)",
  "mode": "fallback_b50",
  "drift": {
-  "act_126": -0.05496955862370266,
-  "ic_ew": -0.06033282755501093,
-  "b50_vs_spy_252": 0.14447267082524945
+  "act_126": -0.018311819758110894,
+  "ic_ew": -0.06514330484245678,
+  "b50_vs_spy_252": 0.10055189953001974
  },
  "sleeve_exposure": 1.0,
  "picks_adaptive_model": [
   "SNDK",
   "APA",
-  "LYB",
   "VLO",
   "MPC",
-  "PSX"
+  "PSX",
+  "LYB"
  ],
  "picks_b50": [
   "SNDK",
   "APA",
-  "LYB",
   "VLO",
   "MPC",
-  "PSX"
+  "PSX",
+  "LYB"
  ],
  "targets": {
   "SNDK": 0.08333333333333333,
   "APA": 0.08333333333333333,
-  "LYB": 0.08333333333333333,
   "VLO": 0.08333333333333333,
   "MPC": 0.08333333333333333,
   "PSX": 0.08333333333333333,
+  "LYB": 0.08333333333333333,
   "SPY": 0.5
  },
  "ic_weights_latest": {
@@ -51,15 +51,15 @@
   "nobs": 252,
   "ic": {
    "mom": 0.02814,
-   "vq": 0.03011,
+   "vq": 0.03007,
    "mom6": -0.00049,
    "lowvol": -0.03093,
    "beta": -0.01273,
    "rev": 0.0131
   },
   "w": {
-   "mom": 0.4472,
-   "vq": 0.461,
+   "mom": 0.4473,
+   "vq": 0.4608,
    "mom6": 0.0,
    "lowvol": 0.0,
    "beta": 0.0,
@@ -77,16 +77,16 @@
   },
   "cv": null,
   "importance": {
-   "mom": 1241,
-   "mom6": 1155,
-   "rev": 852,
-   "srev5": 454,
-   "lowvol": 1029,
+   "mom": 1247,
+   "mom6": 1170,
+   "rev": 868,
+   "srev5": 443,
+   "lowvol": 966,
    "beta": 1300,
-   "vq": 1154,
-   "vq_bm": 1571,
-   "vq_ep": 1486,
-   "vq_roe": 1758
+   "vq": 1239,
+   "vq_bm": 1560,
+   "vq_ep": 1528,
+   "vq_roe": 1679
   }
  }
 }
