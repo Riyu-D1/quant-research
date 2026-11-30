@@ -39,6 +39,8 @@ on:
         type: choice
         options: [run, refresh_snapshot, refresh_qv50]
         default: run
+  repository_dispatch:
+    types: [paper-tick]
   # Phase-8 enablement: the DAILY paper runs are on (orders + reconcile).
   # Weekly/monthly auxiliaries stay off — enable them the same way.
   #
@@ -51,8 +53,9 @@ on:
   #     runs trade now; out-of-session runs queue DAY orders for the
   #     next open (Alpaca holds them); reruns dedupe on the TARGET
   #     session + client_order_id — see scripts/paper_trade.py
-  #   - a session that ends with zero orders AND an off-target book
-  #     fails the run loudly (error row + red X)
+  #   - a session that ends with zero orders AND an off-target book is
+  #     a loud failure only when no recovery orders go out; queued
+  #     next-open recovery orders make it a warning instead
   schedule:
     - cron: "10 8 * * 1-5"   # ORDERS pre-open 03:10 ET — queued orders
     - cron: "0 15 * * 1-5"   # ORDERS 10:00-11:00 ET year-round (past open+15m)
@@ -114,6 +117,13 @@ permissions:
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+# A cron backup and the external paper-tick ping can land together. Serialize
+# same-ref runs; the queued rerun then dedupes on the target session instead
+# of double-submitting.
+concurrency:
+  group: paper-trade-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   mock_day:
     name: mocked full day (CI, no keys)
@@ -148,6 +158,7 @@ jobs:
     # backup slot must fire this job (idempotency makes reruns no-ops)
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.job != 'refresh_snapshot' && inputs.job != 'refresh_qv50')
+      || github.event_name == 'repository_dispatch'
       || (github.event_name == 'schedule'
           && (github.event.schedule == '10 8 * * 1-5'
               || github.event.schedule == '0 15 * * 1-5'
@@ -219,6 +230,7 @@ jobs:
     # Independent job: a QV50 failure can never block or cancel B50.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.job != 'refresh_snapshot' && inputs.job != 'refresh_qv50')
+      || github.event_name == 'repository_dispatch'
       || (github.event_name == 'schedule'
           && (github.event.schedule == '10 8 * * 1-5'
               || github.event.schedule == '0 15 * * 1-5'

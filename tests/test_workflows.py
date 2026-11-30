@@ -106,3 +106,22 @@ def test_qv50_paper_job_is_independent_and_uses_separate_paper_keys():
     assert qv["rebalance_band"] == 0.02
     assert qv["risk"]["max_position_weight"] == 0.2
     assert qv["membership_csv"] == "results/phase11/sp500_membership.csv"
+
+
+def test_paper_tick_dispatch_uses_paper_slots_and_is_serialized():
+    """The external paper-tick ping enters the same orders/reconcile jobs
+    as the cron slots; overlapping same-ref runs serialize so the second
+    trigger reaches the bot's target-session dedupe instead of racing it."""
+    wf = yaml.safe_load((WF / "paper_trade.yml").read_text())
+    on = wf.get("on", wf.get(True))       # PyYAML reads bare `on` as True
+    assert "workflow_dispatch" in on
+    assert "schedule" in on
+    assert on["repository_dispatch"]["types"] == ["paper-tick"]
+    assert wf["concurrency"]["cancel-in-progress"] is False
+    assert "paper-trade-" in wf["concurrency"]["group"]
+    for name in ("run", "run_qv50"):
+        cond = str(wf["jobs"][name]["if"])
+        assert "github.event_name == 'repository_dispatch'" in cond
+        assert "github.event_name == 'schedule'" in cond
+        assert "github.event_name == 'workflow_dispatch'" in cond
+        assert "client_payload" not in cond
