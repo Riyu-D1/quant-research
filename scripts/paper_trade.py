@@ -46,8 +46,9 @@ disk.
 
 Missed-session alarm: if the last ended trading day got zero orders AND
 the book is off its targets by more than the rebalance band, the run
-writes an `error` row (once per session) and exits 1 — a skipped day can
-never hide behind a green checkmark again.
+writes an `error` row (once per session). It exits 1 only when zero
+recovery orders were submitted or queued; when next-open orders go out
+the incident is logged as a warning instead of a false failure.
 
 Failure contract: any crash -> a `error` entry in the journal (best
 effort) AND exit code 1 (workflow fails loudly).
@@ -1212,13 +1213,17 @@ def run_day(args) -> None:
     # -- missed-session alarm ---------------------------------------------------
     # If the trading day that just ended got zero orders AND the book is
     # off its target map by more than the band, that day was silently
-    # skipped — write an error row (deduped per session) and fail the run
-    # so a green checkmark can never hide a no-trade day again. Audited
-    # only once the session has closed (mode=closed covers post-close,
-    # weekend, holiday and pre-open runs — all see the last ended
-    # session). The flag fires only on the FIRST detecting run; reruns
-    # see the error row and stay green.
+    # skipped — write an error row (deduped per session). The run fails
+    # only when this run also leaves zero orders submitted or queued for
+    # the next open; if recovery orders go out, the incident is a warning.
+    # Audited only once the session has closed (mode=closed covers
+    # post-close, weekend, holiday and pre-open runs — all see the last
+    # ended session). The flag fires only on the FIRST detecting run;
+    # reruns see the error row and stay green.
     missed = None
+    missed_day = None
+    missed_reported = False
+    missed_fatal = False
     if mode == "closed":
         ended = last_closed_session(broker, now)
         if ended is not None and not orders_for_session(broker, ended):
@@ -1229,25 +1234,39 @@ def run_day(args) -> None:
                 flagged = hasattr(journal, "day_logged") and \
                     journal.day_logged(ended, "error")
                 if not flagged:
+                    missed_day = ended
                     missed = (f"missed session {ended.date()}: zero "
-                          f"orders submitted and book off target "
-                          f"({why_off})")
-                    log(f"MISSED {missed}")
-                    rec["gates"]["missed_session"] = missed
-                    ctx["summary"] += f" | MISSED {missed}"
-                    try:
-                        journal.log_error(ended, missed, ctx)
-                    except Exception as e:  # noqa: BLE001
-                        log(f"missed-day error row failed: {e}")
+                              f"orders submitted and book off target "
+                              f"({why_off})")
+
+    def finish_missed(recovery_orders: bool) -> None:
+        """Report the missed session once recovery is known."""
+        nonlocal missed_reported, missed_fatal
+        if missed is None or missed_reported:
+            return
+        missed_reported = True
+        recovery = f"queued for {target.date()}" if recovery_orders \
+            else "zero orders submitted or queued"
+        msg = f"{missed} — {recovery}"
+        rec["gates"]["missed_session"] = msg
+        ctx["summary"] += f" | MISSED {msg}"
+        if recovery_orders:
+            print(f"::warning::MISSED {msg}", flush=True)
+        else:
+            log(f"MISSED {msg}")
+            missed_fatal = True
+        try:
+            journal.log_error(missed_day, msg, ctx)
+        except Exception as e:  # noqa: BLE001
+            log(f"missed-day error row failed: {e}")
 
     if already:
         log(f"{len(already)} order(s) already for session "
             f"{target.date()} — idempotent skip (no new orders)")
+        finish_missed(True)
         if not journaled:
             journal.log_day_summary(day, ctx)
         _write_rec(rec, args, day)
-        if missed:
-            sys.exit(missed)
         return
     if mode == "hold":
         ctx["summary"] += f" | no orders: {win_note}"
@@ -1296,9 +1315,12 @@ def run_day(args) -> None:
         ctx["summary"] += " | ABORT: sanity checks failed — no orders"
         journal.log_error(day, "sanity abort: " + "; ".join(
             gate["notes"]) or "see checks", ctx)
+        finish_missed(False)
         if not journaled:
             journal.log_day_summary(day, ctx)
         _write_rec(rec, args, day)
+        if missed_fatal:
+            sys.exit(rec["gates"]["missed_session"])
         return
 
     # -- PDT: same-day open+close of one symbol is impossible ------------------------
@@ -1410,6 +1432,7 @@ def run_day(args) -> None:
                                       "config": cfg["_path"]}, indent=1))
 
     # -- journal + dump ----------------------------------------------------------------
+    finish_missed(bool(filled))
     journal.log_day_summary(day, ctx)
     rec["orders_filled"] = len(filled)
     rec["skipped"] = skipped
@@ -1425,10 +1448,8 @@ def run_day(args) -> None:
                                    indent=1, default=str))
         log(f"dry-run journal -> {path}")
     log(f"done: {len(filled)} order(s), picks {want}, {banner}")
-    if missed:
-        # next-session orders are queued (recovery is in), but the
-        # session that ended unserved still fails the run loudly
-        sys.exit(missed)
+    if missed_fatal:
+        sys.exit(rec["gates"]["missed_session"])
 
 
 def _write_rec(rec: dict, args, day: pd.Timestamp) -> None:

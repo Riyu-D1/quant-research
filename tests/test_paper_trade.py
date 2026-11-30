@@ -874,21 +874,77 @@ def test_weekend_and_holiday_queue_targets(tmp_path):
                for o in b.orders)
 
 
-def test_missed_session_fails_loudly(tmp_path):
-    """Friday ended with zero orders and the book is off target — the
-    Saturday run writes an error row for Friday and exits 1, while still
-    queuing Monday's orders (recovery isn't blocked by the alarm)."""
+def test_dispatch_slot_times_select_session_from_current_time():
+    """repository_dispatch carries no cron name: pre-open, in-session and
+    post-close pings all select their order slot from the current time,
+    exactly like the schedule trigger."""
+    broker = PT.FakeBroker()
+    broker.clock_ret = {"is_open": False}
+    mode, target, _ = PT.order_session(
+        broker, pd.Timestamp("2026-06-22T08:10:00Z"), {})
+    assert (mode, target) == ("closed", MON)
+
+    broker.clock_ret = {"is_open": True}
+    mode, target, _ = PT.order_session(
+        broker, pd.Timestamp("2026-06-22T15:00:00Z"), {})
+    assert (mode, target) == ("open", MON)
+
+    broker.clock_ret = {"is_open": False}
+    mode, target, _ = PT.order_session(
+        broker, pd.Timestamp("2026-06-22T22:00:00Z"), {})
+    assert (mode, target) == ("closed", pd.Timestamp("2026-06-23"))
+
+
+def test_two_triggers_same_preopen_slot_dedupe(tmp_path):
+    """A cron and a paper-tick dispatch landing in the same slot may both
+    run after concurrency serialization, but orders go out only once."""
+    fx, state, cfg = friday_book(tmp_path)
+    broker, journal = PT.FakeBroker(), PT.FakeJournal()
+    broker.acct = {"cash": str(EQUITY), "portfolio_value": str(EQUITY)}
+    broker.api_orders = [friday_fill()]
+    broker.now = pd.Timestamp("2026-06-22T08:10:00Z")
+    run_bot(cfg, fx, state, FRI, broker, journal)
+    n = len(broker.orders)
+    assert n > 0
+    assert all(o["day"] == MON for o in broker.orders)
+
+    # the second trigger is a fresh runner: only Alpaca's order list and
+    # the journal survive, exactly as in production
+    second = PT.FakeBroker()
+    second.acct = {"cash": str(EQUITY), "portfolio_value": str(EQUITY)}
+    second.now = broker.now
+    second.api_orders = [friday_fill()] + [
+        {"symbol": o["sym"], "side": o["side"], "status": "open",
+         "submitted_at": "2026-06-22T08:10:00Z",
+         "client_order_id": o["client_order_id"]}
+        for o in broker.orders]
+    run_bot(cfg, fx, state, FRI, second, journal)
+    assert second.orders == []
+    assert sum(p["entry_type"] == "day-summary"
+               for p in journal.pages) == 1
+
+
+def test_missed_session_with_queued_orders_warns_not_fails(
+        tmp_path, capsys):
+    """Friday ended with zero orders and the book is off target, but the
+    Saturday run queues Monday's recovery orders — the missed session is
+    a warning, not a false workflow failure."""
     fx, state, cfg = friday_book(tmp_path)
     broker, journal = PT.FakeBroker(), PT.FakeJournal()
     broker.acct = {"cash": str(EQUITY), "portfolio_value": str(EQUITY)}
     broker.now = SAT
-    with pytest.raises(SystemExit) as e:
-        run_bot(cfg, fx, state, FRI, broker, journal)
-    assert "missed session 2026-06-19" in str(e.value.code)
+    run_bot(cfg, fx, state, FRI, broker, journal)
+    out = capsys.readouterr().out
+    assert "::warning::MISSED missed session 2026-06-19" in out
+    assert "queued for 2026-06-22" in out
     errs = [p for p in journal.pages if p["entry_type"] == "error"]
     assert len(errs) == 1 and errs[0]["date"] == FRI
+    assert "queued for 2026-06-22" in errs[0]["message"]
     assert broker.orders                     # Monday orders still queued
     assert all(o["day"] == MON for o in broker.orders)
+    rec = json.loads((REPO / "results/paper_run" / f"{FRI}.json")
+                     .read_text())
+    assert "queued for 2026-06-22" in rec["gates"]["missed_session"]
 
     # rerun Sunday: the flag is deduped — row exists, exit is green,
     # and the queued orders make the run a clean no-op
@@ -897,6 +953,24 @@ def test_missed_session_fails_loudly(tmp_path):
     run_bot(cfg, fx, state, FRI, broker, journal)
     assert len(broker.orders) == n_orders
     assert sum(p["entry_type"] == "error" for p in journal.pages) == 1
+
+
+def test_missed_session_with_zero_orders_fails(tmp_path):
+    """The alarm still exits 1 when the ended session was missed and this
+    recovery run itself submits or queues zero orders."""
+    fx, state, _ = friday_book(tmp_path)
+    cfg = core_cfg(tmp_path, book_size="account_equity",
+                   risk={"max_orders": 0})
+    broker, journal = PT.FakeBroker(), PT.FakeJournal()
+    broker.acct = {"cash": str(EQUITY), "portfolio_value": str(EQUITY)}
+    broker.now = SAT
+    with pytest.raises(SystemExit) as e:
+        run_bot(cfg, fx, state, FRI, broker, journal)
+    assert "missed session 2026-06-19" in str(e.value.code)
+    assert "zero orders submitted or queued" in str(e.value.code)
+    assert not broker.orders
+    errs = [p for p in journal.pages if p["entry_type"] == "error"]
+    assert len(errs) == 1 and errs[0]["date"] == FRI
 
 
 def test_served_session_not_flagged(tmp_path):

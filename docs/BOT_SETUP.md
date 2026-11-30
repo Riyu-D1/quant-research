@@ -2,11 +2,12 @@
 
 `scripts/paper_trade.py` runs one trading day end-to-end on an **Alpaca
 paper account** and journals every decision to a Notion "Trade Journal"
-database. It runs on the daily cron (`paper_trade.yml`: orders 15:00 UTC,
-reconciliation 22:00 UTC, Mon–Fri — each with off-the-hour backup slots,
-since GitHub schedules can lag or drop) and can also be armed manually
-with `workflow_dispatch`. GitHub schedules only fire from the default branch
-(`master`), so the cron goes live when the phase-8 branch merges.
+database. It runs on the daily cron plus the external `paper-tick`
+repository-dispatch pings (`paper_trade.yml`: orders 08:10 UTC pre-open
+plus 15:00–19:05 UTC in-session backups, reconciliation 22:00–23:30 UTC,
+Mon–Fri; see `docs/SCHEDULER.md`). It can also be armed manually with
+`workflow_dispatch`. GitHub schedules and repository dispatches fire from
+the default branch (`master`).
 
 **Book shape (Phase 8):** the config pins a `core:`/`sleeve:` schema —
 a fixed % of the book in an SPY core plus a signal sleeve of up to 8
@@ -90,8 +91,9 @@ default when the key is absent.
      orders; notional/fractional can't use it). Never extended hours;
    - **missed-session alarm** — if the trading day that just ended got
      zero orders AND the book is off its targets by more than the band,
-     the run writes an `error` row (once per session) and exits 1 — a
-     skipped day can never hide behind a green checkmark;
+     the run writes an `error` row (once per session). It exits 1 only
+     when zero recovery orders were submitted or queued; when next-open
+     orders go out, it logs a warning and records the queued target date;
    - **idempotency** — if orders already exist for the TARGET session
      (queued `qr-<session>-` ids or anything submitted inside it) the
      run is a no-op; plus every order carries a deterministic
