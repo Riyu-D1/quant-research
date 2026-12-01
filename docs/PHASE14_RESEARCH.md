@@ -182,3 +182,73 @@ The plan follows this ranking: every direction is predeclared in
 `configs/experiments/phase14.yaml` before any book is scored, the main
 record is a strict nested walk-forward on the S&P 500 (as in phase 13),
 and the midcap cross-section is sealed and scored once at the end.
+
+---
+
+## Declaration (committed before any phase-14 book was scored)
+
+- **Evaluation spec:** `configs/experiments/phase14.yaml`,
+  sha256 `fdf5a61fd694475b126b3bf77f0ea8aa58ba9755245f8a8597a012e88153c8ff`.
+  Anything that changes this file after this commit is an amendment and
+  will be stated as one here.
+- **Main record: a strict nested walk-forward on the S&P 500** (point in
+  time), 2017-01-03 to 2026-11-23, calendar-year episodes, outer test
+  years 2019-2026, the same selection rule as phase 13 (best training
+  Sharpe among books whose training drawdown is no worse than QV50p's
+  minus 1 pt). Every year here was seen by phases 8-13, so this controls
+  phase-14 selection only.
+- **A genuinely unseen cross-section, sealed: the S&P 400.** No phase
+  8-13 run ever scored a midcap. Membership is rebuilt point in time from
+  the last Wikipedia revision of each week (complete 400-row tables back
+  to 2015; a flip must hold 2 weeks; a name is never a member before the
+  first snapshot that lists it). Bars come from Alpaca SIP, which keeps
+  delisted names from 2016 (phase 11 found 13 of 13 post-2016 S&P 500
+  exits). The sealed books (S&P 400 alone with an IJH core, and S&P 500 +
+  400 with a SPY core) use recipes fixed by the main record and are
+  scored **once**, after it. They share the same years, so they are out
+  of sample in the cross-section, not in time.
+  - The S&P 600 is left out: Wikipedia's table starts only in 2018-08,
+    and there is no free point-in-time Russell list.
+  - Survivorship risk that remains: midcaps that left before 2026 need a
+    CIK to get SEC facts (matched by the repo's CIK map, SEC's ticker
+    file with a name check, then a unique exact name in SEC's
+    cik-lookup-data). Coverage is reported for leavers separately; any
+    leaver without facts can still be picked by price-only books.
+- **Candidates (20 books × 10 years = 200 trials; n goes from 1,439 to
+  1,639; the sealed books add 10 each):**
+
+  | lever (brief) | books |
+  |---|---|
+  | references | A_spy; QV50p (the honest bar, also the fallback) |
+  | C ML ranking | LIN50 (signed rank-average of 16 features, the baseline ML must beat), ML_GBM50 (LightGBM, 22 PIT features, 21-day label, refit monthly, purged + 5-day embargo), ML_ENS50 (GBM + a 32-16 MLP refit yearly) |
+  | F execution | ML_GBM50b, G_COMBO50b (hold buffer: keep a name while it ranks in the top 40) |
+  | J continuous learning | ML_GBM50f (monthly drift check: trailing-year OOS rank IC ≤ 0, or the ML paper book trails QV50p's by more than 5 pt → QV50p's ranking that month) |
+  | I hybrid | HY_VETO50 (QV50p minus names in the bottom third of the GBM rank) |
+  | G short horizon (daily) | ML_D50 (GBM, 5-day label), G_STR50 (sector-relative 1-week reversal), G_ON50 (5-day overnight return), G_EAR50 (earnings-reaction drift from 8-K Item 2.02 acceptance times), G_VOL50 (volume shock), G_COMBO50 |
+  | A + B breadth, cross-asset | XA_DM (top-3 of 26 ETFs by 12-month return, absolute filter vs BIL), XA_GTAA (1/N of the 26 above their 10-month SMA), MIX_QVXA (QV50p + XA_DM sub-accounts) |
+  | D adaptive | AD_OOS (QV50p, ML_GBM50, XA_DM, G_COMBO50 re-weighted monthly by trailing OOS Sharpe), EQB (the same four at 1/N) |
+
+  Every stock sleeve is 50% SPY + 20 equal-weight PIT members, re-ranked
+  daily, trading at the next open inside the 2% band, so a book's only
+  difference from QV50p is its ranking signal.
+- **Costs:** half-spread by that day's dollar volume (1 bp ≥ $1 bn up to
+  20 bps < $1 m) + 5 bps slippage per side, so smaller names pay more.
+  Every book is also reported at 2× costs and with its turnover.
+- **Market cap:** every cap and price ratio uses the phase-13 point-in-time
+  cap; `cap_guard` asserts it on every run and
+  `tests/test_phase14.py::test_cap_guard_fails_when_caps_use_adjusted_closes`
+  fails if adjusted closes are used.
+- **Promotion:** the final pick must beat QV50p and SPY on Sharpe and CAGR
+  on the walk-forward record and on the full sample, have an MDD no worse
+  than QV50p's minus 1 pt and a DSR above max(0.46, QV50p's) at the final
+  n; ML picks must also beat LIN50, AD_OOS must beat EQB, and a stock
+  pick must also beat QV-on-midcaps and IJH on the sealed S&P 400.
+  Separately, the breadth primary (the pick's recipe on the S&P 500 +
+  400) can be promoted on the same bars. A winner gets
+  `configs/candidates/<name>.yaml` with `validated: false`.
+- **LLM (levers E, H, I):** OLMo 2 7B Instruct (Ai2, released 2024-11-26,
+  open data, stated cutoff December 2023). Only 8-Ks accepted from
+  2025-01-02 can be scored, which no version of the model can have seen.
+  This needs a GPU, so it is a Kaggle notebook for Riyansh
+  (`notebooks/phase14_llm_kaggle.ipynb`) and is scored once afterwards by
+  `[p14:llm]`. It is not part of the main record.

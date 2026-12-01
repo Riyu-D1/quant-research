@@ -1,0 +1,285 @@
+# Phase 14 — deep research for a real, tradeable edge.
+# PREDECLARED. Committed before any phase-14 book is scored; its sha256 is
+# written into docs/PHASE14_RESEARCH.md in the same commit. Any later change
+# is an amendment and is stated as one in the doc.
+#
+# Research ranking behind the candidate list: docs/PHASE14_RESEARCH.md,
+# "How the top models work" (committed first, d23b8cc).
+#
+# Records
+#   1. MAIN: strict nested walk-forward on the S&P 500 PIT universe,
+#      2017-01-03 .. 2026-11-23, calendar-year episodes (each book starts
+#      flat on the first trading day of the year). Outer test years
+#      2019..2026; each fold picks one book from the pool with the rule in
+#      `nested_wf`, using only earlier years. Caveat as in phase 13: every
+#      year was seen by phases 8-13, so this controls phase-14 selection,
+#      not design knowledge carried over.
+#   2. SEALED: the S&P 400 midcap cross-section (PIT, from weekly Wikipedia
+#      snapshots), never scored by phases 8-13. Fixed books, built with the
+#      recipes chosen on record 1, scored ONCE after record 1 (`sealed`).
+#      Same years, so it is out of sample in the cross-section only.
+#   3. LLM (optional, needs Riyansh's Kaggle run): 8-K text scored by an open
+#      model released before the window starts; scored ONCE (`llm`).
+#
+# Honesty protocol (as phases 11-13)
+#   * One simulator: the phase-8 micro sim (~$100k paper book, next-open
+#     fills, 2% band, $1 floor, 20% single-stock cap, delist liquidation).
+#     Long only, cash account, no leverage, no shorting; idle cash is BIL.
+#   * Costs per side = half-spread by that day's dollar volume (1 bp >= $1bn,
+#     2 >= $100m, 5 >= $10m, 10 >= $1m, else 20) + 5 bps slippage. Smaller
+#     names pay more through the buckets. Alpaca charges no commission.
+#     Reported, not a trial: every book at 2x costs (daily return minus one
+#     more day's paid cost) and its turnover.
+#   * PIT: a stock is pickable on signal day d only if it is a member on d
+#     (asserted for every sleeve); SEC facts visible only when filed < d;
+#     8-K news visible from its acceptance time (after 16:00 ET -> next
+#     session); ML labels purged + embargoed.
+#   * Market cap and every price-based ratio (EBIT/TEV, B/M, E/P, size) use
+#     the phase-13 PIT cap: split-adjusted dei shares x raw close x K
+#     (xsfeat.pit_cap). The adjusted close is never multiplied by shares;
+#     the run asserts it (tests/test_phase14.py checks the builder).
+#   * Trials: n = 1,439 (end of phase 13) + every phase-14 book x episode
+#     scored, references included; sealed and LLM books add theirs when
+#     scored. DSR with the trial-Sharpe dispersion frozen to the phase-10 +
+#     phase-11 dev candidates (phase-12 convention), so many similar variants
+#     cannot lower the hurdle.
+#   * Paper only. Nothing here writes configs/paper_signal.yaml,
+#     live_signal.yaml, qv50_paper.yaml, scripts/paper_trade.py or
+#     .github/workflows/paper_trade.yml. A winner gets
+#     configs/candidates/<name>.yaml with validated: false and nothing reads it.
+
+provider: data/qlib/us_alpaca                     # phase11-inputs: S&P 500 PIT dump, 2016-01 .. 2026-11-23
+provider_mid: data/qlib/us_mid                    # phase14-inputs: S&P 400 names not in the S&P 500 dump
+etf_bars: data/etf/etf_bars.parquet               # phase11-inputs (phase-10 ETF list)
+etf_bars_p14: data/etf/etf_bars_p14.parquet       # phase14-inputs (wider ETF list below)
+fundamentals: data/events/fundamentals.parquet    # phase-11 SEC pull (S&P 500)
+fundamentals_p13: data/events/fundamentals_p13.parquet
+shares: data/events/shares_out.parquet
+cik_map: data/events/cik_map.parquet
+fund_mid: data/events/fund_mid.parquet            # phase-14 SEC pull (S&P 400), VQ + QV groups
+fund_mid_p13: data/events/fund_mid_p13.parquet    # phase-14 SEC pull (S&P 400), phase-13 groups
+shares_mid: data/events/shares_mid.parquet
+filings_8k: data/events/filings_8k.parquet        # 8-K rows (items, acceptance time), S&P 500 + 400
+sector_map: configs/benchmarks/assets/sp500_sector_map.csv
+sector_pit: results/phase12/sector_map_pit.csv
+membership_csv: results/phase11/sp500_membership.csv
+membership_mid_csv: results/phase14/sp400_membership.csv
+sectors_mid_csv: results/phase14/sp400_sectors.csv
+ciks_csv: results/phase14/ciks.csv
+
+costs: {flat_bps: 5.0, spread: liquidity_buckets}
+cost_stress: 2.0
+fill: next_open
+delist_liquidate: true
+rebalance_band: 0.02
+min_order_usd: 1.0
+max_stock_weight: 0.20
+core_symbol: SPY
+cash_symbol: BIL
+books:
+  paper: {cash_gbp: 78740.16, gbpusd: 1.27}   # ~$100k — the paper account
+
+data_start: "2016-01-01"
+sample_end: "2026-11-23"
+dev_start_year: 2017
+prior_trials: 1439            # max n_trials in results/holdout_log.jsonl after phase 13
+factors:                      # Ken French FF5 + MOM daily, refreshed in the data stage (free, no key)
+  ff5: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_5_Factors_2x3_daily_CSV.zip
+  mom: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Momentum_Factor_daily_CSV.zip
+  out: results/phase14/ff_daily.csv
+  nw_lags: 5
+
+# Phase-13 committed results that must reproduce exactly (same code path):
+reproduce: {file: results/phase13/dev.json, books: [A_spy, QV50p], tol: 1.0e-6}
+
+split_index: {jump: 1.25, max_den: 4, tol: 0.01}
+sec_p13:
+  groups:
+    cfo: [NetCashProvidedByUsedInOperatingActivities,
+          NetCashProvidedByUsedInOperatingActivitiesContinuingOperations]
+    rev: [RevenueFromContractWithCustomerExcludingAssessedTax, Revenues, SalesRevenueNet]
+    ca: [AssetsCurrent]
+    cl: [LiabilitiesCurrent]
+qvx: {fscore_min: 6, ni_vol: {quarters: 12, min: 8}, lag: 252}
+
+# Midcap universe (sealed record). Weekly snapshots = the last revision on
+# or before each Friday; tables outside size_ok are skipped (vandalism,
+# half-edited tables); a flip must hold `persist` consecutive snapshots.
+mid_universe:
+  wiki_title: "List of S&P 400 companies"
+  from: "2015-12-01"
+  persist: 2
+  size_ok: [380, 420]
+
+# Extra ETFs (Alpaca daily bars, adjustment=all, existing paper data keys).
+etfs_p14: [QQQ, IWM, IJH, IJR, EWJ, VGK, LQD, HYG, TIP, EMB, SLV]
+# Lever B universe: 26 liquid ETFs across US size/style, regions, rates,
+# credit, inflation, metals, commodities, real estate and the 9 SPDR sectors.
+wide: [SPY, QQQ, IWM, EFA, EEM, EWJ, VGK, TLT, IEF, LQD, HYG, TIP, EMB, GLD, SLV,
+       DBC, VNQ, XLB, XLE, XLF, XLI, XLK, XLP, XLU, XLV, XLY]
+est: {vol_win: 63, cov_win: 252, mom_long: 252, mom_skip: 21, trend_horizons: [21, 63, 252],
+      sma_days: 210, target_vol: 0.10}
+
+# Point-in-time features (days x symbols, known at the signal close).
+# sign: +1 / -1 = used by the linear baseline LIN with that direction
+# (literature sign), 0 = ML input only.
+features:
+  mom12_1:  {sign: 1}    # close t-21 / close t-252 - 1          (Jegadeesh & Titman 1993)
+  mom6_1:   {sign: 0}    # close t-21 / close t-126 - 1
+  rev21:    {sign: 1}    # -(21-day return)                      (Jegadeesh 1990)
+  rev5:     {sign: 0}    # -(5-day return)
+  vol63:    {sign: -1}   # 63-day daily return std               (Ang et al. 2006)
+  beta252:  {sign: 0}    # 252-day beta vs SPY
+  max21:    {sign: -1}   # mean of the 5 largest daily returns, 21 days (Bali et al. 2011)
+  hi52:     {sign: 1}    # close / 252-day high                  (George & Hwang 2004)
+  on21:     {sign: 0}    # sum log(open/prev close), 21 days     (Lou, Polk & Skouras 2019)
+  id21:     {sign: 0}    # sum log(close/open), 21 days
+  dvol:     {sign: 1}    # log(5-day / 63-day mean dollar volume) (Gervais et al. 2001)
+  size:     {sign: -1}   # log PIT market cap
+  turn:     {sign: 0}    # log(63-day mean dollar volume / PIT cap)
+  ebit_tev: {sign: 1}    # EBIT TTM / (PIT cap + LT debt - cash)  (QV value leg)
+  bm:       {sign: 1}    # book / PIT cap
+  ep:       {sign: 1}    # NI TTM / PIT cap
+  gpa:      {sign: 1}    # gross profit TTM / assets             (Novy-Marx 2013)
+  roa:      {sign: 1}    # NI TTM / assets
+  fscore:   {sign: 1}    # Piotroski share (phase-13 quality legs)
+  accruals: {sign: -1}   # (NI - CFO) / assets                   (Sloan 1996)
+  issuance: {sign: -1}   # log split-adjusted share change, 252 days (Pontiff & Woodgate 2008)
+  ear:      {sign: 1}    # 8-K Item 2.02 announcement return, <= 63 days old (Brandt et al. 2008)
+# Short-horizon features (lever G; also inputs of the daily ML model).
+short:
+  srev5:    {sign: 1}    # -(5-day return minus its GICS sector's median)  (Da, Liu & Schaumburg 2014)
+  on5:      {sign: 1}    # sum log(open/prev close), 5 days      (Aboody et al. 2018)
+g: {ear_max_age: 63, dvol: [5, 63]}
+
+# ML ranking (lever C) and the retrain / drift loop (lever J). No tuning:
+# these settings are fixed here and never changed after scoring.
+ml:
+  horizon: 21                 # label: member rank of open(s+1+21) / open(s+1) - 1
+  sample_every: 5             # a training cross-section every 5th trading day from 2016-01
+  embargo: 5                  # + 5 days beyond the label end (purge + embargo)
+  min_dates: 24               # fewer usable sample days -> the score is LIN's
+  gbm: {params: {objective: regression, learning_rate: 0.05, num_leaves: 15,
+                 min_data_in_leaf: 500, feature_fraction: 0.8, bagging_fraction: 0.8,
+                 bagging_freq: 1, lambda_l2: 1.0, seed: 0, num_threads: 4,
+                 deterministic: true, force_row_wise: true},
+        rounds: 200, refit: monthly}
+  mlp: {hidden: [32, 16], alpha: 0.001, max_iter: 100, seed: 0, refit: yearly}
+  daily: {horizon: 5, sample_every: 2}          # ML_D: same GBM, 5-day label, + short features
+  fallback: {win: 252, ic_floor: 0.0, rel_floor: -0.05, n: 20}   # J: monthly drift check
+  veto: 0.3333333333          # I: QV50p minus names in the bottom third of the GBM rank
+
+# Lever D: sub-accounts re-split on the first trading day of each month.
+# AD_OOS weights each part by max(0, trailing-252d Sharpe vs BIL of its own
+# realised daily returns before that day; < 126 days or all <= 0 -> equal);
+# EQB is the same parts at fixed equal weights (the static blend AD must
+# beat). Re-splitting pays transfer_bps per unit of one-way turnover.
+adaptive: {parts: [QV50p, ML_GBM50, XA_DM, G_COMBO50], win: 252, min_obs: 126, transfer_bps: 10.0}
+
+# Books. kind: hold | sleeve (50% core + n equal-weight PIT members by a
+# composite, re-ranked daily inside the 2% band; keep = hysteresis buffer) |
+# etf (monthly multi-asset rule on `wide`) | mix (episode-start sub-accounts)
+# | adaptive. comp names are built in scripts/phase14_us.py.
+candidates:
+  - {name: A_spy,       kind: hold,   weights: {SPY: 1.0}, ref: true}
+  - {name: QV50p,       kind: sleeve, comp: qvp,   n: 20, core: 0.5}   # the honest bar (phase 13)
+  - {name: LIN50,       kind: sleeve, comp: lin,   n: 20, core: 0.5}   # C baseline: signed rank-average
+  - {name: ML_GBM50,    kind: sleeve, comp: gbm,   n: 20, core: 0.5}   # C: LightGBM, monthly refit
+  - {name: ML_ENS50,    kind: sleeve, comp: ens,   n: 20, core: 0.5}   # C: mean rank of GBM + MLP
+  - {name: ML_GBM50b,   kind: sleeve, comp: gbm,   n: 20, core: 0.5, keep: 40}   # F: buffer
+  - {name: ML_GBM50f,   kind: sleeve, comp: gbmf,  n: 20, core: 0.5}   # J: drift fall-back to QV50p
+  - {name: HY_VETO50,   kind: sleeve, comp: veto,  n: 20, core: 0.5}   # I: GBM vetoes QV50p picks
+  - {name: ML_D50,      kind: sleeve, comp: gbmd,  n: 20, core: 0.5}   # G: daily ML, 5-day label
+  - {name: G_STR50,     kind: sleeve, comp: srev5, n: 20, core: 0.5}   # G: sector-relative reversal
+  - {name: G_ON50,      kind: sleeve, comp: on5,   n: 20, core: 0.5}   # G: overnight momentum
+  - {name: G_EAR50,     kind: sleeve, comp: ear,   n: 20, core: 0.5}   # G: earnings-reaction drift
+  - {name: G_VOL50,     kind: sleeve, comp: dvol,  n: 20, core: 0.5}   # G: volume shock
+  - {name: G_COMBO50,   kind: sleeve, comp: gcombo, n: 20, core: 0.5}  # G: mean rank of the four
+  - {name: G_COMBO50b,  kind: sleeve, comp: gcombo, n: 20, core: 0.5, keep: 40}  # F: buffer
+  - {name: XA_DM,       kind: etf,    rule: dualmom, k: 3}             # B: top-3 12m, abs filter
+  - {name: XA_GTAA,     kind: etf,    rule: gtaa}                      # B: 1/N above 10m SMA
+  - {name: MIX_QVXA,    kind: mix,    parts: {QV50p: 0.5, XA_DM: 0.5}} # B: stock + cross-asset
+  - {name: AD_OOS,      kind: adaptive, mode: oos_sharpe}              # D
+  - {name: EQB,         kind: adaptive, mode: equal}                   # D baseline
+  # 20 books x 10 episodes = 200 trials -> n = 1,639 after the main record.
+
+# Nested walk-forward (selection rule, identical in every fold and once
+# more on all ten years for the final pick):
+#   pool     = every non-ref book;
+#   eligible = training MDD >= QV50p's training MDD - mdd_tol;
+#   pick     = the eligible book with the highest training Sharpe (vs BIL)
+#              on the concatenated training-year daily returns; none -> QV50p.
+nested_wf: {first_test_year: 2019, mdd_tol: 0.01, fallback: QV50p}
+
+# Promotion (decided once, in the sealed stage, at the final n). X = the
+# final pick. X != QV50p and ALL of:
+#   1. nested-WF record (2019-2026) Sharpe and CAGR above both QV50p's and
+#      SPY's over the same days, and its MDD >= QV50p's - mdd_tol;
+#   2. full sample (2017-2026): X's Sharpe and CAGR above QV50p's and SPY's,
+#      MDD >= QV50p's - mdd_tol;
+#   3. X's full-sample DSR > max(0.46, QV50p's DSR);
+#   4. lever baselines, out of sample: an ML book (LIN-relative) must also
+#      beat LIN50, AD_OOS must beat EQB, HY_VETO50 must beat QV50p, each on
+#      both the WF years and the full sample (Sharpe and CAGR);
+#   5. sealed confirmation, if X ranks stocks: X's recipe on the S&P 400
+#      (MID_PICK50) has a higher Sharpe and CAGR than MID_QV50 and IJH.
+# Alpha (FF5 + MOM, Newey-West 5) and its t are reported, not gating.
+# Separately, the breadth primary S900_PICK50 (sealed) is promoted if it
+# beats QV50p and SPY on Sharpe and CAGR over 2017-2026 AND 2019-2026, has
+# MDD >= QV50p's - mdd_tol and DSR > max(0.46, QV50p's) at the final n.
+# validated stays false in every case (validate_dsr is reported only).
+promotion: {mdd_tol: 0.01, min_dsr_floor: 0.46, validate_dsr: 0.95,
+            ml_books: [ML_GBM50, ML_ENS50, ML_GBM50b, ML_GBM50f, ML_D50]}
+
+# Sealed midcap record, scored once after `dev`. "pick recipe" = the final
+# pick's composite and buffer when it is a stock sleeve; otherwise QV50p's.
+# MID_* hold 50% IJH + 20 S&P 400 members; S900_* hold 50% SPY + 20 members
+# of the S&P 500 or S&P 400 on that day. ML books train on their own
+# universe with the settings above. A duplicate recipe is scored once.
+sealed:
+  mid_core: IJH
+  books:
+    - {name: MID_QV50,    universe: mid,  comp: qvp}
+    - {name: MID_LIN50,   universe: mid,  comp: lin}
+    - {name: MID_GBM50,   universe: mid,  comp: gbm}
+    - {name: MID_PICK50,  universe: mid,  comp: pick}
+    - {name: S900_QV50,   universe: s900, comp: qvp}
+    - {name: S900_GBM50,  universe: s900, comp: gbm}
+    - {name: S900_PICK50, universe: s900, comp: pick}      # the breadth primary
+  proxies:
+    - {name: X_IJH, weights: {IJH: 1.0}}
+    - {name: X_IJR, weights: {IJR: 1.0}}
+
+# LLM 8-K agent (levers E, H, I). The model's release date bounds its
+# training data, so only filings accepted after `window[0]` are scored.
+# Text: the 8-K primary document + EX-99.1, first 6,000 characters, with
+# the company's name and ticker replaced by "the Company" (Glasserman & Lin
+# 2023). Output per filing: score in [-1, 1], up to 3 tags, a one-line
+# reason. Books (scored once by `llm`, only on the window):
+#   LLM_AGENT50  50% SPY + up to 20 S&P 500 members with a filing in the last
+#                5 sessions and score > 0, ranked by score (the daily agent's
+#                ranked picks + reasons are written next to the result);
+#   HY_LLMVETO   QV50p's ranking minus names with any score <= -0.5 in the
+#                last 63 sessions (I: must beat QV50p over the window).
+# Window too short for the main rule: reported against QV50p and SPY over
+# the same days; at most "paper shadow", never validated.
+llm:
+  model: allenai/OLMo-2-1124-7B-Instruct
+  model_release: "2024-11-26"
+  window: ["2025-01-02", "2026-11-23"]
+  max_chars: 6000
+  agent: {recent: 5, n: 20}
+  veto: {score: -0.5, days: 63}
+
+proxies:
+  - {name: X_MTUM,  weights: {MTUM: 1.0}}
+  - {name: X_QUAL,  weights: {QUAL: 1.0}}
+  - {name: X_USMV,  weights: {USMV: 1.0}}
+  - {name: X_VLUE,  weights: {VLUE: 1.0}}
+  - {name: X_DBMF,  weights: {DBMF: 1.0}}
+  - {name: X_KMLM,  weights: {KMLM: 1.0}}
+  - {name: X_QMOM,  weights: {QMOM: 1.0}}
+  - {name: X_QVAL,  weights: {QVAL: 1.0}}
+  - {name: X_6040,  weights: {SPY: 0.6, AGG: 0.4}}
+  - {name: X_QQQ,   weights: {QQQ: 1.0}}
+  - {name: X_IJH,   weights: {IJH: 1.0}}
