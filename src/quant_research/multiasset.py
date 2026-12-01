@@ -322,6 +322,19 @@ def crash_exposure(spy: pd.Series, days: pd.DatetimeIndex, sma_n: int,
     return pd.Series(out, index=days)
 
 
+def month_end_trend_off(px: pd.Series, days: pd.DatetimeIndex, months: int) -> pd.Series:
+    """Faber (2007) monthly trend switch: True (risk-off) from a month-end
+    close below the mean of the last `months` month-end closes until the
+    next month-end close. A month-end is a day in `days` whose next day
+    falls in another month (the sample's last day is not one). The state
+    on day t uses closes <= t; the book decided at t fills at t+1's open."""
+    s = px.reindex(days).ffill()
+    nxt = days[1:].to_period("M") != days[:-1].to_period("M")
+    me = s[np.r_[nxt, False]]
+    off = me < me.rolling(months, min_periods=months).mean()
+    return off.astype(float).reindex(days).ffill().fillna(0.0) > 0
+
+
 def cond_vol_exposure(r: pd.Series, win: int, lookback: int, q: float,
                       min_obs: int, step: float) -> pd.Series:
     """Unlevered conditional volatility targeting (Bongaerts, Kang & van
