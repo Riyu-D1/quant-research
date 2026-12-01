@@ -313,7 +313,9 @@ def test_cmd_dev_wiring_end_to_end_on_a_synthetic_sim(tmp_path, monkeypatch):
     monkeypatch.setattr(P13.P11, "score_proxies", lambda spec, core_, eps_: {
         p["name"]: {**fake_run(spec, core_, "A_spy", eps_), "turnover": 0.0} for p in SPEC["proxies"]})
     log = tmp_path / "log.jsonl"
-    log.write_text(P13.LOG_PATH.read_text())
+    lines = P13.LOG_PATH.read_text().splitlines()        # the log as phase 13 saw it (later phases raise the max)
+    first = next(i for i, x in enumerate(lines) if '"phase13_us.yaml"' in x)
+    log.write_text("\n".join(lines[:first] + [x for x in lines[first:] if '"phase13_us.yaml"' in x]) + "\n")
     for mod, attr, val in ((P13, "LOG_PATH", log), (P13.P12, "LOG_PATH", log), (P13, "OUT", tmp_path),
                            (P13, "DEV_OUT", tmp_path / "dev.json"), (P13, "DEV_DAILY", tmp_path / "d.csv"),
                            (P13, "TABLES", tmp_path / "t.md"), (P13, "CAND_DIR", tmp_path / "cand")):
