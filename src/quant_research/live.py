@@ -48,23 +48,20 @@ def to_alpaca(sym: str) -> str:
     return sym.replace("-", ".")
 
 
-def alpaca_bars(key: str, secret: str, symbols: list[str],
-                start: pd.Timestamp, end: pd.Timestamp,
-                timeframe: str = "1Day", feed: str = "iex",
-                pause: float = 0.35, batch: int = 100) -> pd.DataFrame:
-    """Daily closes for `symbols` between start/end -> (symbol, date) frame.
+def _bar_pages(key: str, secret: str, symbols: list[str], start: str,
+               end: str, timeframe: str, feed: str, pause: float,
+               batch: int):
+    """Raw Alpaca bar dicts {symbol: [bars]}, one page at a time.
 
     Paginates the multi-symbol bars endpoint, batching `batch` tickers per
-    request (the endpoint caps the symbol list). Missing rows -> NaN."""
+    request (the endpoint caps the symbol list)."""
     hdr = {"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret}
-    frames = []
     for i in range(0, len(symbols), batch):
         chunk = ",".join(to_alpaca(s) for s in symbols[i:i + batch])
         token = None
         while True:
             params = {"symbols": chunk, "timeframe": timeframe,
-                      "start": start.strftime("%Y-%m-%d"),
-                      "end": end.strftime("%Y-%m-%d"),
+                      "start": start, "end": end,
                       "limit": 10000, "feed": feed,
                       "adjustment": "all", "sort": "asc"}
             if token:
@@ -77,15 +74,27 @@ def alpaca_bars(key: str, secret: str, symbols: list[str],
                                  timeout=60)
             r.raise_for_status()
             d = r.json()
-            bars = d.get("bars", {})
-            rows = [{"symbol": s, "date": b["t"], "close": b["c"]}
-                    for s, bl in bars.items() for b in bl]
-            if rows:
-                frames.append(pd.DataFrame(rows))
+            yield d.get("bars", {})
             token = d.get("next_page_token")
             if not token:
                 break
             time.sleep(pause)
+
+
+def alpaca_bars(key: str, secret: str, symbols: list[str],
+                start: pd.Timestamp, end: pd.Timestamp,
+                timeframe: str = "1Day", feed: str = "iex",
+                pause: float = 0.35, batch: int = 100) -> pd.DataFrame:
+    """Daily closes for `symbols` between start/end -> (symbol, date) frame.
+    Missing rows -> NaN."""
+    frames = []
+    for bars in _bar_pages(key, secret, symbols, start.strftime("%Y-%m-%d"),
+                           end.strftime("%Y-%m-%d"), timeframe, feed, pause,
+                           batch):
+        rows = [{"symbol": s, "date": b["t"], "close": b["c"]}
+                for s, bl in bars.items() for b in bl]
+        if rows:
+            frames.append(pd.DataFrame(rows))
     if not frames:
         return pd.DataFrame(columns=["close"])
     df = pd.concat(frames, ignore_index=True)
@@ -95,6 +104,28 @@ def alpaca_bars(key: str, secret: str, symbols: list[str],
     # Alpaca uses dots in class shares (BRK.B); canon uses dashes (BRK-B)
     wide.columns = [str(c).replace(".", "-") for c in wide.columns]
     return wide
+
+
+def alpaca_ohlcv(key: str, secret: str, symbols: list[str],
+                 start: pd.Timestamp, end: pd.Timestamp, feed: str = "sip",
+                 pause: float = 0.35, batch: int = 100
+                 ) -> dict[str, pd.DataFrame]:
+    """Daily open/close/volume panels (date x canon symbol). `end` may carry
+    a time (the free plan serves SIP only up to 15 minutes ago); the bar of
+    a session in progress then holds its official open."""
+    rows = []
+    for bars in _bar_pages(key, secret, symbols, start.strftime("%Y-%m-%d"),
+                           pd.Timestamp(end).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                           "1Day", feed, pause, batch):
+        rows += [{"symbol": s.replace(".", "-"), "date": b["t"],
+                  "open": b["o"], "close": b["c"], "volume": b["v"]}
+                 for s, bl in bars.items() for b in bl]
+    df = pd.DataFrame(rows, columns=["symbol", "date", "open", "close", "volume"])
+    df["date"] = pd.to_datetime(df["date"], utc=True).dt.tz_convert(
+        "America/New_York").dt.tz_localize(None).dt.normalize()
+    return {f: df.pivot_table(index="date", columns="symbol", values=f,
+                              aggfunc="last").sort_index()
+            for f in ("open", "close", "volume")}
 
 
 def spy_closes(key: str, secret: str, end: pd.Timestamp,

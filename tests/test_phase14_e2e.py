@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -94,7 +93,12 @@ def _facts(syms, cik0):
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    t = tmp_path_factory.mktemp("p14")
+    return build_world(tmp_path_factory.mktemp("p14"))
+
+
+def build_world(t: Path) -> dict:
+    """The synthetic phase-14 inputs + spec under `t` (also used by the
+    phase-15 replay smoke test)."""
     rng = np.random.default_rng(0)
     s500, s400 = [f"S{i:02d}" for i in range(24)], [f"M{i:02d}" for i in range(16)]
     _dump(t / "main", s500, "sp500", rng, {"S03": "2018-03-01"}, {"S01": 500})
@@ -147,7 +151,9 @@ def world(tmp_path_factory):
     out = t / "results"
     out.mkdir()
     log = t / "holdout_log.jsonl"
-    shutil.copy(P12.LOG_PATH, log)
+    lines = P12.LOG_PATH.read_text().splitlines()        # the log as phase 14 saw it (later phases raise the max)
+    first = next((i for i, x in enumerate(lines) if '"phase14.yaml"' in x), len(lines))
+    log.write_text("\n".join(lines[:first] + [x for x in lines[first:] if '"phase14.yaml"' in x]) + "\n")
     return {"spec": spec, "out": out, "log": log, "t": t}
 
 
