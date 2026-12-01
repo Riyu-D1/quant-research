@@ -492,6 +492,7 @@ this phase sets `live_trading`.
 | [46762825778](https://github.com/Riyu-D1/quant-research/actions/runs/46762825778) | `paper-trade` **mock day**, triggered by the `src/` and `paper_trade.py` changes. Green: the B50/QV50 paper path is unchanged. |
 | [46763145031](https://github.com/Riyu-D1/quant-research/actions/runs/46763145031) | **`[p15:replay]`: the one replay** (results above; committed as `phase15 replay — run 46763145031`). |
 | [46763536708](https://github.com/Riyu-D1/quant-research/actions/runs/46763536708) | **`[p15:collect]`: a live web-data pass** (keyless, robots-checked, 633 requests). Results below. |
+| [46767315760](https://github.com/Riyu-D1/quant-research/actions/runs/46767315760), [46767315667](https://github.com/Riyu-D1/quant-research/actions/runs/46767315667), [46767315519](https://github.com/Riyu-D1/quant-research/actions/runs/46767315519) | PR #21 checks: the full pytest suite, the META mock day and the paper-trade mock day. All green. |
 | [46763564045](https://github.com/Riyu-D1/quant-research/actions/runs/46763564045) | **`[p15:dryday]`: one shadow day on live data** (market-data keys only, no META keys, no Notion, no state written). Results below. |
 
 **The live collect pass found:**
