@@ -2,9 +2,52 @@
 
 ## Verdict (plain English)
 
-*Written after the scoring runs. Until then this section is empty on
-purpose: nothing below the "How the top models work" section was known
-when that section was written.*
+**No. We did not find a real, tradeable edge, and nothing is promoted.**
+
+- **What we tried.** 20 strategies on the S&P 500 (machine learning,
+  daily trading, cross-asset ETF rotation, adaptive mixing, ML vetoes of
+  the current book), then the same recipes on S&P 400 midcaps. No phase
+  before this one had ever scored midcaps. All results are after
+  realistic trading costs and use only information available on each
+  day.
+- **The bar.** Our current paper book with honest market caps (QV50p)
+  made 14.1% a year from 2017 to 2026. Simply buying the S&P 500 (SPY)
+  made 14.3%. To count, a strategy had to beat both, in a test where
+  each year's choice was made using only earlier years.
+- **Nothing beat both.** The test's pick, half QV50 stocks and half a
+  rotating basket of ETFs (MIX_QVXA), made **13.7% a year**. That is a
+  little less than SPY. Its worst fall was smaller (−27% vs −34%). That
+  is a smoother ride, not extra money.
+- **Daily trading found a real pattern, but costs ate it.** Stocks that
+  fell more than their sector last week bounced back: **+17.2% a year
+  before costs**, about 3 points better than SPY. Trading every day
+  cost about **8% a year** in spreads and slippage, leaving **8.1%**.
+  Every daily book lost to SPY after costs.
+- **The AI models did worse than simple rules.** Boosted trees, an
+  ensemble with a small neural net and a daily ML model all lost to
+  SPY, to QV50p and even to a plain average of the same 16 signals.
+  Their predictive skill was about zero after 2021.
+- **Midcaps (the unseen test).** Value + quality picks beat the midcap
+  index by 0.7 points a year (10.3% vs 9.6%). That is too small and
+  noisy to trust (alpha t = −0.5), and midcaps as a whole trailed the
+  S&P 500 by 4-5 points a year. Adding midcaps to the S&P 500 book did
+  not help (13.7% vs 14.1%).
+- **How confident are we?**
+  - Confident that no large edge (more than about 2% a year) exists in
+    what free data and a long-only account allow.
+  - Not able to rule out a small one. One sign of this is that no
+    strategy's deflated Sharpe ratio (the odds that it is skill rather
+    than luck, after 1,689 tries) passed 0.27; 0.95 would be convincing.
+- **What to do next.**
+  1. Keep QV50 on paper as it is, and expect SPY-like results.
+  2. For real money, the honest default is a low-cost S&P 500 or global
+     index fund, ideally inside a UK ISA (see Step 4).
+  3. If a smoother ride matters more than return, a 50/50 split between
+     the stock book and ETF dual momentum is the documented choice.
+     That is a risk preference, not an edge.
+  4. The LLM 8-K agent is built but needs a GPU: Riyansh can start it
+     on Kaggle (MODELS string below). Expect nothing; the published
+     evidence says the same.
 
 ---
 
@@ -252,6 +295,218 @@ and the midcap cross-section is sealed and scored once at the end.
   This needs a GPU, so it is a Kaggle notebook for Riyansh
   (`notebooks/phase14_llm_kaggle.ipynb`) and is scored once afterwards by
   `[p14:llm]`. It is not part of the main record.
+
+---
+
+# Results (written after the scoring runs)
+
+## What was run (all on GitHub Actions; nothing heavy on the Mac)
+
+| run | stage | what |
+|---|---|---|
+| [46708660631](https://github.com/Riyu-D1/quant-research/actions/runs/46708660631) | data `[p14:data]` (attempt 1, failed) | Stopped at the Alpaca fetch: one Wikipedia revision had a `TEMPLATE:INVESTORS EXCHANGE LINK` cell in the ticker column. Fixed by keeping only ticker-shaped cells. No scores. |
+| [46711609794](https://github.com/Riyu-D1/quant-research/actions/runs/46711609794) | data (attempt 2, superseded) | Completed, but 104 of 960 midcap symbols had no CIK, including current members such as CW and CFR (punctuation and "/TX" suffixes). The matcher was improved and the data re-pulled. No scores. |
+| [46716037266](https://github.com/Riyu-D1/quant-research/actions/runs/46716037266) | data (final) | S&P 400 PIT membership (1,128 revisions read, 573 weekly snapshots, 960 symbols / 1,008 spells, 400 members at the end). Alpaca bars for the 763 midcaps not already in the S&P 500 dump (746 with bars). 11 extra ETFs. CIKs for 936 of 960 midcaps (98.1% of member-days). Companyfacts for 740 of 741 issuers. 167,499 8-K rows (54,344 Item 2.02). 12,890 LLM input filings. Artifact `phase14-inputs`. |
+| [46722068147](https://github.com/Riyu-D1/quant-research/actions/runs/46722068147) | check `[p14:check]` | Every composite, every ML walk-forward and every target, plus the PIT pick assertion and the cap guard (50 split names). It computes no book returns. Output: `results/phase14/check.json`. See the disclosure below. |
+| [46724308743](https://github.com/Riyu-D1/quant-research/actions/runs/46724308743) | dev `[p14:dev]` | The **one** scoring run of the main record: 20 books × 10 yearly episodes + 11 ETF proxies + the nested walk-forward (484 s). |
+| [46726221432](https://github.com/Riyu-D1/quant-research/actions/runs/46726221432) | sealed `[p14:sealed]` | The **one** scoring run of the sealed midcap record (5 books after duplicate recipes were dropped) + the predeclared promotion at the final n (775 s). |
+| [46708660853](https://github.com/Riyu-D1/quant-research/actions/runs/46708660853), [46711609135](https://github.com/Riyu-D1/quant-research/actions/runs/46711609135), [46716037261](https://github.com/Riyu-D1/quant-research/actions/runs/46716037261) | paper-trade CI (mock day, no keys) | Triggered by the new `src/` modules. Green each time: the paper path is unchanged (no existing `src/` file was edited). |
+
+- **Reproduction.** A_spy and QV50p match phase 13's committed yearly
+  returns with a maximum difference of **0.0**.
+- **Trials.**
+  - Start: 1,439.
+  - Main record: + 200 (20 books × 10 episodes), giving 1,639.
+  - Sealed record: + 50 (5 books × 10), giving **1,689**.
+  - DSR dispersion frozen as in phases 12-13; SR* ≈ 0.89 at n = 1,689.
+- **Disclosure: the check stage leaked a little outcome information.**
+  `check.json` lists the months in which ML_GBM50f's drift monitor fell
+  back to QV50p (86 of 119). The monitor is part of that book's ranking,
+  but it is computed from realised labels and paper returns, so its
+  output says the GBM was weak. I saw this before the dev run. The spec
+  had been frozen and hashed two commits earlier and was not changed. No
+  book, rule or parameter was touched afterwards. AGENTS.md now says to
+  keep such diagnostics out of "check" stages.
+- **Amendments:** none. The spec is byte-identical to the declared hash.
+- **Factors.** Ken French's library had not been updated past
+  2026-09-30, so alpha regressions miss the last 7 weeks.
+- **GPU: not used here.** The LLM agent is a Kaggle notebook for
+  Riyansh. In `notebooks/phase14_llm_kaggle.ipynb` the MODELS string is
+  **`MODELS = 'allenai/OLMo-2-1124-7B-Instruct'`**. It pushes
+  `results/phase14/llm/scores.csv` to branch `results/kaggle-p14-llm`.
+  Copy that file onto `phase14/research` (or master) and push a commit
+  with `[p14:llm]`, or dispatch `phase14.yml` with `job: llm`. The
+  books are then scored once over 2025-01-02 to 2026-11-23.
+
+## Main record: S&P 500, 2017-01-03 to 2026-11-23 (n = 1,639; DSR at the final n = 1,689 in brackets where it matters)
+
+Gross = net return plus the costs actually paid, an approximation that
+ignores compounding. "@2x" = the same book with every cost doubled. ρ =
+daily correlation. "WF yrs" = the book's own 2019-2026 returns; only the
+WF_procedure row is selection-adjusted.
+
+| book | lever | CAGR | gross | Sharpe | Sortino | MDD | turnover/day | cost/yr | CAGR @2x | FF5+MOM alpha (t) | DSR | ρ SPY | ρ QV50p | WF yrs CAGR / Sharpe / MDD |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A_spy | ref | +14.3% | +14.4% | 0.70 | 0.98 | −33.8% | 0.002 | 0.06% | +14.2% | +0.2% (+0.5) | 0.27 | 1.00 | 0.95 | +16.3% / 0.75 / −33.8% |
+| **QV50p** | bar | +14.1% | +14.7% | 0.68 | 0.96 | −34.8% | 0.016 | 0.59% | +13.4% | +0.3% (+0.2) | 0.24 | 0.95 | 1.00 | +15.7% / 0.71 / −34.8% |
+| LIN50 | C baseline | +8.6% | +11.9% | 0.43 | 0.59 | −39.2% | 0.077 | 2.95% | +5.4% | −4.7% (−3.2) | 0.08 | 0.95 | 0.95 | +9.2% / 0.43 / −39.2% |
+| ML_GBM50 | C | +8.2% | +12.6% | 0.36 | 0.51 | −40.2% | 0.110 | 4.00% | +3.9% | −4.8% (−2.4) | 0.05 | 0.95 | 0.90 | +10.7% / 0.44 / −40.2% |
+| ML_ENS50 | C | +6.3% | +11.1% | 0.28 | 0.39 | −44.8% | 0.121 | 4.44% | +1.6% | −6.8% (−3.5) | 0.03 | 0.95 | 0.92 | +8.1% / 0.34 / −44.8% |
+| ML_GBM50b | F | +12.1% | +13.7% | 0.53 | 0.75 | −39.8% | 0.039 | 1.43% | +10.5% | −1.3% (−0.7) | 0.13 | 0.95 | 0.91 | +14.8% / 0.61 / −39.8% |
+| ML_GBM50f | J | +12.5% | +14.3% | 0.59 | 0.84 | −34.8% | 0.043 | 1.60% | +10.7% | −1.4% (−0.9) | 0.17 | 0.95 | 0.98 | +15.3% / 0.68 / −34.8% |
+| HY_VETO50 | I | +12.9% | +14.9% | 0.62 | 0.87 | −35.1% | 0.045 | 1.68% | +11.0% | −1.1% (−0.8) | 0.19 | 0.95 | 0.99 | +15.0% / 0.67 / −35.1% |
+| ML_D50 | G (daily ML) | +6.3% | +12.6% | 0.28 | 0.39 | −37.3% | 0.157 | 5.69% | +0.4% | −6.7% (−3.4) | 0.03 | 0.94 | 0.88 | +8.9% / 0.37 / −37.3% |
+| G_STR50 | G reversal | +8.1% | **+17.2%** | 0.35 | 0.49 | −49.8% | 0.217 | **8.07%** | −0.4% | −4.3% (−1.5) | 0.04 | 0.91 | 0.90 | +10.6% / 0.43 / −49.8% |
+| G_ON50 | G overnight | +5.1% | +12.6% | 0.23 | 0.32 | −35.6% | 0.189 | 6.89% | −1.9% | −7.2% (−3.0) | 0.02 | 0.90 | 0.88 | +7.2% / 0.31 / −35.6% |
+| G_EAR50 | G earnings | +13.3% | +13.9% | 0.62 | 0.86 | −34.4% | 0.015 | 0.56% | +12.7% | +0.1% (+0.1) | 0.19 | 0.96 | 0.92 | +15.4% / 0.67 / −34.4% |
+| G_VOL50 | G volume | +3.4% | +8.6% | 0.15 | 0.20 | −39.2% | 0.132 | 4.87% | −1.5% | −9.0% (−4.5) | 0.01 | 0.93 | 0.92 | +4.8% / 0.20 / −39.2% |
+| G_COMBO50 | G combo | +6.1% | +15.3% | 0.29 | 0.40 | −36.2% | 0.222 | 8.28% | −2.3% | −7.0% (−4.1) | 0.03 | 0.95 | 0.93 | +8.7% / 0.39 / −36.2% |
+| G_COMBO50b | F | +7.9% | +13.9% | 0.38 | 0.52 | −35.8% | 0.144 | 5.40% | +2.2% | −5.1% (−3.0) | 0.05 | 0.95 | 0.93 | +10.1% / 0.45 / −35.8% |
+| XA_DM | A+B | +12.3% | +12.9% | 0.56 | 0.75 | −25.7% | 0.015 | 0.50% | +11.7% | +1.7% (+0.4) | 0.15 | 0.62 | 0.55 | +14.6% / 0.63 / −25.7% |
+| XA_GTAA | A+B | +6.2% | +6.5% | 0.49 | 0.66 | **−13.8%** | 0.008 | 0.28% | +5.9% | −0.3% (−0.2) | 0.10 | 0.78 | 0.72 | +6.7% / 0.50 / −13.8% |
+| **MIX_QVXA** | B (final pick) | +13.7% | +14.3% | **0.70** | 0.96 | −27.2% | 0.016 | 0.55% | +13.1% | +1.1% (+0.5) | 0.27 [0.27] | 0.87 | 0.86 | +15.8% / 0.77 / −27.2% |
+| AD_OOS | D | +11.3% | +14.2% | 0.54 | 0.74 | −35.2% | 0.097 | 2.52% | +8.6% | −1.8% (−0.8) | 0.14 | 0.89 | 0.87 | +13.5% / 0.61 / −35.2% |
+| EQB | D baseline | +10.4% | +14.2% | 0.52 | 0.71 | −32.3% | 0.091 | 3.35% | +6.8% | −2.6% (−1.7) | 0.12 | 0.96 | 0.93 | +12.7% / 0.60 / −32.3% |
+| **WF_procedure** | nested WF record | | | | | | | | | | | | | **+13.5% / 0.60 / −34.8%** |
+| X_QQQ | proxy | +19.6% | | 0.79 | | −35.7% | | | | +3.3% (+1.9) | | 0.93 | 0.84 | +21.2% / 0.81 / −35.7% |
+| X_IJH | proxy | +9.6% | | 0.43 | | −42.2% | | | | −2.0% (−1.5) | | 0.90 | 0.92 | +12.0% / 0.50 / −42.2% |
+| X_6040 | proxy | +9.4% | | 0.64 | | −21.9% | | | | −0.4% (−0.6) | | 0.98 | 0.93 | +10.5% / 0.67 / −21.9% |
+| X_DBMF | proxy | +7.2% | | 0.40 | | −20.0% | | | | +3.4% (+0.8) | | 0.11 | 0.07 | +7.2% / 0.40 / −20.0% |
+
+The other factor-ETF proxies (MTUM, QUAL, USMV, VLUE, KMLM, QMOM, QVAL)
+are as in phase 13. All rows are in `results/phase14/tables.md`.
+
+### Per-year total return (selected books; all 20 are in `results/phase14/tables.md`)
+
+| year | SPY | QV50p | LIN50 | ML_GBM50 | ML_GBM50f | HY_VETO50 | G_STR50 | G_EAR50 | G_COMBO50 | XA_DM | MIX_QVXA | AD_OOS |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2017 | +20.5% | +23.8% | +17.3% | +9.1% | +10.8% | +19.5% | +8.2% | +22.6% | +5.9% | +14.3% | +19.1% | +14.9% |
+| 2018 | −5.7% | −6.5% | −3.7% | −10.6% | −6.5% | −7.4% | −10.4% | −9.5% | −11.7% | −6.4% | −6.4% | −7.6% |
+| 2019 | +32.0% | +34.0% | +19.1% | +19.0% | +31.8% | +31.7% | +25.3% | +29.2% | +20.1% | +11.8% | +22.9% | +20.6% |
+| 2020 | +18.6% | +13.3% | +3.3% | +22.2% | +19.4% | +15.2% | +26.7% | +18.3% | −1.3% | +18.9% | +16.1% | +11.8% |
+| 2021 | +30.7% | +35.2% | +24.4% | +26.7% | +30.4% | +36.4% | +18.8% | +19.8% | +26.1% | +8.0% | +21.6% | +24.4% |
+| 2022 | −19.0% | −16.5% | −19.1% | −31.0% | −16.5% | −20.4% | −20.7% | −19.6% | −18.2% | +15.6% | −0.4% | −10.4% |
+| 2023 | +25.9% | +24.6% | +16.3% | +17.8% | +24.6% | +21.6% | +14.1% | +24.2% | +15.0% | +5.0% | +14.8% | +12.1% |
+| 2024 | +26.1% | +19.5% | +17.1% | +18.0% | +19.5% | +19.9% | +11.2% | +20.8% | +15.6% | +13.1% | +16.3% | +16.3% |
+| 2025 | +17.4% | +13.6% | +9.5% | +24.9% | +16.4% | +13.4% | +3.7% | +18.7% | +5.0% | +58.3% | +36.0% | +33.0% |
+| 2026* | +6.0% | +8.6% | +8.1% | +0.7% | +3.1% | +9.5% | +12.3% | +17.2% | +12.6% | −6.5% | +1.1% | +4.3% |
+
+\*2026 runs to 2026-11-23.
+
+### Nested walk-forward (the selection-adjusted record)
+
+| test year | trained on | pick | pick's test return |
+|---|---|---|---|
+| 2019 | 2017-2018 | QV50p | +34.0% |
+| 2020 | 2017-2019 | QV50p | +13.3% |
+| 2021 | 2017-2020 | QV50p | +35.2% |
+| 2022 | 2017-2021 | QV50p | −16.5% |
+| 2023 | 2017-2022 | MIX_QVXA | +14.8% |
+| 2024 | 2017-2023 | QV50p | +19.5% |
+| 2025 | 2017-2024 | QV50p | +13.6% |
+| 2026 | 2017-2025 | MIX_QVXA | +1.1% |
+
+- **Final pick (all ten years): MIX_QVXA.** The rule moved to it after
+  2022, when the ETF half made +15.6% while stocks fell. Both years it
+  was picked out of sample, it then lagged QV50p (2023: +14.8% vs
+  +24.6%; 2026: +1.1% vs +8.6%).
+- **The selection-adjusted record trails both benchmarks.** 2019-2026:
+  13.5% / Sharpe 0.60 / MDD −34.8%, against QV50p's 15.7% / 0.71 /
+  −34.8% and SPY's 16.3% / 0.75 / −33.8%.
+
+### Promotion (predeclared, at n = 1,689)
+
+| leg | MIX_QVXA (final pick) | S900_QV50 (breadth primary) |
+|---|---|---|
+| beats QV50p and SPY on Sharpe and CAGR, WF years | ✗ (0.60 / 13.5% vs 0.71 / 15.7% and 0.75 / 16.3%) | ✗ (0.71 / 15.9% vs SPY 0.75 / 16.3%) |
+| beats QV50p and SPY on Sharpe and CAGR, full sample | ✗ (0.70 / 13.7% vs SPY 0.70 / 14.3%) | ✗ (0.65 / 13.7%) |
+| MDD ≥ QV50p − 1 pt | ✓ (−27.2%) | ✗ (−36.1% vs −34.8%) |
+| DSR > max(0.46, QV50p's 0.24) | ✗ (0.27) | ✗ (0.22) |
+| **promoted** | **no** | **no** |
+
+No `configs/candidates/*.yaml` was written. `validated` stays false
+everywhere.
+
+### Mean daily rank IC (21-day forward return), by year
+
+| | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | mean |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| LIN | +.044 | +.012 | −.023 | −.046 | +.022 | +.028 | −.009 | +.009 | −.030 | +.032 | +.004 |
+| GBM | +.019 | −.008 | +.078 | +.008 | +.039 | −.009 | +.006 | −.027 | +.004 | −.011 | +.010 |
+| GBM + MLP | +.018 | +.002 | +.077 | +.005 | +.028 | −.018 | +.019 | −.025 | −.003 | −.012 | +.009 |
+| QV (for scale) | +.028 | −.013 | −.015 | +.005 | +.038 | −.002 | +.011 | −.017 | +.008 | +.031 | +.007 |
+
+An IC of +0.01 across 500 names is the size of edge that needs
+thousands of independent bets a year, plus shorting, to show up. It
+cannot pay 3-4% a year of turnover costs in a 20-name long-only sleeve.
+
+## What each lever did
+
+| lever | result |
+|---|---|
+| **C. ML ranking** (LightGBM; GBM + MLP; purged, embargoed, refit monthly / yearly) | **Lost to the linear baseline and to SPY.** GBM 8.2% / 0.36 and ensemble 6.3% / 0.28 vs LIN50 8.6% / 0.43. Even before costs (12.6% and 11.1%) both are below SPY's 14.4%. The GBM's skill was concentrated in 2019 (IC +0.078) and about zero from 2022. This matches Avramov, Cheng & Metzker: ML gains live in small, hard-to-trade stocks, not in S&P 500 names. Rule leg 4 (ML must beat LIN) fails anyway. |
+| **J. Continuous learning + drift fall-back** (ML_GBM50f) | **The monitor worked as designed and that is the main lesson.** It fell back to QV50p in 86 of 119 months, lifting the ML book from 8.2% to 12.5% (MDD −40.2% → −34.8%). Each switch cost turnover (1.6%/yr), so it still trails QV50p by 1.6 pts. An automatic fall-back limits the damage from a bad model; it cannot turn the model into an edge. |
+| **I. Hybrid veto** (HY_VETO50: QV50p minus names the GBM dislikes) | **Hurt.** 12.9% / 0.62 vs QV50p's 14.1% / 0.68. The veto churned names in and out (cost 1.7%/yr vs 0.6%) without removing losers. |
+| **G. Daily short-horizon trading** | **There was a gross edge, and costs took all of it.** The sector-relative 1-week reversal (G_STR50) made +17.2% before costs, about 2.5-3 pts a year above SPY and QV50p, as de Groot, Huij & Zhou (2012) and Da, Liu & Schaumburg (2014) predict. At 22% one-way turnover a day, costs were 8.1%/yr, and it netted 8.1% (−0.4% at 2× costs). To break even with SPY, costs per side would have to be about a third of our model's (≈ 2-3 bps all-in), which only an execution business gets. The overnight (5.1%), volume-shock (3.4%), daily-ML (6.3%) and combo (6.1%) books were worse. |
+| **G. Earnings-reaction drift** (8-K Item 2.02 timing) | **Close to SPY, no alpha.** 13.3% / 0.62, alpha +0.1% (t 0.1). The signal changes slowly (cost 0.56%/yr), so it survives costs, but large-cap PEAD adds nothing (Martineau 2022). |
+| **F. Execution cuts** (hold buffers) | **They recovered money but not the edge.** GBM 8.2% → 12.1% (cost 4.0% → 1.4%/yr); daily combo 6.1% → 7.9% (8.3% → 5.4%/yr). Both still lose to QV50p. |
+| **A + B. Cross-asset ETFs** (26 ETFs) | **A drawdown dial, not alpha.** Dual momentum (XA_DM) 12.3% / 0.56 / −25.7%: it gained +15.6% in 2022 and +58.3% in 2025 (gold and silver), then lost in 2019, 2021 and 2023. GTAA had the smallest drawdown of any book (−13.8%) at 6.2%/yr. Mixed 50/50 with QV50p (MIX_QVXA): Sharpe equal to SPY's (0.70), MDD −27.2% vs −33.8%, CAGR 0.6 pt lower. |
+| **D. Adaptive re-weighting** | **Beat its static twin, but only by mixing in losers less.** AD_OOS 11.3% / 0.54 vs EQB 10.4% / 0.52. Its average weights were QV50p 36%, XA_DM 29%, GBM 21%, combo 15%. Both lost to QV50p because two of the four parts had no edge. Re-weighting cannot create an edge that none of the parts has. |
+| **A. Breadth into midcaps** | See the sealed record below. |
+| **E/H. LLM 8-K agent** | **Built, not scored.** It needs a GPU. Scoring is predeclared for 2025-01-02 to 2026-11-23 (after OLMo 2's release). The literature (Lopez-Lira & Tang; FINSABER) says to expect little for S&P 500 long-only, and the window is too short for the promotion rule. |
+
+## Sealed record: S&P 400 midcaps and S&P 500 + 400 (scored once, n = 1,689)
+
+The final pick (MIX_QVXA) is not a stock ranking, so the predeclared
+"pick recipe" became QV50p's. MID_PICK50 and S900_PICK50 were therefore
+duplicates of MID_QV50 and S900_QV50 and were scored once.
+
+| book | universe / core | CAGR | gross | Sharpe | Sortino | MDD | cost/yr | FF5+MOM alpha (t) | size β | DSR | ρ SPY | ρ QV50p | 2019-26 CAGR / Sharpe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| MID_QV50 | S&P 400, 50% IJH | +10.3% | +11.1% | 0.46 | 0.65 | −41.9% | 0.68% | −1.0% (−0.5) | 0.60 | 0.08 | 0.86 | 0.91 | +13.7% / 0.56 |
+| MID_LIN50 | S&P 400, 50% IJH | +7.5% | +11.4% | 0.35 | 0.48 | −42.6% | 3.52% | −4.4% (−2.5) | 0.51 | 0.04 | 0.87 | 0.90 | +10.4% / 0.45 |
+| MID_GBM50 | S&P 400, 50% IJH | +3.0% | +8.4% | 0.14 | 0.20 | −43.3% | 5.11% | −8.6% (−4.2) | 0.57 | 0.01 | 0.89 | 0.90 | +4.6% / 0.20 |
+| X_IJH | S&P 400 index ETF | +9.6% | | 0.43 | 0.60 | −42.2% | | −2.0% (−1.5) | 0.50 | | 0.90 | 0.92 | +12.0% / 0.50 |
+| X_IJR | S&P 600 index ETF | +8.5% | | 0.37 | 0.53 | −43.9% | | −1.5% (−1.3) | 0.89 | | 0.83 | 0.86 | +10.6% / 0.43 |
+| S900_QV50 | S&P 500 + 400, 50% SPY | +13.7% | +14.4% | 0.65 | 0.91 | −36.1% | 0.65% | +0.4% (+0.3) | 0.18 | 0.22 | 0.94 | 0.98 | +15.9% / 0.71 |
+| S900_GBM50 | S&P 500 + 400, 50% SPY | +8.7% | +13.9% | 0.39 | 0.54 | −35.7% | 4.69% | −4.8% (−2.8) | 0.08 | 0.05 | 0.95 | 0.91 | +11.3% / 0.47 |
+
+- **The recipe barely generalised to unseen midcaps.** QV beat the
+  midcap index by 0.7 pt/yr and 0.03 of Sharpe. Its alpha is negative
+  after the size factor (−1.0%, t −0.5). It is consistent with "value +
+  quality is a weak premium", not with an edge.
+- **ML was clearly negative out of sample on midcaps.** Alpha was −8.6%
+  (t −4.2) and the book lost to IJH even before costs. This is the
+  clearest sign in the phase that the ML pipeline learns noise. In the
+  sealed cross-section that noise cost money.
+- **Breadth did not help the S&P 500 book.** Letting QV pick from 900
+  names instead of 500 gave 13.7% / 0.65 vs 14.1% / 0.68. 2017-2026 was
+  a decade in which midcaps trailed large caps by about 5 pts a year
+  (IJH 9.6% vs SPY 14.3%). No selection inside midcaps made that up.
+
+## Caveats
+
+- **Same years, different names.** The sealed record is unseen in the
+  cross-section, not in time. A regime shared by all US stocks
+  (mega-cap growth winning 2017-2026) affects both records.
+- **Wikipedia lags S&P's real changes.** Exits cluster on clean-up dates
+  (2016-12-23, 2020-12-11). Names that were acquired stay "members"
+  for a while, but they stop trading, so they cannot be picked. That
+  inflates the member count, which is why price features cover only
+  83-92% of midcap member-days against about 99% for the S&P 500.
+  Additions also enter a few days late. Neither is look-ahead.
+- **Midcap survivorship.** 24 midcaps (1.9% of member-days) have no CIK,
+  so they have no SEC facts and can only be picked by price-only books.
+  18 symbols have no Alpaca bars (mostly names that left in early 2016).
+- **The cost model is a model.** Half-spread buckets + 5 bps per side.
+  The 2× column shows the sensitivity. Paper fills could calibrate it
+  (Step 4, point 1).
+- **Gross returns** are net returns plus costs paid, ignoring
+  compounding. They are for comparison only.
+- **No tuning.** The ML hyper-parameters were fixed in the spec and
+  never searched. A tuned model might do better in sample. The point
+  of the predeclaration is that a tuned version would need its own
+  trials and its own unseen data.
 
 ---
 
