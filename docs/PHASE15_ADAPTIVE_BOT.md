@@ -72,8 +72,23 @@
   falling, it parks half in SPY and half in T-bills. It stays parked
   until the gap is back under 2.5 points.
 
-**What to expect.** _Filled in from the one replay run (see "Expected
-results")._ Real money is **not** part of this phase.
+**What to expect: about SPY, usually a little behind it, with
+slightly smaller falls.**
+- **The replay.** We ran the learner once over 2019-2026, on the
+  strategies' backtested returns after costs. It made **14.5% a year
+  vs SPY's 16.3%**. Its worst fall was **−31%** (SPY's was −34%).
+- **6-month windows.** It beat SPY in only **8%** of rolling 6-month
+  windows. The typical 6-month gap was **−1.6 points**.
+- **Why.** The learner barely moved: it kept about 57% in SPY and
+  5-8% in each other strategy. None of them beat SPY steadily enough
+  to earn more.
+- **What the brake did.** It parked the book in SPY once in 2020 and
+  for about 4 months in 2026.
+- **Bottom line.** The phase 12-14 research found no strategy here that
+  beats SPY. A learner that picks among them cannot create an edge none
+  of them has. What it can do is keep money out of strategies that stop
+  working, and produce live, out-of-sample evidence either way. Real
+  money is **not** part of this phase.
 
 **The 3 things Riyansh must do himself**
 
@@ -176,6 +191,12 @@ running except real orders.
   swapped only if the candidate's bounce beats it by both names'
   costs. At most 4 swaps are allowed a day.
 - **Book.** 50% SPY plus up to 20 names.
+  - The sleeve is split equally across however many names clear the
+    cost hurdle, capped at 20% each (`coresat.build_targets`, the same
+    in the replay and live).
+  - So on quiet days the expert can hold only a few names: the live
+    dry day held EBAY and NVDA at 20% each, plus 60% SPY.
+  - Inside META that is 1-2% of the book per name.
 
 ### Meta-learner (`src/quant_research/meta.py`)
 
@@ -355,8 +376,103 @@ A static HTML page with inline SVG and no JavaScript. It shows:
 
 ## Expected results (the one replay, 2019-01-02 to 2026-11-23)
 
-_Filled in from `results/phase15/replay.json` after the replay run
-(below). Not tuned._
+- **The run.**
+  [46763145031](https://github.com/Riyu-D1/quant-research/actions/runs/46763145031),
+  the first and only run (about a minute). It used the declared config, sha256
+  `1feb7bca…`. Outputs: `results/phase15/replay.json`,
+  `replay_daily.csv` and `replay_weights.csv`.
+- **Trials.** n goes from 1,689 to **1,707**: META_replay counts as 8
+  test years, and STR_LT as 10 yearly episodes.
+- **The experts are the committed phase-13/14 after-cost daily
+  records:**
+  - A_spy, QV50p, B50p, XA_DM and MIX_QVXA;
+  - ML_GBM50f, standing in for the live ML expert;
+  - BIL, as CASH;
+  - STR_LT, built and scored here for the first time.
+- **Learner settings.** It started cold on 2019-01-02, exactly as it
+  will live. Regime families: curve, credit and VIX from FRED. The two
+  web families have no free history, so they start live.
+
+| 2019-2026 | CAGR | Sharpe | max drawdown | vs SPY: excess / tracking error / IR |
+|---|---|---|---|---|
+| **META (the learner)** | **+14.5%** | **0.71** | **−31.3%** | −1.7% / 3.3% / −0.51 |
+| SPY | +16.3% | 0.75 | −33.8% | — |
+| QV50p | +15.7% | 0.71 | −34.8% | −0.4% / 6.2% / −0.06 |
+| MIX_QVXA | +15.8% | 0.77 | −27.2% | −0.7% / 9.7% / −0.07 |
+| EQB (the same experts, fixed equal weights) | +13.8% | 0.72 | −29.0% | −2.5% / 5.8% / −0.44 |
+
+| year | META | SPY | EQB | QV50p | B50p | XA_DM | STR_LT | ML | CASH |
+|---|---|---|---|---|---|---|---|---|---|
+| 2019 | +27.0% | +32.0% | +21.8% | +34.0% | +10.1% | +11.8% | +32.5% | +31.8% | +2.0% |
+| 2020 | +17.3% | +18.6% | +17.2% | +13.3% | +9.7% | +18.9% | +36.1% | +19.4% | +0.4% |
+| 2021 | +25.9% | +30.7% | +19.8% | +35.2% | +17.0% | +8.0% | +16.8% | +30.4% | −0.1% |
+| 2022 | −14.2% | −19.0% | −6.8% | −16.5% | −4.7% | +15.6% | −14.0% | −16.5% | +1.4% |
+| 2023 | +21.5% | +25.9% | +17.3% | +24.6% | +30.6% | +5.0% | +9.5% | +24.6% | +4.9% |
+| 2024 | +22.7% | +26.1% | +18.6% | +19.5% | +32.3% | +13.1% | +16.7% | +19.5% | +5.2% |
+| 2025 | +20.3% | +17.4% | +22.9% | +13.6% | +25.0% | +58.3% | +16.2% | +16.4% | +4.1% |
+| 2026* | +0.6% | +6.0% | +1.5% | +8.6% | −0.4% | −6.5% | −7.0% | +3.1% | +3.3% |
+
+\*2026 runs to 2026-11-23.
+
+**What the learner did**
+
+- **It barely moved.** The average split each year was 56-58% SPY, with
+  3-9% in each other strategy, against a prior of 6.25% each. A few
+  strategies peaked well above their prior:
+  - XA_DM at 16% (January 2026, after its +58% in 2025);
+  - CASH at 12% (March 2020);
+  - STR_LT at 11% (June 2020).
+
+  Each peak came after a big lead and faded within months.
+- **This is the shrinkage working as declared.** No expert beat SPY
+  steadily enough for a year-long, half-weight-in-SPY Hedge to move
+  much. So META behaved like a fixed blend of roughly 57% SPY and 43%
+  of the others.
+- **It beat its static twin.** META made 14.5% vs EQB's 13.8%, because
+  it keeps more in SPY. But it lost to SPY itself by 1.7 points a year.
+- **Brake.** It fired once in September 2020: SPY's rebound outran the
+  blend by more than 5 points over six months. It fired again from
+  July to October 2026 (16 weekly splits fully in SPY). The worst
+  6-month lag vs SPY was −8.1 points; the brake caps how long a lag
+  can last, not how deep it gets.
+- **Regime families.** The final weights were base 0.53, curve 0.16,
+  credit 0.17 and VIX 0.15, against priors of 0.50 / 0.17 / 0.17 / 0.17.
+  None of the three earned weight, and the base allocation gained a
+  little.
+- **Statistics.** FF5+MOM alpha +0.0% (t 0.0); DSR 0.30 at n = 1,707.
+
+**STR_LT (the new low-turnover reversal, 2017-2026, scored here once)**
+
+| | STR_LT | G_STR50 (phase 14) |
+|---|---|---|
+| CAGR | +10.7% | +8.1% |
+| Sharpe | 0.49 | 0.35 |
+| max drawdown | −39.4% | −49.8% |
+| one-way turnover per day | 4.3% | 21.7% |
+| costs paid per year | 1.6% | 8.1% |
+| FF5+MOM alpha (t) | −0.6% (−0.3) | −4.3% (−1.5) |
+| DSR | 0.10 | 0.04 |
+
+- **What changed.** Trading only when the expected bounce beats the
+  cost cut costs by 80% and added 2.6 points a year.
+- **But it is still not an edge.** It trails SPY and QV50p, and it was
+  carried by 2019-2020 (+32% and +36%); it lost in 2022 and 2026.
+
+**What to expect live**
+
+- **Base case.** About SPY's return, minus about 1-2 points a year, with
+  drawdowns a few points smaller. This is a diversified, SPY-heavy
+  blend, not an edge.
+- **Six months will not settle it.** At a 3.3% tracking error, 6 months
+  of live paper has a standard error of about 2.3 points vs SPY. In
+  the replay META beat SPY in only 8% of 6-month windows, so the
+  6-month promotion test below will most likely **fail**, and it
+  should. A pass would need a regime like 2022 or 2025, when the
+  non-SPY experts won big.
+- **What would change the picture.** One expert keeps beating SPY live
+  for a year or more and the learner moves toward it. That is the
+  bot's purpose: if any edge appears out of sample, it will be in the
+  ledger and on the scorecard.
 
 ## Promotion rule (for later, not this phase)
 
@@ -368,11 +484,39 @@ Real money needs all of the following:
 Even then `validated` stays false until the owner decides. Nothing in
 this phase sets `live_trading`.
 
-## What was run
+## What was run (all on GitHub Actions; nothing heavy on the Mac)
 
 | run | what |
 |---|---|
-| _filled in below_ | |
+| [46762825922](https://github.com/Riyu-D1/quant-research/actions/runs/46762825922) | `meta-bot` **mock_day** on the first push. It ran `tests/test_meta_bot.py`, the paper-bot tests and the workflow lint, then four dry-run ticks and the scorecard (artifact `meta-mock-day`). Green. |
+| [46762825778](https://github.com/Riyu-D1/quant-research/actions/runs/46762825778) | `paper-trade` **mock day**, triggered by the `src/` and `paper_trade.py` changes. Green: the B50/QV50 paper path is unchanged. |
+| [46763145031](https://github.com/Riyu-D1/quant-research/actions/runs/46763145031) | **`[p15:replay]`: the one replay** (results above; committed as `phase15 replay — run 46763145031`). |
+| [46763536708](https://github.com/Riyu-D1/quant-research/actions/runs/46763536708) | **`[p15:collect]`: a live web-data pass** (keyless, robots-checked, 633 requests). Results below. |
+| [46763564045](https://github.com/Riyu-D1/quant-research/actions/runs/46763564045) | **`[p15:dryday]`: one shadow day on live data** (market-data keys only, no META keys, no Notion, no state written). Results below. |
+
+**The live collect pass found:**
+- **SEC EDGAR:** 4 daily indexes; 66 universe 8-Ks with items and
+  acceptance times; 1,024 Form 4 transaction rows; next-earnings
+  estimates for 136 names (one fifth of the universe each weekday). No
+  tracked 13F filer filed that week.
+- **Wikipedia:** 503 S&P 500 constituents.
+- **FRED:** 17,913 rows (6 series since 2015).
+- **GDELT:** 7 days of market tone.
+- **PR Newswire:** 1 universe headline.
+- **Skipped by rule:** GlobeNewswire (robots.txt 403) and Reddit
+  (robots.txt `Disallow: /`).
+
+**The live dry day.** The books opened at the 2026-12-01 close and made
+the first decision:
+- **META split:** SPY 56%, QV50p 9.4%, XA_DM 9.4%, and 6.25% each for
+  B50p, STR_LT, ML and CASH. MIX_QVXA is spread over its two parts.
+- **XA_DM:** DBC, XLB and XLE.
+- **STR_LT:** β = 0.014; only EBAY and NVDA cleared their costs.
+- **ML:** in drift fall-back (trailing out-of-sample IC −0.017), so it
+  holds QV50p's book.
+- **Net META book:** 71% SPY, 6% BIL, 3% each in DBC/XLB/XLE, and 1%
+  or less per stock.
+- Real orders were skipped because there are no META secrets.
 
 ## Amendments
 
