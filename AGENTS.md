@@ -8,7 +8,14 @@
   `phase10.yml` likewise from `phase10/alpha` with `[p10:data]`, `[p10:dev]` or `[p10:holdout]`
   (the holdout job refuses a second run once `results/phase10_holdout.json` exists);
   `phase11.yml` from `phase11/hybrid` with `[p11:data]`, `[p11:baseline]`, `[p11:text]`,
-  `[p11:llm]`, `[p11:dev]` or `[p11:holdout]` (holdout refuses once `results/phase11/holdout.json` exists).
+  `[p11:llm]`, `[p11:dev]` or `[p11:holdout]` (holdout refuses once `results/phase11/holdout.json` exists);
+  `phase12.yml` from `phase12/research` with `[p12:gaps]`, `[p12:dev]` or `[p12:holdout]` (reads the
+  `phase11-inputs` artifact, no secrets; holdout refuses once `results/phase12/holdout.json` exists).
+- Polling Actions from an agent shell: `gh run watch` returns immediately without a TTY — loop on
+  `gh run view <id> --json status,conclusion` with `sleep` instead.
+- Sim/bot band rule (`micro.weights_step`): a buy needs target − actual ≥ 2%, so a position with a
+  target under 2% can never be opened. At a 50% SPY core a sleeve holds at most 25 names, and books
+  must not be "mixed" by summing targets (phase 12 MX50 v1); run sub-accounts instead.
 - CI: `.github/workflows/pytest.yml` runs the suite on every PR and on push to master;
   `tests/test_workflows.py` lints workflows for per-page `--paginate` reductions.
 - Backtest universe (phase 11): rank only names that were S&P 500 members on the signal day
