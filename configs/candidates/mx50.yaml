@@ -1,0 +1,29 @@
+# Phase-12 paper-shadow candidate. NOT validated; not read by any paper/live job.
+strategy: MX50
+status: paper_shadow_candidate
+validated: false
+live_trading: false
+source: configs/experiments/phase12_us.yaml
+definition:
+  name: MX50
+  kind: mix
+  parts:
+    B50_honest: 0.5
+    QV50: 0.5
+mf: null
+vol_target: null
+core:
+  symbol: SPY
+  weight: 0.5
+cash_symbol: BIL
+rebalance_band: 0.02
+risk:
+  max_position_weight: 0.2
+membership_csv: results/phase11/sp500_membership.csv
+evidence:
+  holdout_sharpe: 0.65780592554725
+  holdout_mdd: -0.11629841143621
+  full_dsr: 0.4388977328730412
+  full_dsr_xs_spy: 9.943471775768916e-06
+  full_sharpe: 0.8319033386179545
+  run: '46545761764'
