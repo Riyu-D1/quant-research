@@ -84,6 +84,27 @@ def wiki_constituents(revid: int, session: requests.Session) -> pd.DataFrame:
                                                       errors="coerce")})
 
 
+def wiki_sector_table(html: str) -> pd.DataFrame:
+    """(symbol, sector) from one revision's constituents table. Old
+    revisions title the column "Ticker symbol", newer ones "Symbol";
+    GICS's 2018 rename of Telecommunication Services is applied."""
+    t = pd.read_html(io.StringIO(html), match="GICS")[0]
+    sym = next(c for c in t.columns if "symbol" in str(c).lower())
+    sec = next(c for c in t.columns if "sector" in str(c).lower())
+    out = pd.DataFrame({"symbol": t[sym].map(ev.canon), "sector": t[sec].astype(str).str.strip()})
+    out["sector"] = out["sector"].replace(
+        {"Telecommunication Services": "Communication Services",
+         "Telecommunications Services": "Communication Services"})
+    return out
+
+
+def wiki_sectors(revid: int, session: requests.Session) -> pd.DataFrame:
+    d = session.get(WIKI_API, params={"action": "parse", "oldid": revid,
+                                      "prop": "text", "format": "json",
+                                      "formatversion": "2"}, timeout=60).json()
+    return wiki_sector_table(d["parse"]["text"])
+
+
 def debounce(on: np.ndarray, persist: int) -> np.ndarray:
     """Accept a state flip only once the new state holds for `persist`
     consecutive observations (or to the end of the series)."""

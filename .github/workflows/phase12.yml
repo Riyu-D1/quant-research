@@ -1,0 +1,92 @@
+name: phase12-research
+
+# Phase-12: how the top quant products make money, where B50_honest / QV50
+# fall short (configs/experiments/phase12_us.yaml, predeclared before any run).
+#
+#   gaps      Ken French FF5 + MOM daily factors and the GICS sector history
+#             (free, no key) -> results/phase12/; then part B on the dev
+#             window (holdout sealed): factor attribution, drawdown anatomy,
+#             cost drag, concentration, sector tilts, rebalance-day
+#             sensitivity, the side-by-side table vs SPY and the ETFs.
+#   dev       part C candidates on the dev window, holdout sealed; finalists.
+#   holdout   the frozen finalists scored ONCE on the 12-month holdout.
+#
+# Inputs: the phase11-inputs artifact (PIT feed, SEC facts, ETF bars), so no
+# Alpaca keys or other secrets are needed. Triggers: workflow_dispatch (needs
+# this file on master) or a push to phase12/research whose head commit
+# message carries [p12:<job>]. Nothing here trades or writes a paper/live config.
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        required: true
+        type: choice
+        options: [gaps, dev, holdout]
+        default: gaps
+  push:
+    branches: [phase12/research]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: phase12-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  run:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || contains(github.event.head_commit.message, '[p12:gaps]')
+      || contains(github.event.head_commit.message, '[p12:dev]')
+      || contains(github.event.head_commit.message, '[p12:holdout]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      STAGE: >-
+        ${{ github.event_name == 'workflow_dispatch' && inputs.job
+        || (contains(github.event.head_commit.message, '[p12:holdout]') && 'holdout')
+        || (contains(github.event.head_commit.message, '[p12:dev]') && 'dev')
+        || 'gaps' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch
+          --no-install-package xgboost --no-install-package mlflow
+          --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch phase11-inputs
+        run: |
+          AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+            -q '.artifacts[] | select(.name=="phase11-inputs" and (.expired|not)) | .id' | sort -n | tail -1)
+          [ -n "$AID" ] || { echo "phase11-inputs not found"; exit 1; }
+          gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+          mkdir -p data && unzip -o -q /tmp/a.zip -d data
+          tail -1 data/qlib/us_alpaca/calendars/day.txt
+      - name: Free reference data (Ken French factors, GICS sector history)
+        if: env.STAGE == 'gaps'
+        run: uv run --no-sync python scripts/phase12_us.py data
+      - name: Run phase-12 ${{ env.STAGE }}
+        run: |
+          uv run --no-sync python scripts/phase12_us.py "$STAGE"
+          uv run --no-sync python scripts/phase12_us.py report > /dev/null
+      - name: Commit results to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase12/ results/holdout_log.jsonl
+          git commit -qm "phase12 $STAGE — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done
