@@ -108,3 +108,78 @@ proxies:
   - {name: X_QVAL,  weights: {QVAL: 1.0}}
   - {name: X_SPY,   weights: {SPY: 1.0}}
   - {name: X_6040,  weights: {SPY: 0.6, AGG: 0.4}}
+
+# ===========================================================================
+# Part 2 — part C candidates. Appended 2026-12-01 AFTER the gaps job (run
+# 46542291381, dev window only) and BEFORE any candidate was scored.
+# Each candidate targets a gap measured in part B (results/phase12/gaps.json):
+#   G1 drawdown = SPY's (B50 MDD -33.7% vs SPY -33.8%; beta 1.08; every deep
+#      drawdown is the market leg)                    -> conditional vol target
+#   G2 cost drag 1.9%/yr on B50 (10.8x turnover/yr)   -> hold buffer (buy/hold spread)
+#   G3 unrewarded concentration (B50 residual vol 8.2%, residual IR 0.37)
+#                                                     -> 20-name sleeves
+#   G4 one style per book, B50 alpha t = 1.1; B50/QV50 active-return corr 0.21
+#                                                     -> integrated multi-signal
+#                                                        composite vs a book mix
+# Not chosen: sector neutralisation (allocation effect +0.7%/yr for B50 and
+# -1.0%/yr for QV50: mixed sign, noise-sized), and any one rebalance weekday
+# from the part-B schedule grid (picking the best of 9 schedules on dev would
+# be selecting on timing luck).
+# ===========================================================================
+
+# Integrated composite (Fitzgibbons, Friedman, Pomorski & Serban 2017):
+# equal-weight mean of five member-ranked legs, re-ranked among members.
+#   mom       12-1 month return (the B50 leg)
+#   value     mean rank of EBIT/TEV, B/M, E/P
+#   quality   mean rank of GP/A, ROA, ROE
+#   lowrisk   minus 252-day realised volatility
+#   issuance  minus 12-month net share issuance (buybacks rank high;
+#             Pontiff & Woodgate 2008), split-guarded
+# A name needs mom, value and quality; a missing lowrisk/issuance leg sits
+# at the neutral 0.5. PEAD/SUE is left out: phase 10 found it below SPY on
+# this universe and Martineau (2022) finds large-cap PEAD gone since 2006.
+mf:
+  legs: [mom, value, quality, lowrisk, issuance]
+  required: [mom, value, quality]
+  vol_days: 252
+  issuance_lag: 252
+
+# Unlevered conditional volatility target (Bongaerts, Kang & van Dijk 2020),
+# applied to the WHOLE book (core + sleeve): exposure = min(1, 80th pct of
+# the trailing 3y of 21-day vol / today's 21-day vol) of the book's own
+# cost-free return, in 0.1 steps; the freed share is held in BIL. It only
+# de-risks, never levers.
+vol_target: {win: 21, lookback: 756, q: 0.80, min_obs: 252, step: 0.1}
+
+# Candidates (dev = yearly episodes 2017-2025, book flat each 1 January;
+# every sleeve ranks PIT members only and holds 50% SPY).
+#   keep   hold buffer: a held name stays while it ranks in the day's top
+#          `keep` (Novy-Marx & Velikov 2016); new buys come from the top n
+#   vt     the vol-target overlay above
+#   mix    a weighted sum of other candidates' daily books
+candidates:
+  - {name: A_spy,      kind: hold, weights: {SPY: 1.0}}
+  - {name: B50_honest, kind: sleeve, comp: b50, n: 6}                  # the bar
+  - {name: QV50,       kind: sleeve, comp: qv,  n: 20}                 # reference (already a paper shadow)
+  - {name: B50_buf,    kind: sleeve, comp: b50, n: 6, keep: 12}        # G2
+  - {name: B50_vt,     kind: sleeve, comp: b50, n: 6, vt: true}        # G1
+  - {name: MX50,       kind: mix, parts: {B50_honest: 0.5, QV50: 0.5}} # G4 mix
+  - {name: MF20,       kind: sleeve, comp: mf,  n: 20}                 # G3 + G4 integrate
+  - {name: MF20_bvt,   kind: sleeve, comp: mf,  n: 20, keep: 40, vt: true}  # end model: G1-G4
+
+# Finalists (dev only): eligible = every candidate except A_spy, B50_honest
+# and QV50 whose dev MDD >= B50_honest dev MDD - mdd_tol; the top k by dev
+# Sharpe, plus the end model if it is not among them.
+finalists: {k: 2, mdd_tol: 0.02, always: [MF20_bvt]}
+
+# Promotion to PAPER SHADOW (a configs/candidates/<name>.yaml with
+# validated: false, live_trading: false; no live/paper config is touched)
+# needs ALL of:
+#   1. dev Sharpe > B50_honest dev Sharpe AND dev MDD >= B50_honest dev MDD;
+#   2. holdout Sharpe > B50_honest holdout Sharpe AND holdout MDD >=
+#      B50_honest holdout MDD - mdd_tol;
+#   3. full-sample (dev + holdout) excess-vs-SPY DSR >= B50_honest's at the
+#      same n_trials.
+# Several pass -> the highest full excess-vs-SPY DSR. Replacing the paper
+# book (validated: true) would further need full-sample DSR >= min_dsr.
+promotion: {baseline: B50_honest, mdd_tol: 0.02, min_dsr: 0.95}

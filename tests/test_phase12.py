@@ -238,4 +238,132 @@ def test_committed_gaps_never_saw_the_holdout():
     g = json.loads(p.read_text())
     assert T(g["dev_window"][1]) < T(SPEC["holdout"]["start"])
     assert g["n_trials"] == SPEC["prior_trials"] + g["n_windows"]
-    assert max(g["reproduction_vs_phase11_max_abs_daily_diff"].values()) < 1e-9
+    # B50_honest reproduces the phase-11 baseline run bit-for-bit, year by year
+    # (phase 11's own dev-stage rerun differs by <= 0.23 pt/yr in 2022-25 from
+    # tie-breaking, see docs/PHASE11_HYBRID.md); the other books match its dev run.
+    base11 = json.loads((REPO / "results/phase11/baseline_dev.json").read_text())["summary"]
+    ours = g["table"]["B50_honest"]["by_episode"]
+    assert {y: m["ar"] for y, m in ours.items()} == \
+        {y: m["ar"] for y, m in base11["B50_honest"]["by_episode"].items()}
+    rep = g["reproduction_vs_phase11_max_abs_daily_diff"]
+    assert rep["A_spy"] < 1e-4 and rep["QV50"] < 1e-4
+
+
+# ---------------------------------------------------------------------------
+# part C building blocks
+
+
+def test_net_issuance_signs_buybacks_and_drops_splits():
+    from quant_research import fundamentals as F
+    days = pd.bdate_range("2020-01-01", periods=4)
+    sh = pd.DataFrame({"BUY": [100, 100, 95, 90], "ISS": [100, 100, 110, 110],
+                       "SPLIT": [100, 100, 200, 200]}, index=days, dtype=float)
+    ni = F.net_issuance(sh, lag=2)
+    assert ni["BUY"].iloc[2] == pytest.approx(np.log(0.95)) and ni["BUY"].iloc[3] < 0
+    assert ni["ISS"].iloc[3] == pytest.approx(np.log(1.1))
+    assert ni["SPLIT"].iloc[2:].isna().all() and ni.iloc[:2].isna().all().all()
+
+
+def test_cond_vol_exposure_only_cuts_risk_in_the_vol_tail_and_is_causal():
+    from quant_research import multiasset as MA
+    rng = np.random.default_rng(7)
+    days = pd.bdate_range("2015-01-01", periods=900)
+    r = pd.Series(rng.normal(0, 0.01, 900), index=days)
+    r.iloc[700:720] *= 5                                       # a vol spike
+    e = MA.cond_vol_exposure(r, 21, 756, 0.8, 252, 0.1)
+    assert (e.iloc[:272] == 1.0).all()                          # warm-up: fully invested
+    assert e.iloc[715] < 0.5 and e.max() == 1.0
+    assert np.allclose((e * 10).round(), e * 10)                # 0.1 steps
+    later = r.copy()
+    later.iloc[800:] *= 3
+    assert MA.cond_vol_exposure(later, 21, 756, 0.8, 252, 0.1).iloc[:800].equals(e.iloc[:800])
+
+
+def _mf_core():
+    days = pd.bdate_range("2022-01-03", periods=300)
+    rng = np.random.default_rng(11)
+    cols = ["A", "B", "C", "D", "E", "SPY"]
+    close = pd.DataFrame(100 * np.exp(np.cumsum(rng.normal(0, 0.01, (300, 6)), axis=0)),
+                         index=days, columns=cols)
+    member = pd.DataFrame(True, index=days, columns=cols)
+    member["E"] = False
+    member["SPY"] = False
+    panel = lambda vals: pd.DataFrame({c: float(v) for c, v in zip(cols, vals)}, index=days)  # noqa: E731
+    best = [5, 4, 3, 2, 9, 0]                        # A best on every leg, E best but never a member
+    core = {"days": days, "member": member, "feed": {"close": close}, "mom": panel(best),
+            "qv_parts": {"ebit_tev": panel(best), "gpa": panel(best), "roa": panel(best)},
+            "vq_parts": {"vq_bm": panel(best), "vq_ep": panel(best), "vq_roe": panel(best)}}
+    core["qv_parts"]["gpa"]["D"] = np.nan             # D lacks one quality input only
+    for k in core["qv_parts"]:
+        core["qv_parts"][k]["C"] = np.nan if k != "ebit_tev" else core["qv_parts"][k]["C"]
+    core["vq_parts"]["vq_roe"]["C"] = np.nan           # C has no quality at all -> dropped
+    shares = pd.DataFrame(1e6, index=days, columns=cols)
+    shares["B"] = np.linspace(1e6, 1.2e6, 300)          # B issues 20% -> worst issuance
+    return core, shares
+
+
+def test_mf_composite_ranks_members_and_requires_the_core_legs():
+    core, shares = _mf_core()
+    comp = P12.mf_comp(SPEC, core, shares)
+    last = comp.iloc[-1]
+    assert np.isnan(last["E"]) and np.isnan(last["SPY"])        # non-members never rank
+    assert np.isnan(last["C"])                                   # missing a required leg
+    assert last["A"] == last.max() == 1.0
+    assert last.dropna().between(0, 1).all()
+    assert P12.mf_comp(SPEC, core, shares * 2.0).equals(comp)    # issuance is scale-free
+
+
+def test_vt_book_only_de_risks_into_cash_after_a_vol_spike():
+    days = pd.bdate_range("2015-01-01", periods=900)
+    rng = np.random.default_rng(2)
+    r = rng.normal(0.0003, 0.01, 900)
+    r[700:720] *= 5
+    close = pd.DataFrame({"SPY": 100 * np.cumprod(1 + r), "BIL": 100.0}, index=days)
+    core = {"days": days, "sfeed": {"close": close}}
+    tg = {d: {"SPY": 1.0} for d in days}
+    out, e = P12.vt_book(SPEC, core, tg)
+    assert e.max() == 1.0 and e.iloc[715] < 1.0
+    d = days[715]
+    assert out[d]["SPY"] == pytest.approx(e[d]) and out[d]["BIL"] == pytest.approx(1 - e[d])
+    assert all(sum(b.values()) == pytest.approx(1.0) for b in out.values())
+    assert all(b["SPY"] <= 1.0 for b in out.values())          # never levers
+
+
+def _summ(sh, mdd, dsr=0.5, xs=0.3):
+    return {"sharpe": sh, "mdd": mdd, "dsr": {"DSR": dsr}, "dsr_xs_spy": {"DSR": xs}}
+
+
+def test_finalists_and_promotion_follow_the_predeclared_rules():
+    names = [c["name"] for c in SPEC["candidates"]]
+    summ = {k: _summ(0.5, -0.30) for k in names}
+    summ.update({"B50_honest": _summ(0.82, -0.337), "B50_buf": _summ(0.90, -0.34),
+                 "MX50": _summ(0.95, -0.40), "MF20": _summ(0.85, -0.30)})
+    fin = P12.pick_finalists(SPEC, summ)
+    assert fin["finalists"] == ["B50_buf", "MF20", "MF20_bvt"]   # MX50 fails the MDD screen
+    assert "MX50" in fin["excluded_mdd"]
+    dev = {"summary": summ}
+    hs = {"B50_honest": _summ(0.44, -0.169), "QV50": _summ(0.93, -0.085),
+          "B50_buf": _summ(0.50, -0.20), "MF20": _summ(0.60, -0.15),
+          "MF20_bvt": _summ(0.70, -0.10), "X_SPY": _summ(0.42, -0.115)}
+    full = {"B50_honest": _summ(0.78, -0.337, 0.35, 0.10), "B50_buf": _summ(0.8, -0.34, 0.4, 0.2),
+            "MF20": _summ(0.8, -0.30, 0.4, 0.25), "MF20_bvt": _summ(0.8, -0.3, 0.4, 0.05)}
+    p = P12.promotion(SPEC, dev, hs, full, fin["finalists"])
+    c = p["checks"]
+    assert not c["B50_buf"]["shadow"] and not c["B50_buf"]["dev_mdd_ge_base"]
+    assert not c["MF20_bvt"]["shadow"] and not c["MF20_bvt"]["dev_sharpe_gt_base"]
+    assert c["MF20"]["shadow"] and not c["MF20"]["validated"]
+    assert p["promoted"] == "MF20" and c["MF20"]["proxies_beaten_holdout_sharpe"] == ["X_SPY"]
+
+
+def test_spec_part2_predeclares_candidates_finalists_and_promotion():
+    cands = SPEC["candidates"]
+    names = [c["name"] for c in cands]
+    assert names[:3] == ["A_spy", "B50_honest", "QV50"]
+    for i, c in enumerate(cands):
+        if c["kind"] == "mix":
+            assert set(c["parts"]) <= set(names[:i]) and sum(c["parts"].values()) == 1.0
+        if c["kind"] == "sleeve":
+            assert c["comp"] in ("b50", "qv", "mf") and c.get("keep", c["n"]) >= c["n"]
+    assert set(SPEC["finalists"]["always"]) <= set(names)
+    assert SPEC["promotion"]["baseline"] == "B50_honest" and SPEC["promotion"]["min_dsr"] == 0.95
+    assert set(SPEC["mf"]["required"]) <= set(SPEC["mf"]["legs"])

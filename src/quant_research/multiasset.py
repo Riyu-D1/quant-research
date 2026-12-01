@@ -322,6 +322,19 @@ def crash_exposure(spy: pd.Series, days: pd.DatetimeIndex, sma_n: int,
     return pd.Series(out, index=days)
 
 
+def cond_vol_exposure(r: pd.Series, win: int, lookback: int, q: float,
+                      min_obs: int, step: float) -> pd.Series:
+    """Unlevered conditional volatility targeting (Bongaerts, Kang & van
+    Dijk 2020): exposure = min(1, q-quantile of the trailing `lookback`
+    days of win-day realised vol / today's win-day vol), rounded to `step`
+    so small vol moves do not trade. 1 until `min_obs` vols exist. Every
+    input at t is known at close t; the result scales the book decided at t."""
+    sig = r.rolling(win, min_periods=win).std()
+    thr = sig.rolling(lookback, min_periods=min_obs).quantile(q)
+    e = ((thr / sig).clip(upper=1.0) / step).round() * step
+    return e.where(thr.notna() & (sig > 0), 1.0)
+
+
 def scale_book(books: dict, exposure: pd.Series, cash: str) -> dict:
     """Multiply every non-cash weight by exposure[d]; freed share -> cash."""
     out = {}

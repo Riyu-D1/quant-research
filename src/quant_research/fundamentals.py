@@ -155,7 +155,7 @@ def vq_features(facts: pd.DataFrame, shares: pd.DataFrame | None,
     return out
 
 
-def _shares_visible(shares: pd.DataFrame | None,
+def shares_visible(shares: pd.DataFrame | None,
                     days: pd.DatetimeIndex) -> np.ndarray:
     """Latest-filed shares outstanding visible at each day (filed < D)."""
     if shares is None or shares.empty:
@@ -196,7 +196,7 @@ def qv_inputs(facts: pd.DataFrame, shares: pd.DataFrame | None,
         "debt": _latest_point(g["debt"], days),
         "gp": gp,
         "ni": _ttm(g["ni"], days),
-        "shares": _shares_visible(shares, days)})
+        "shares": shares_visible(shares, days)})
     return out
 
 
@@ -221,3 +221,15 @@ def qv_features(facts: pd.DataFrame, shares: pd.DataFrame | None,
         out["gpa"] = inp["gp"] / assets
         out["roa"] = inp["ni"] / assets
     return out
+
+
+def net_issuance(shares: pd.DataFrame, lag: int = 252,
+                 band: tuple[float, float] = (0.75, 4 / 3)) -> pd.DataFrame:
+    """log(shares_t / shares_{t-lag}) on a days x symbols panel of visible
+    (filed < D) shares outstanding — Pontiff & Woodgate (2008) net share
+    issuance; buybacks are negative. dei share counts are not split-
+    adjusted, so a ratio outside `band` (a 3:2 or larger split, a reverse
+    split, or a share-count error) is set to NaN rather than read as
+    issuance."""
+    ratio = shares / shares.shift(lag)
+    return np.log(ratio.where((ratio >= band[0]) & (ratio <= band[1])))

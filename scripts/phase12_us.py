@@ -3,6 +3,8 @@
 
     uv run python scripts/phase12_us.py data     # Ken French factors + GICS sector history (free, no key)
     uv run python scripts/phase12_us.py gaps     # part B diagnostics, dev window, holdout sealed
+    uv run python scripts/phase12_us.py dev      # part C candidates, dev window, holdout sealed
+    uv run python scripts/phase12_us.py holdout  # the frozen finalists, ONCE
     uv run python scripts/phase12_us.py report   # markdown tables from the committed jsons (light)
 
 Heavy commands run on GitHub Actions only (.github/workflows/phase12.yml).
@@ -15,6 +17,7 @@ import argparse
 import datetime as dt
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -44,6 +47,10 @@ SPEC_PATH = REPO / "configs" / "experiments" / "phase12_us.yaml"
 OUT = REPO / "results" / "phase12"
 GAPS_OUT = OUT / "gaps.json"
 GAPS_DAILY = OUT / "gaps_daily.csv"
+DEV_OUT = OUT / "dev.json"
+DEV_DAILY = OUT / "dev_daily.csv"
+HOLD_OUT = OUT / "holdout.json"
+CAND_DIR = REPO / "configs" / "candidates"
 TABLES = OUT / "tables.md"
 LOG_PATH = REPO / "results" / "holdout_log.jsonl"
 SPEC_TAG = "phase12_us.yaml"
@@ -205,24 +212,26 @@ def write_log(rows: list[dict], stage: str) -> None:
     LOG_PATH.write_text("\n".join(lines + [json.dumps(r, default=str) for r in rows]) + "\n")
 
 
-def frozen_sharpes(spy_r: pd.Series) -> tuple[list[float], list[float]]:
+def frozen_sharpes(spy_r: pd.Series) -> tuple[list[float], list[float], list[float]]:
     """Trial-Sharpe sets for the DSR, frozen to the phase-10 + phase-11 dev
     candidates: Sharpe vs BIL (as committed) and Sharpe vs SPY (from their
-    committed dev daily returns, plus 0 for SPY itself)."""
+    committed dev daily returns, plus 0 for SPY itself). The third set
+    (phase-11 candidates only, the narrower phase-11 convention) is a
+    reported sensitivity, not the predeclared statistic."""
     tot = P11.phase10_dev_sharpes()
     d11 = json.loads((REPO / "results/phase11/dev.json").read_text())["summary"]
     c11 = [c["name"] for c in yaml.safe_load(
         (REPO / "configs/experiments/phase11_us.yaml").read_text())["candidates"]]
     tot += [d11[k]["sharpe"] for k in c11]
-    xs = [0.0]
+    xs = {}
     for daily, spec in (("results/phase10/dev_daily.csv", "phase10_us.yaml"),
                         ("results/phase11/dev_daily.csv", "phase11_us.yaml")):
         dd = pd.read_csv(REPO / daily, index_col=0, parse_dates=True)
         names = [c["name"] for c in yaml.safe_load(
             (REPO / "configs/experiments" / spec).read_text())["candidates"]]
-        xs += [MA.perf(dd[k].dropna(), spy_r)["sharpe"] for k in names
-               if k in dd.columns and k != "A_spy"]
-    return tot, xs
+        xs[spec] = [MA.perf(dd[k].dropna(), spy_r)["sharpe"] for k in names
+                    if k in dd.columns and k != "A_spy"]
+    return tot, [0.0] + xs["phase10_us.yaml"] + xs["phase11_us.yaml"], [0.0] + xs["phase11_us.yaml"]
 
 
 def log_rows(stage: str, summ: dict, names: list[str], n: int, re_viewed=()) -> list[dict]:
@@ -326,7 +335,7 @@ def cmd_gaps(spec: dict) -> dict:
     assert prior == spec["prior_trials"], f"log total {prior} != spec {spec['prior_trials']}"
     n_win = sum(len(r["by_episode"]) for r in {**res, **sched}.values())
     n = prior + n_win
-    srs, srs_xs = frozen_sharpes(core["spy_r"])
+    srs, srs_xs, _ = frozen_sharpes(core["spy_r"])
     rf, spy_r = core["rf"], core["spy_r"]
     table = {}
     for k, r in {**res, **sched, **pres}.items():
@@ -417,6 +426,240 @@ def cmd_gaps(spec: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# part C: candidates
+
+
+def mf_comp(spec: dict, core: dict, shares: pd.DataFrame) -> pd.DataFrame:
+    """The integrated multi-signal composite: equal-weight mean of the
+    member-ranked legs in spec.mf, re-ranked among the day's members.
+    shares: days x symbols visible (filed < D) shares outstanding."""
+    cfg, m = spec["mf"], core["member"]
+    q, v, close = core["qv_parts"], core["vq_parts"], core["feed"]["close"]
+    ranks = {"mom": P11.member_rank(core["mom"], m),
+             "value": P11.member_rank(P11.mean_rank([q["ebit_tev"], v["vq_bm"], v["vq_ep"]], m), m),
+             "quality": P11.member_rank(P11.mean_rank([q["gpa"], q["roa"], v["vq_roe"]], m), m),
+             "lowrisk": P11.member_rank(-MA.realised_vol(close, cfg["vol_days"]), m),
+             "issuance": P11.member_rank(-F.net_issuance(shares, cfg["issuance_lag"]), m)}
+    W = pd.DataFrame(1.0, index=core["days"], columns=cfg["legs"])
+    comp = P9.weighted_blend({k: ranks[k] for k in cfg["legs"]}, W, cfg["required"])
+    return P11.member_rank(comp, m)
+
+
+def vt_book(spec: dict, core: dict, targets: dict) -> tuple[dict, pd.Series]:
+    """Scale the whole book by the conditional vol-target exposure of its
+    own cost-free return; the freed share goes to the cash ETF."""
+    days = core["days"]
+    r = AT.book_returns(AT.weights_frame(targets, days), core["sfeed"]["close"])
+    e = MA.cond_vol_exposure(r, **spec["vol_target"]).reindex(days).fillna(1.0)
+    return MA.scale_book(targets, e, spec["cash_symbol"]), e
+
+
+def candidate_targets(spec: dict, core: dict) -> tuple[dict, dict]:
+    """{name: {day: book}} for every candidate over all of core's days, and
+    the vol-target exposure series of the vt candidates."""
+    days, close, cap = core["days"], core["feed"]["close"], spec["max_stock_weight"]
+    log("composites: b50, qv, mf")
+    shares = P11.fund_panels(spec, core["feed"],
+                             lambda fs, sh, c, d: {"shares": F.shares_visible(sh, d)})["shares"]
+    comps = {"b50": P11.b50_honest(core), "qv": P11.qv_comp(core),
+             "mf": mf_comp(spec, core, shares.reindex(columns=close.columns))}
+    tg, expo = {}, {}
+    for c in spec["candidates"]:
+        if c["kind"] == "hold":
+            t = P11.hold_targets(c["weights"], days)
+        elif c["kind"] == "sleeve":
+            t = sleeve_book(comps[c["comp"]], close, days, c["n"], cap, keep=c.get("keep"))
+        else:
+            t = MA.combine([(w, tg[p]) for p, w in c["parts"].items()])
+        if c.get("vt"):
+            t, expo[c["name"]] = vt_book(spec, core, t)
+        tg[c["name"]] = t
+    return tg, expo
+
+
+def summarise(k: str, r: dict, core: dict, ff: pd.DataFrame, lags: int, n: int | None,
+              sets: tuple | None) -> dict:
+    """Risk table row + FF5/MOM attribution; DSRs when n/sets are given."""
+    d = r["daily"]
+    m = AT.risk_metrics(d, core["rf"], core["spy_r"])
+    m["turnover"] = r["turnover"]
+    if "cost" in r:
+        m["cost_paid_ann"] = float(r["cost"].mean() * 252)
+    y = (d - ff["RF"].reindex(d.index)).dropna()
+    a = AT.factor_attribution(y, ff[FACTORS], lags)
+    m["ff"] = {k: a[k] for k in ("alpha_ann", "t_alpha", "beta", "r2", "resid_vol_ann", "resid_ir")}
+    if sets is not None:
+        srs, srs_xs, srs_xs11 = sets
+        m["dsr"] = P10.dsr(d, core["rf"], n, srs)
+        xs = k != "A_spy"
+        m["dsr_xs_spy"] = P10.dsr(d, core["spy_r"], n, srs_xs) if xs else None
+        m["dsr_xs_spy_p11conv"] = P10.dsr(d, core["spy_r"], n, srs_xs11) if xs else None
+    else:
+        m["dsr"] = m["dsr_xs_spy"] = m["dsr_xs_spy_p11conv"] = None
+    m["by_episode"] = r["by_episode"]
+    return m
+
+
+def pick_finalists(spec: dict, summ: dict) -> dict:
+    cfg, base = spec["finalists"], spec["promotion"]["baseline"]
+    pool = [c["name"] for c in spec["candidates"] if c["name"] not in ("A_spy", base, "QV50")]
+    ok = [k for k in pool if summ[k]["mdd"] >= summ[base]["mdd"] - cfg["mdd_tol"]]
+    ranked = sorted(ok, key=lambda k: -summ[k]["sharpe"])
+    fins = ranked[:cfg["k"]] + [k for k in cfg["always"] if k not in ranked[:cfg["k"]]]
+    return {"rule": f"top {cfg['k']} by dev Sharpe with dev MDD >= {base} - {cfg['mdd_tol']}, "
+                    f"plus {cfg['always']}",
+            "eligible_ranked": ranked, "excluded_mdd": sorted(set(pool) - set(ok)),
+            "finalists": fins}
+
+
+def check_picks(tg: dict, names: list[str], win: pd.DataFrame, days=None) -> None:
+    for k in names:
+        t = tg[k] if days is None else {d: tg[k][d] for d in days}
+        bad = pit.non_member_picks(P11.picks_frame(t), win)
+        assert bad.empty, f"{k} picked non-members:\n{bad.head()}"
+
+
+def expo_summary(expo: dict, eps: dict) -> dict:
+    return {k: {ep: {"mean": float(e.reindex(d).mean()), "min": float(e.reindex(d).min()),
+                     "days_below_1": float((e.reindex(d) < 1).mean())} for ep, d in eps.items()}
+            for k, e in expo.items()}
+
+
+def cmd_dev(spec: dict) -> dict:
+    t0 = time.time()
+    hstart = pd.Timestamp(spec["holdout"]["start"])
+    core = P11.build_core(spec, end_excl=hstart)
+    assert core["days"][-1] < hstart, "holdout leaked into dev"
+    core["qv_parts"] = P11.fund_panels(spec, core["feed"], F.qv_features)
+    eps = P10.dev_episodes(core["days"], spec["dev_start_year"])
+    tg, expo = candidate_targets(spec, core)
+    names = [c["name"] for c in spec["candidates"]]
+    check_picks(tg, [k for k in names if k != "A_spy"], core["win"])
+    res = {}
+    for k in names:
+        log(k)
+        res[k] = run_book(spec, core, tg[k], eps)
+    pres = P11.score_proxies(spec, core, eps)
+    prior = stage_trials("gaps")
+    assert prior > 0, "run the gaps stage first"
+    n_win = sum(len(r["by_episode"]) for r in res.values())
+    n = prior + n_win
+    sets = frozen_sharpes(core["spy_r"])
+    ff, lags = load_factors(spec), spec["factors"]["nw_lags"]
+    summ = {k: summarise(k, r, core, ff, lags, n, sets) for k, r in res.items()}
+    summ.update({k: summarise(k, r, core, ff, lags, None, None) for k, r in pres.items()})
+    fin = pick_finalists(spec, summ)
+    pd.DataFrame({k: r["daily"] for k, r in {**res, **pres}.items()}).to_csv(
+        DEV_DAILY, float_format="%.10g")
+    write_log(log_rows("dev", summ, names, n), "dev")
+    out = {"stage": "phase12_dev", "git_sha": git_sha(), "ts": dt.datetime.now().isoformat(),
+           "dev_window": [str(core["days"][0].date()), str(core["days"][-1].date())],
+           "holdout": spec["holdout"], "episodes": list(eps), "prior_trials": prior,
+           "n_dev_windows": n_win, "n_trials": n, "summary": summ, "finalists": fin,
+           "vol_target_exposure": expo_summary(expo, eps),
+           "proxy_windows": P10.proxy_windows(spec, {**res, **pres}, core["rf"],
+                                              ["B50_honest", "QV50"] + fin["finalists"]),
+           "runtime_s": round(time.time() - t0, 1)}
+    DEV_OUT.write_text(json.dumps(out, indent=1, default=str))
+    log(f"n_trials = {prior} + {n_win} = {n}; finalists {fin['finalists']}; wrote {DEV_OUT}")
+    return out
+
+
+def promotion(spec: dict, dev: dict, hs: dict, full: dict, fins: list[str]) -> dict:
+    cfg = spec["promotion"]
+    base = cfg["baseline"]
+    bx = full[base]["dsr_xs_spy"]["DSR"]
+    checks = {}
+    for k in fins:
+        d, h, f = dev["summary"][k], hs[k], full[k]
+        c = {"dev_sharpe_gt_base": d["sharpe"] > dev["summary"][base]["sharpe"],
+             "dev_mdd_ge_base": d["mdd"] >= dev["summary"][base]["mdd"],
+             "holdout_sharpe_gt_base": h["sharpe"] > hs[base]["sharpe"],
+             "holdout_mdd_ok": h["mdd"] >= hs[base]["mdd"] - cfg["mdd_tol"],
+             "full_dsr_xs_ge_base": f["dsr_xs_spy"]["DSR"] >= bx,
+             "full_dsr": f["dsr"]["DSR"], "full_dsr_xs_spy": f["dsr_xs_spy"]["DSR"],
+             "beats_qv50_holdout_sharpe": h["sharpe"] > hs["QV50"]["sharpe"],
+             "proxies_beaten_holdout_sharpe": [p for p in hs if p.startswith("X_")
+                                               and h["sharpe"] > hs[p]["sharpe"]]}
+        c["shadow"] = all(c[x] for x in ("dev_sharpe_gt_base", "dev_mdd_ge_base",
+                                         "holdout_sharpe_gt_base", "holdout_mdd_ok",
+                                         "full_dsr_xs_ge_base"))
+        c["validated"] = c["shadow"] and c["full_dsr"] >= cfg["min_dsr"]
+        checks[k] = c
+    win = [k for k, c in checks.items() if c["shadow"]]
+    return {"baseline": base, "baseline_full_dsr_xs_spy": bx, "checks": checks,
+            "promoted": max(win, key=lambda k: checks[k]["full_dsr_xs_spy"]) if win else None}
+
+
+def write_candidate(spec: dict, name: str, chk: dict, hs: dict, full: dict, run_id: str) -> Path:
+    c = next(x for x in spec["candidates"] if x["name"] == name)
+    body = {"strategy": name, "status": "paper_shadow_candidate", "validated": False,
+            "live_trading": False, "source": f"configs/experiments/{SPEC_TAG}",
+            "definition": c, "mf": spec["mf"] if c.get("comp") == "mf" else None,
+            "vol_target": spec["vol_target"] if c.get("vt") else None,
+            "core": {"symbol": spec["core_symbol"], "weight": 0.5}, "cash_symbol": spec["cash_symbol"],
+            "rebalance_band": spec["rebalance_band"],
+            "risk": {"max_position_weight": spec["max_stock_weight"]},
+            "membership_csv": spec["membership_csv"],
+            "evidence": {"holdout_sharpe": hs[name]["sharpe"], "holdout_mdd": hs[name]["mdd"],
+                         "full_dsr": chk["full_dsr"], "full_dsr_xs_spy": chk["full_dsr_xs_spy"],
+                         "full_sharpe": full[name]["sharpe"], "run": run_id}}
+    CAND_DIR.mkdir(parents=True, exist_ok=True)
+    p = CAND_DIR / f"{name.lower()}.yaml"
+    p.write_text("# Phase-12 paper-shadow candidate. NOT validated; not read by any paper/live job.\n"
+                 + yaml.safe_dump(body, sort_keys=False))
+    return p
+
+
+def cmd_holdout(spec: dict) -> dict:
+    if HOLD_OUT.exists():
+        sys.exit(f"{HOLD_OUT} exists — the holdout is scored ONCE (predeclared)")
+    dev = json.loads(DEV_OUT.read_text())
+    fins = dev["finalists"]["finalists"]
+    base = spec["promotion"]["baseline"]
+    t0 = time.time()
+    core = P11.build_core(spec, end_excl=None)
+    core["qv_parts"] = P11.fund_panels(spec, core["feed"], F.qv_features)
+    h0, h1 = pd.Timestamp(spec["holdout"]["start"]), pd.Timestamp(spec["holdout"]["end"])
+    hd = core["days"][(core["days"] >= h0) & (core["days"] <= h1)]
+    eps = {"holdout": hd}
+    tg, expo = candidate_targets(spec, core)
+    names = list(dict.fromkeys(["A_spy", base, "QV50"] + fins))
+    check_picks(tg, [k for k in names if k != "A_spy"], core["win"], hd)
+    res = {k: run_book(spec, core, tg[k], eps) for k in names}
+    pres = P11.score_proxies(spec, core, eps)
+    n = dev["n_trials"] + sum(len(r["by_episode"]) for r in res.values())
+    sets = frozen_sharpes(core["spy_r"])
+    ff, lags = load_factors(spec), spec["factors"]["nw_lags"]
+    hs = {k: summarise(k, r, core, ff, lags, None, None) for k, r in {**res, **pres}.items()}
+    dd = pd.read_csv(DEV_DAILY, index_col=0, parse_dates=True)
+    full = {}
+    for k, r in {**res, **pres}.items():
+        d = pd.concat([dd[k].dropna(), r["daily"]]).sort_index()
+        full[k] = summarise(k, {"daily": d, "turnover": None, "by_episode": None}, core, ff, lags,
+                            n if k in res else None, sets if k in res else None)
+    promo = promotion(spec, dev, hs, full, fins)
+    run_id = os.environ.get("GITHUB_RUN_ID", "local")
+    if promo["promoted"]:
+        k = promo["promoted"]
+        promo["config"] = str(write_candidate(spec, k, promo["checks"][k], hs, full, run_id)
+                              .relative_to(REPO))
+    rows = log_rows("holdout", hs, names, n, re_viewed=("A_spy", base, "QV50"))
+    for r in rows:
+        r["dsr"] = full[r["candidate"].split(":", 1)[1]]["dsr"]
+        r["design_saw_holdout_benchmarks"] = True
+    write_log(rows, "holdout")
+    out = {"stage": "phase12_holdout", "git_sha": git_sha(), "ts": dt.datetime.now().isoformat(),
+           "holdout_window": [str(hd[0].date()), str(hd[-1].date())], "finalists": fins,
+           "n_trials": n, "holdout": hs, "full_sample": full, "promotion": promo,
+           "vol_target_exposure": expo_summary({k: e for k, e in expo.items() if k in names}, eps),
+           "runtime_s": round(time.time() - t0, 1)}
+    HOLD_OUT.write_text(json.dumps(out, indent=1, default=str))
+    log(f"wrote {HOLD_OUT}: promoted={promo['promoted']} ({out['runtime_s']}s)")
+    return out
+
+
+# ---------------------------------------------------------------------------
 # report
 
 
@@ -489,8 +732,50 @@ def gaps_tables(g: dict) -> list[str]:
     return L
 
 
+def _row(k: str, m: dict) -> str:
+    f = m["ff"]
+    return (f"| {k} | {_p(m['ar'])} | {_p(m['sharpe'], '{:.2f}')} | {_p(m['sortino'], '{:.2f}')} "
+            f"| {_p(m['mdd'])} | {_p(m['calmar'], '{:.2f}')} | {_p(m['xs_ar'])} | {_p(m['ir'], '{:.2f}')} "
+            f"| {_p(f['alpha_ann'])} ({f['t_alpha']:+.1f}) | {f['beta']['Mkt-RF']:.2f} "
+            f"| {_p(m['turnover'], '{:.3f}')} | {_p((m['dsr'] or {}).get('DSR'), '{:.2f}')} "
+            f"| {_p((m['dsr_xs_spy'] or {}).get('DSR'), '{:.2f}')} |")
+
+
+HEAD = ["| book | CAGR | Sharpe | Sortino | MDD | Calmar | xs-SPY AR | IR vs SPY | FF alpha (t) "
+        "| mkt beta | turnover/day | DSR | DSR xs-SPY |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+
+
+def dev_tables(d: dict) -> list[str]:
+    S = d["summary"]
+    L = ["", f"## Part C dev ({d['episodes'][0]} .. {d['episodes'][-1]}, n_trials = {d['n_trials']})",
+         "", *HEAD]
+    L += [_row(k, m) for k, m in S.items()]
+    yrs = d["episodes"]
+    L += ["", "| year | " + " | ".join(k for k in S if not k.startswith("X_")) + " |",
+          "|---|" + "---|" * sum(1 for k in S if not k.startswith("X_"))]
+    for y in yrs:
+        L.append(f"| {y} | " + " | ".join(_p(S[k]["by_episode"][y]["total"])
+                                         for k in S if not k.startswith("X_")) + " |")
+    L += ["", f"Finalists: {d['finalists']['finalists']} ({d['finalists']['rule']})"]
+    return L
+
+
+def holdout_tables(h: dict) -> list[str]:
+    L = ["", f"## Holdout {h['holdout_window'][0]} .. {h['holdout_window'][1]} (scored once, "
+         f"n_trials = {h['n_trials']})", "", *HEAD]
+    L += [_row(k, m) for k, m in h["holdout"].items()]
+    L += ["", "### Full sample (dev + holdout)", "", *HEAD]
+    L += [_row(k, m) for k, m in h["full_sample"].items()]
+    L += ["", "### Promotion checks", "", "```", json.dumps(h["promotion"], indent=1, default=str), "```"]
+    return L
+
+
 def cmd_report() -> str:
     lines = gaps_tables(json.loads(GAPS_OUT.read_text())) if GAPS_OUT.exists() else []
+    if DEV_OUT.exists():
+        lines += dev_tables(json.loads(DEV_OUT.read_text()))
+    if HOLD_OUT.exists():
+        lines += holdout_tables(json.loads(HOLD_OUT.read_text()))
     txt = "\n".join(lines) + "\n"
     TABLES.write_text(txt)
     print(txt)
@@ -499,13 +784,17 @@ def cmd_report() -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["data", "gaps", "report"])
+    ap.add_argument("cmd", choices=["data", "gaps", "dev", "holdout", "report"])
     args = ap.parse_args()
     spec = load_spec()
     if args.cmd == "data":
         cmd_data(spec)
     elif args.cmd == "gaps":
         cmd_gaps(spec)
+    elif args.cmd == "dev":
+        cmd_dev(spec)
+    elif args.cmd == "holdout":
+        cmd_holdout(spec)
     else:
         cmd_report()
 
