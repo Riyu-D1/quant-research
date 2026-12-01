@@ -923,6 +923,95 @@ def compute_signals(cfg: dict, closes: pd.DataFrame,
     return scalars, weights, notes
 
 
+def signal_book(cfg: dict, closes: pd.DataFrame, day: pd.Timestamp,
+                state_dir: Path) -> tuple:
+    """Regime exposure + per-signal scores + signal weights for `day` —
+    the half of run_day the META bot's paper_book experts share, so an
+    expert IS the paper book's recipe. Returns (exposure, regime note,
+    pick_day, sig_scalars, weights, notes)."""
+    sleeve_cfg = cfg.get("sleeve") or {}
+    spy = closes["SPY"].dropna()
+    rc = dict(cfg["regime_cfg"])
+    rc["action"] = rc["actions"][cfg["regime"]]  # none/half/cash -> exposure
+    exposure, why = LV.regime_state(spy, rc, day)
+    log(f"regime: {why} -> exposure {exposure}")
+    shrink_cfg = sleeve_cfg.get("ic_shrink")
+    if shrink_cfg:
+        sc = LV.sleeve_ic_scale(
+            closes, day, {**shrink_cfg, "fwd_h": int(cfg.get("fwd_h", 21))})
+        exposure = round(exposure * sc, 4)
+        log(f"ic_shrink: trailing-IC sleeve scale {sc:.2f} "
+            f"-> exposure {exposure:.2f}")
+
+    # pick_freeze: monthly — the sleeve list is fixed at the month's first
+    # trading day (recomputed there deterministically; needs no state).
+    pick_day = day
+    if sleeve_cfg.get("pick_freeze") == "monthly":
+        mdays = closes.index[(closes.index <= day)
+                             & (closes.index.year == day.year)
+                             & (closes.index.month == day.month)]
+        if len(mdays) and mdays[0] != day:
+            pick_day = mdays[0]
+            log(f"pick_freeze: sleeve list fixed at month open "
+                f"{pick_day.date()}")
+    sig_scalars, weights, notes = compute_signals(cfg, closes, pick_day,
+                                                  state_dir)
+    for n in notes:
+        log(f"  {n}")
+    return exposure, why, pick_day, sig_scalars, weights, notes
+
+
+def price_marks(closes: pd.DataFrame, syms, day: pd.Timestamp
+                ) -> tuple[dict, set]:
+    """Last close <= day per symbol, and the symbols whose last bar is
+    recent. Pick candidates need a RECENT bar (delisted names keep serving
+    history at their last close); held names keep the last-known price so
+    they can still be sold."""
+    prices, fresh = {}, set()
+    for s in syms:
+        if s in closes.columns:
+            ser = closes[s].loc[:day].dropna()
+            if len(ser):
+                prices[s] = float(ser.iloc[-1])
+                if ser.index[-1] >= day - pd.offsets.BDay(7):
+                    fresh.add(s)
+    return prices, fresh
+
+
+def sleeve_targets(cfg: dict, scores: pd.Series, closes: pd.DataFrame,
+                   day: pd.Timestamp, exposure: float
+                   ) -> tuple[list, dict | None]:
+    """Top-N picks and (Phase-7 core+sleeve schema) the weight map; the
+    legacy top-N book returns targets=None."""
+    core_cfg = cfg.get("core") or {}
+    use_core = bool(core_cfg)
+    core_sym = core_cfg.get("symbol", "SPY") if use_core else None
+    sleeve_cfg = cfg.get("sleeve") or {}
+    sleeve_n = int(sleeve_cfg.get("n", cfg["n_positions"])) \
+        if use_core else cfg["n_positions"]
+    smap_w = LV.load_sector_map(REPO / cfg["sector_map"]) \
+        if cfg.get("sector_map") else {}
+    want = CS.pick_top(scores, sleeve_n, smap_w,
+                       sleeve_cfg.get("sector_max"))
+    log(f"top-{sleeve_n} (sector_max={sleeve_cfg.get('sector_max')}): "
+        f"{', '.join(want) or '(none — flat)'}")
+    if not use_core:
+        return want, None
+    iv = CS.invvol(closes, want, day) \
+        if sleeve_cfg.get("weighting") == "invvol" else None
+    targets = CS.build_targets(
+        want, float(core_cfg.get("weight", 0.0)), invvol_w=iv,
+        exposure=exposure,
+        risk_off=sleeve_cfg.get("risk_off", "to_core"),
+        core_sym=core_sym,
+        cap=float(cfg.get("risk", {}).get("max_position_weight",
+                                         0.20)))
+    log("targets: " + ", ".join(
+        f"{s} {v:.0%}" for s, v in sorted(
+            targets.items(), key=lambda kv: -kv[1])))
+    return want, targets
+
+
 def run_day(args) -> None:
 
     cfg = load_config(Path(args.config))
@@ -1004,36 +1093,10 @@ def run_day(args) -> None:
     clock_note = market_clock(broker, journal, day, dry)
     log(clock_note)
 
-    # -- regime -------------------------------------------------------------------
+    # -- regime + signals + weights -------------------------------------------
     spy = closes["SPY"].dropna()
-    rc = dict(cfg["regime_cfg"])
-    rc["action"] = rc["actions"][cfg["regime"]]  # none/half/cash -> exposure
-    exposure, why = LV.regime_state(spy, rc, day)
-    log(f"regime: {why} -> exposure {exposure}")
-    shrink_cfg = sleeve_cfg.get("ic_shrink")
-    if shrink_cfg:
-        sc = LV.sleeve_ic_scale(
-            closes, day, {**shrink_cfg, "fwd_h": int(cfg.get("fwd_h", 21))})
-        exposure = round(exposure * sc, 4)
-        log(f"ic_shrink: trailing-IC sleeve scale {sc:.2f} "
-            f"-> exposure {exposure:.2f}")
-
-    # -- signals + weights ---------------------------------------------------------
-    # pick_freeze: monthly — the sleeve list is fixed at the month's first
-    # trading day (recomputed there deterministically; needs no state).
-    pick_day = day
-    if sleeve_cfg.get("pick_freeze") == "monthly":
-        mdays = closes.index[(closes.index <= day)
-                             & (closes.index.year == day.year)
-                             & (closes.index.month == day.month)]
-        if len(mdays) and mdays[0] != day:
-            pick_day = mdays[0]
-            log(f"pick_freeze: sleeve list fixed at month open "
-                f"{pick_day.date()}")
-    sig_scalars, weights, notes = compute_signals(cfg, closes, pick_day,
-                                                  state_dir)
-    for n in notes:
-        log(f"  {n}")
+    exposure, why, pick_day, sig_scalars, weights, notes = signal_book(
+        cfg, closes, day, state_dir)
     if not sig_scalars and (cfg.get("require_signals") or not use_core):
         fail(journal, "no usable signals — nothing to trade")
     if not sig_scalars:
@@ -1048,44 +1111,13 @@ def run_day(args) -> None:
     # out of the universe still need a price so they can be sold, not zombied
     px_syms = set(comp.index) | set(held) \
         | ({core_sym} if use_core else set())
-    prices = {}
-    fresh = set()
-    for s in px_syms:
-        if s in closes.columns:
-            ser = closes[s].loc[:day].dropna()
-            if len(ser):
-                prices[s] = float(ser.iloc[-1])
-                # pick candidates need a RECENT bar (delisted names keep
-                # serving history at their last close); held names keep the
-                # last-known price so they can still be sold
-                if ser.index[-1] >= day - pd.offsets.BDay(7):
-                    fresh.add(s)
+    prices, fresh = price_marks(closes, px_syms, day)
     scores = comp[comp.index.isin(fresh)]
-    smap_w = LV.load_sector_map(REPO / cfg["sector_map"]) \
-        if cfg.get("sector_map") else {}
-    want = CS.pick_top(scores, sleeve_n, smap_w,
-                       sleeve_cfg.get("sector_max"))
-    log(f"top-{sleeve_n} (sector_max={sleeve_cfg.get('sector_max')}): "
-        f"{', '.join(want) or '(none — flat)'}")
 
     # -- order targets: the weight map this run trades toward ----------------
     # computed before the session gates — the missed-session alarm needs
     # the same map to judge "off target" on days that place no orders.
-    if use_core:
-        iv = CS.invvol(closes, want, day) \
-            if sleeve_cfg.get("weighting") == "invvol" else None
-        targets = CS.build_targets(
-            want, float(core_cfg.get("weight", 0.0)), invvol_w=iv,
-            exposure=exposure,
-            risk_off=sleeve_cfg.get("risk_off", "to_core"),
-            core_sym=core_sym,
-            cap=float(cfg.get("risk", {}).get("max_position_weight",
-                                             0.20)))
-        log("targets: " + ", ".join(
-            f"{s} {v:.0%}" for s, v in sorted(
-                targets.items(), key=lambda kv: -kv[1])))
-    else:
-        targets = None
+    want, targets = sleeve_targets(cfg, scores, closes, day, exposure)
 
     # -- budget --------------------------------------------------------------------
     fx = LV.gbpusd() if not dry else 1.27

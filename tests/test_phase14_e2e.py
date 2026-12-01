@@ -94,7 +94,12 @@ def _facts(syms, cik0):
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    t = tmp_path_factory.mktemp("p14")
+    return build_world(tmp_path_factory.mktemp("p14"))
+
+
+def build_world(t: Path) -> dict:
+    """The synthetic phase-14 inputs + spec under `t` (also used by the
+    phase-15 replay smoke test)."""
     rng = np.random.default_rng(0)
     s500, s400 = [f"S{i:02d}" for i in range(24)], [f"M{i:02d}" for i in range(16)]
     _dump(t / "main", s500, "sp500", rng, {"S03": "2018-03-01"}, {"S01": 500})

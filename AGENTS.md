@@ -19,6 +19,11 @@
   for midcap/ETF bars; -> artifact `phase14-inputs`), `[p14:check]` (no book returns), `[p14:dev]`,
   `[p14:sealed]` (after dev) and `[p14:llm]` (after the Kaggle notebook) — each scoring stage refuses
   a second run once its json exists.
+  `meta_bot.yml` (phase 15, the META paper bot) runs `tick` from the paper-trade crons, the `paper-tick`
+  dispatch, a 30-min in-session cron and a daily 10:40 UTC web `collect`; from `phase15/adaptive` the tags
+  `[p15:replay]` (the one replay; refuses once `results/phase15/replay.json` exists), `[p15:collect]` and
+  `[p15:dryday]` run it on a branch, where trading keys and Notion are blanked and nothing is written to
+  the `meta-state` branch (the live state store: `results/meta/`, `data/web/`).
 - Once-only scoring stages: run the whole pipeline on a synthetic dump first
   (`tests/test_phase14_e2e.py` is the template) — a crash after scores are logged costs a second look.
   "Check" outputs must not include anything derived from realised returns or labels (phase 14's
@@ -52,3 +57,20 @@
 - Paper only: never set `live_trading: true` or `validated: true` without strong out-of-sample evidence;
   new candidates go in a predeclared `configs/experiments/phaseN_us.yaml` committed before any run, and
   every scored window counts toward `n_trials` in `results/holdout_log.jsonl`.
+- META bot (phase 15): `tests/test_meta_bot.py` (~25 s) is the mocked full day; `scripts/meta_bot.py tick
+  --dry-run --now <ISO>` replays days offline. One rule (`quant_research.meta.run`) drives live and replay;
+  the live book is recomputed from `results/meta/expert_returns.csv` every run. Decisions are keyed on the
+  decision close and only made before the next open, so a missed run skips, never double-trades. Experts
+  are mixed as sub-accounts (never summed targets), so the 2% band rule still opens small positions.
+- QV50p/B50p experts call `paper_trade.signal_book` / `price_marks` / `sleeve_targets` (extracted from
+  `run_day` unchanged); keep those functions the single path for both the bots and the experts.
+- Web scraping: check robots.txt with `webdata.robots_allows` — the stdlib `urllib.robotparser` drops rules
+  after a blank line and has no wildcards, so it wrongly allows sec.gov `/cgi-bin` (the EDGAR "latest
+  filings" Atom feed is disallowed; use the daily form index + `.hdr.sgml` headers). Wikipedia `/w/api.php`
+  is disallowed for generic agents (use `/wiki/...` pages); Reddit is `Disallow: /`; GlobeNewswire and
+  Business Wire answer robots.txt with 403 (treated as disallowed).
+- EDGAR times: a filing header's `ACCEPTANCE-DATETIME` is US/Eastern; `data.sec.gov/submissions`
+  `acceptanceDateTime` is true UTC (HON 8-K: 07:09:40 in the header = 12:09:40Z in the JSON).
+- FRED's ICE high-yield OAS (BAMLH0A0HYM2) now serves only ~3 years; use BAA10Y for a credit spread with
+  history. GDELT DOC answers bursts (and some shared IPs) with a plain-text "limit requests" note.
+

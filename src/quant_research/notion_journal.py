@@ -47,7 +47,7 @@ DB_PROPS = {
         {"name": "spy<sma+vol>q"}]}},
     "Validated": {"checkbox": {}},
     "Strategy": {"select": {"options": [
-        {"name": "B50"}, {"name": "QV50"}]}},
+        {"name": "B50"}, {"name": "QV50"}, {"name": "META"}]}},
     "EntryType": {"select": {"options": [
         {"name": "trade"}, {"name": "day-summary"},
         {"name": "weights-change"}, {"name": "note"}, {"name": "error"},
@@ -172,7 +172,7 @@ class NotionJournal:
 
     @classmethod
     def _page_ticker(cls, page: dict) -> str:
-        return re.sub(r"^\[(?:B50|QV50)\]\s*", "",
+        return re.sub(r"^\[(?:B50|QV50|META)\]\s*", "",
                       cls._page_title(page))
 
     @classmethod
@@ -181,7 +181,7 @@ class NotionJournal:
         sel = props.get("Strategy", {}).get("select") or {}
         if sel.get("name"):
             return sel["name"]
-        m = re.match(r"^\[(B50|QV50)\]\s*", cls._page_title(page))
+        m = re.match(r"^\[(B50|QV50|META)\]\s*", cls._page_title(page))
         if m:
             return m.group(1)
         rt = props.get("Outcome", {}).get("rich_text", [])
