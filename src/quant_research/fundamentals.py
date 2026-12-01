@@ -89,19 +89,17 @@ def _latest_point(facts: pd.DataFrame, days: pd.DatetimeIndex) -> np.ndarray:
     return out
 
 
-def _ttm(facts: pd.DataFrame, days: pd.DatetimeIndex) -> np.ndarray:
-    """Trailing-twelve-month sum of quarterly facts visible at day D.
-
-    Quarterly = period length <= MAX_QUARTER_DAYS. Each period end
-    contributes its latest `filed` < D version (PIT per end); the TTM is
-    the sum of the 4 most recent ends with a visible version."""
+def _quarter_matrix(facts: pd.DataFrame, days: pd.DatetimeIndex) -> np.ndarray | None:
+    """day x quarter-end matrix of the quarterly (period <= MAX_QUARTER_DAYS)
+    facts visible at day D, ends ascending; each end holds its latest
+    `filed` < D version (PIT per end). None when there are no such facts."""
     if facts.empty:
-        return np.full(len(days), np.nan)
+        return None
     f = facts.copy()
     span = (f["end"] - f["start"]).dt.days
     f = f[span <= MAX_QUARTER_DAYS].sort_values(["end", "filed"])
     if f.empty:
-        return np.full(len(days), np.nan)
+        return None
     d64 = days.values.astype("datetime64[D]")
     cols = []
     for _end, g in f.groupby("end"):          # ascending end order
@@ -110,9 +108,20 @@ def _ttm(facts: pd.DataFrame, days: pd.DatetimeIndex) -> np.ndarray:
         pos = np.searchsorted(filed, d64, side="left") - 1
         cols.append(np.where(pos >= 0,
                              vals[np.clip(pos, 0, len(vals) - 1)], np.nan))
-    M = np.array(cols).T                       # day x quarter-end
+    return np.array(cols).T
+
+
+def _ttm(facts: pd.DataFrame, days: pd.DatetimeIndex) -> np.ndarray:
+    """Trailing-twelve-month sum of quarterly facts visible at day D.
+
+    Quarterly = period length <= MAX_QUARTER_DAYS. Each period end
+    contributes its latest `filed` < D version (PIT per end); the TTM is
+    the sum of the 4 most recent ends with a visible version."""
+    M = _quarter_matrix(facts, days)
     out = np.full(len(days), np.nan)
-    for i in range(len(d64)):
+    if M is None:
+        return out
+    for i in range(len(days)):
         v = M[i][np.isfinite(M[i])]
         if len(v) >= 4:
             out[i] = v[-4:].sum()
@@ -233,3 +242,126 @@ def net_issuance(shares: pd.DataFrame, lag: int = 252,
     issuance."""
     ratio = shares / shares.shift(lag)
     return np.log(ratio.where((ratio >= band[0]) & (ratio <= band[1])))
+
+
+# ---------------------------------------------------------------------------
+# phase 13: point-in-time market cap + extra quality legs
+
+
+def split_index(factor: np.ndarray, jump: float = 1.25, max_den: int = 4,
+                tol: float = 0.01) -> np.ndarray:
+    """Cumulative split index K (1 on the first day, x k on a k-for-1
+    split) from a qlib factor series (adjusted / raw close).
+
+    The dump's factor is scaled by every later split and dividend, so a
+    split shows up as a day-on-day factor ratio r = k. Dividends move it
+    by a fraction of a percent. A day counts as a split when r > jump or
+    r < 1/jump and r (or 1/r for a reverse split) is within `tol` of a
+    ratio p/q with q <= max_den; other large jumps (spin-offs, bad prints)
+    are ignored. K at day t uses factor values up to t only."""
+    f = pd.Series(np.asarray(factor, dtype=float)).ffill().bfill().values
+    if not np.isfinite(f).any():
+        return np.ones(len(f))
+    r = np.r_[1.0, f[1:] / f[:-1]]
+    mult = np.ones(len(f))
+    for i in np.flatnonzero((r > jump) | (r < 1 / jump)):
+        x = r[i] if r[i] > 1 else 1 / r[i]
+        if any(abs(x * q - round(x * q)) <= tol * x * q for q in range(1, max_den + 1)):
+            mult[i] = r[i]
+    return np.cumprod(mult)
+
+
+def split_adjust_shares(shares: pd.DataFrame | None, days: pd.DatetimeIndex,
+                        K: np.ndarray) -> pd.DataFrame | None:
+    """Share counts in first-day share units: shares / K(end), K read at
+    the last day <= the count's period end (K = 1 before the first day).
+    Times raw_close x K(d) this gives the market cap at d using only the
+    splits in (end, d] — point in time."""
+    if shares is None or shares.empty:
+        return shares
+    end = pd.to_datetime(shares["end"]).values.astype("datetime64[D]")
+    pos = np.searchsorted(days.values.astype("datetime64[D]"), end, side="right") - 1
+    return shares.assign(shares=shares["shares"].values / K[np.clip(pos, 0, None)])
+
+
+def merge_tags(facts: pd.DataFrame, order: dict[str, list[str]]) -> pd.DataFrame:
+    """Keep, per (group, start, end) period, only the rows of the
+    highest-priority tag in `order[group]` — several tags merged per period
+    instead of parse_companyfacts' first-tag-a-filer-ever-used rule."""
+    if facts.empty:
+        return facts
+    prio = {(g, t): i for g, tags in order.items() for i, t in enumerate(tags)}
+    f = facts.assign(_p=[prio.get((g, t), len(prio)) for g, t in zip(facts["group"], facts["tag"])])
+    best = f.groupby(["group", "start", "end"], dropna=False)["_p"].transform("min")
+    return f[f["_p"] == best].drop(columns="_p").reset_index(drop=True)
+
+
+def _lagged(x: np.ndarray, lag: int) -> np.ndarray:
+    return np.r_[np.full(min(lag, len(x)), np.nan), x[:-lag]] if lag else x
+
+
+def quality_legs(facts: pd.DataFrame, shares: pd.DataFrame | None,
+                 days: pd.DatetimeIndex, lag: int = 252, fscore_min: int = 6,
+                 quarters: int = 12, min_quarters: int = 8) -> dict:
+    """One symbol -> phase-13 quality legs on `days` (filed < D only).
+
+    fscore     Piotroski (2000): share of the 9 signals that hold, NaN
+               unless >= fscore_min are computable — ROA>0, CFO>0, dROA>0,
+               CFO>NI, d(debt/assets)<0, d(current ratio)>0, shares not
+               up, d(gross margin)>0, d(asset turnover)>0
+    accruals   (NI - CFO) / assets on the latest fiscal year (Sloan 1996)
+    ni_vol     std of the last `quarters` quarterly NI (>= min_quarters)
+               / assets
+    gm_trend   gross margin TTM minus its value `lag` days earlier
+    issuance   log(shares / shares `lag` days earlier), NaN outside
+               [0.75, 4/3] (net_issuance's guard)
+    Flows are TTM of 3-month facts; CFO and the accrual test use the
+    latest fiscal-year (350-380 day) facts because 10-Q cash flows are
+    year-to-date. `shares` must be split-adjusted (split_adjust_shares)."""
+    nan = np.full(len(days), np.nan)
+    out = {k: nan.copy() for k in ("fscore", "accruals", "ni_vol", "gm_trend", "issuance")}
+    if facts.empty:
+        return out
+
+    def g(k):
+        return facts[facts["group"] == k]
+
+    def annual(k):
+        x = g(k)
+        span = (x["end"] - x["start"]).dt.days
+        return _latest_point(x[(span >= 350) & (span <= 380)], days)
+
+    assets = _latest_point(g("assets"), days)
+    assets = np.where(assets > 0, assets, np.nan)
+    ni, rev = _ttm(g("ni"), days), _ttm(g("rev"), days)
+    gp = _ttm(g("gp"), days)
+    gp = np.where(np.isfinite(gp), gp, rev - _ttm(g("cogs"), days))
+    cl = _latest_point(g("cl"), days)
+    ni_fy, cfo_fy = annual("ni"), annual("cfo")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        roa = ni / assets
+        gm = gp / np.where(rev > 0, rev, np.nan)
+        ato = rev / assets
+        lev = _latest_point(g("debt"), days) / assets
+        cr = _latest_point(g("ca"), days) / np.where(cl > 0, cl, np.nan)
+        sh = shares_visible(shares, days)
+        out["issuance"] = net_issuance(pd.Series(sh), lag).values
+        out["accruals"] = (ni_fy - cfo_fy) / assets
+        out["gm_trend"] = gm - _lagged(gm, lag)
+        M = _quarter_matrix(g("ni"), days)
+        if M is not None:
+            for i in range(len(days)):
+                v = M[i][np.isfinite(M[i])][-quarters:]
+                if len(v) >= min_quarters:
+                    out["ni_vol"][i] = v.std(ddof=1) / assets[i]
+    d = {k: x - _lagged(x, lag) for k, x in (("roa", roa), ("lev", lev), ("cr", cr),
+                                              ("gm", gm), ("ato", ato))}
+    tests = [(roa, roa > 0), (cfo_fy, cfo_fy > 0), (d["roa"], d["roa"] > 0),
+             (cfo_fy - ni_fy, cfo_fy > ni_fy), (d["lev"], d["lev"] < 0),
+             (d["cr"], d["cr"] > 0), (out["issuance"], out["issuance"] <= 0),
+             (d["gm"], d["gm"] > 0), (d["ato"], d["ato"] > 0)]
+    ok = np.array([np.isfinite(x) for x, _ in tests])
+    hit = np.array([np.isfinite(x) & t for x, t in tests])
+    n = ok.sum(axis=0)
+    out["fscore"] = np.where(n >= fscore_min, hit.sum(axis=0) / np.maximum(n, 1), np.nan)
+    return out

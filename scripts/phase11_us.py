@@ -229,22 +229,39 @@ def build_core(spec: dict, end_excl: pd.Timestamp | None) -> dict:
             "spy_r": feed["spy"].pct_change()}
 
 
-def fund_panels(spec: dict, feed: dict, fn) -> dict[str, pd.DataFrame]:
-    """Per-symbol PIT fundamentals (F.vq_features / F.qv_features) ->
-    {feature: days x symbols} with inf -> NaN."""
-    days, close = feed["days"], feed["close"]
-    f = pd.read_parquet(REPO / spec["fundamentals"])
+def read_facts(path: Path) -> pd.DataFrame:
+    """A companyfacts parquet (F.parse_companyfacts rows + symbol) with
+    canonical symbols and parsed dates."""
+    f = pd.read_parquet(path)
     f["symbol"] = f["symbol"].map(ev.canon)
     for c in ("start", "end", "filed"):
         f[c] = pd.to_datetime(f[c])
+    return f
+
+
+def read_shares(spec: dict) -> dict[str, pd.DataFrame]:
+    """{symbol: dei shares-outstanding rows, `val` renamed `shares`}."""
     sh = pd.read_parquet(REPO / spec["shares"])
     sh["filed"] = pd.to_datetime(sh["filed"])
     sh["symbol"] = sh["symbol"].map(ev.canon)
-    shr = {s: g.rename(columns={"val": "shares"}) for s, g in sh.groupby("symbol")}
+    return {s: g.rename(columns={"val": "shares"}) for s, g in sh.groupby("symbol")}
+
+
+def fund_panels(spec: dict, feed: dict, fn, facts: pd.DataFrame | None = None,
+                shr: dict | None = None, price: pd.DataFrame | None = None
+                ) -> dict[str, pd.DataFrame]:
+    """Per-symbol PIT fundamentals (F.vq_features / F.qv_features) ->
+    {feature: days x symbols} with inf -> NaN. Defaults: the spec's
+    fundamentals and shares files and the feed's (adjusted) close; phase 13
+    passes split-consistent shares and prices instead."""
+    days, close = feed["days"], feed["close"]
+    f = read_facts(REPO / spec["fundamentals"]) if facts is None else facts
+    shr = read_shares(spec) if shr is None else shr
+    price = close if price is None else price
     parts: dict[str, dict] = {}
     for s, fs in f.groupby("symbol"):
         if s in close.columns:
-            for k, v in fn(fs, shr.get(s), close[s].reindex(days).values, days).items():
+            for k, v in fn(fs, shr.get(s), price[s].reindex(days).values, days).items():
                 parts.setdefault(k, {})[s] = v
     return {k: pd.DataFrame(v, index=days).reindex(columns=close.columns)
             .replace([np.inf, -np.inf], np.nan) for k, v in parts.items()}

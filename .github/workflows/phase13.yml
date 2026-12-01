@@ -1,0 +1,107 @@
+name: phase13-push
+
+# Phase-13: push the benchmark higher, honestly
+# (configs/experiments/phase13_us.yaml, predeclared; hash in docs/PHASE13_PUSH.md).
+#
+#   data   one SEC companyfacts pull (free, no key) for the lever-1 tags
+#          (CFO, current assets/liabilities, merged revenue) -> artifact
+#          phase13-inputs; coverage committed to results/phase13/.
+#   check  every composite + every book's daily targets and the PIT pick
+#          check, no returns (a crash check; not a trial).
+#   dev    every book on 2017-01-03 .. 2026-11-23 (yearly episodes), the
+#          strict nested walk-forward and the promotion rule, scored ONCE
+#          (the script refuses a second run once results/phase13/dev.json exists).
+#
+# Inputs: the phase11-inputs artifact (PIT feed, SEC facts, ETF bars) and
+# phase13-inputs; no Alpaca keys or other secrets. Triggers:
+# workflow_dispatch (needs this file on master) or a push to phase13/push
+# whose head commit message carries [p13:<job>]. Nothing here trades or
+# writes a paper/live config.
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        required: true
+        type: choice
+        options: [data, check, dev]
+        default: data
+  push:
+    branches: [phase13/push]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: phase13-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  run:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || contains(github.event.head_commit.message, '[p13:data]')
+      || contains(github.event.head_commit.message, '[p13:check]')
+      || contains(github.event.head_commit.message, '[p13:dev]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      STAGE: >-
+        ${{ github.event_name == 'workflow_dispatch' && inputs.job
+        || (contains(github.event.head_commit.message, '[p13:dev]') && 'dev')
+        || (contains(github.event.head_commit.message, '[p13:check]') && 'check')
+        || 'data' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch
+          --no-install-package xgboost --no-install-package mlflow
+          --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch inputs (phase11-inputs; phase13-inputs for dev)
+        run: |
+          art() {
+            AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+              -q ".artifacts[] | select(.name==\"$1\" and (.expired|not)) | .id" | sort -n | tail -1)
+            [ -n "$AID" ] || { echo "artifact $1 not found"; return 1; }
+            gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+            unzip -o -q /tmp/a.zip -d "$2"
+          }
+          mkdir -p data
+          art phase11-inputs data
+          if [ "$STAGE" != data ]; then art phase13-inputs data/events; fi
+          tail -1 data/qlib/us_alpaca/calendars/day.txt
+          ls -la data/events
+      - name: Run phase-13 ${{ env.STAGE }}
+        run: |
+          uv run --no-sync python scripts/phase13_us.py "$STAGE"
+          if [ "$STAGE" = dev ]; then uv run --no-sync python scripts/phase13_us.py report > /dev/null; fi
+      - uses: actions/upload-artifact@v4
+        if: env.STAGE == 'data'
+        with:
+          name: phase13-inputs
+          path: data/events/fundamentals_p13.parquet
+          retention-days: 90
+      - name: Commit results to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase13/
+          if [ "$STAGE" = dev ]; then
+            git add results/holdout_log.jsonl
+            [ -d configs/candidates ] && git add configs/candidates
+          fi
+          git commit -qm "phase13 $STAGE — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done
