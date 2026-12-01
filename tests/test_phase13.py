@@ -286,3 +286,41 @@ def test_committed_dev_counts_every_book_window_once():
     if promo.get("config"):
         cfg = yaml.safe_load((REPO / promo["config"]).read_text())
         assert cfg["validated"] is False and cfg["live_trading"] is False
+
+
+def test_cmd_dev_wiring_end_to_end_on_a_synthetic_sim(tmp_path, monkeypatch):
+    """prepare/run_book/score_proxies stubbed with synthetic returns: the
+    post-scoring path (summaries, DSR, walk-forward, promotion, log,
+    candidate config, report) runs and counts 13 x episodes trials."""
+    days = pd.bdate_range("2017-01-02", "2026-11-20")
+    eps = {str(y): days[days.year == y] for y in range(2017, 2027)}
+    rng = np.random.default_rng(1)
+    mkt = pd.Series(rng.normal(0.0005, 0.01, len(days)), index=days)
+    names = [c["name"] for c in SPEC["candidates"]]
+
+    def fake_run(spec, core, name, eps_):
+        r = mkt * (0.9 + 0.02 * names.index(name)) + rng.normal(0.0001 * names.index(name) / 10, 0.003, len(days))
+        r = r[r.index.isin(np.concatenate([d.values for d in eps_.values()]))]
+        return {"daily": r, "cost": r * 0 + 1e-5, "turnover": 0.01, "n_trades": 10,
+                "by_episode": {e: MA.perf(r[r.index.isin(d)]) for e, d in eps_.items()}}
+
+    core = {"days": days, "rf": pd.Series(0.0001, index=days), "spy_r": mkt}
+    monkeypatch.setattr(P13, "prepare", lambda spec: {"core": core, "tg": {k: k for k in names},
+                                                      "eps": eps, "diag": {"x": 1}})
+    monkeypatch.setattr(P13.P12, "run_book", fake_run)
+    monkeypatch.setattr(P13.P11, "score_proxies", lambda spec, core_, eps_: {
+        p["name"]: {**fake_run(spec, core_, "A_spy", eps_), "turnover": 0.0} for p in SPEC["proxies"]})
+    log = tmp_path / "log.jsonl"
+    log.write_text(P13.LOG_PATH.read_text())
+    for mod, attr, val in ((P13, "LOG_PATH", log), (P13.P12, "LOG_PATH", log), (P13, "OUT", tmp_path),
+                           (P13, "DEV_OUT", tmp_path / "dev.json"), (P13, "DEV_DAILY", tmp_path / "d.csv"),
+                           (P13, "TABLES", tmp_path / "t.md"), (P13, "CAND_DIR", tmp_path / "cand")):
+        monkeypatch.setattr(mod, attr, val)
+    out = P13.cmd_dev(SPEC)
+    assert out["n_trials"] == SPEC["prior_trials"] + 130
+    assert len(out["nested_wf"]["folds"]) == 8 and out["promotion"]["final_pick"] in names
+    rows = [json.loads(x) for x in log.read_text().splitlines() if '"phase13_us.yaml"' in x]
+    assert len(rows) == 13 and rows[0]["n_trials"] == out["n_trials"]
+    assert "Nested walk-forward folds" in P13.cmd_report()
+    with pytest.raises(SystemExit):
+        P13.cmd_dev(SPEC)                                              # scored once
