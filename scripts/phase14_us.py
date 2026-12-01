@@ -168,8 +168,29 @@ def cmd_sec(spec: dict) -> dict:
     lookup = PS.parse_cik_lookup(ed.get("https://www.sec.gov/Archives/edgar/cik-lookup-data.txt")
                                  .content.decode("latin-1"))
     names = info[info["symbol"].isin(mid_syms)].fillna("")
-    cmid = PS.match_ciks(names, pd.concat([known, c500[["symbol", "cik"]]]),
-                         E.ticker_cik_map(ed), lookup).assign(universe="sp400")
+    spells = pd.read_csv(REPO / spec["membership_mid_csv"], parse_dates=["start", "end"])
+    span = spells.groupby("symbol").agg(start=("start", "min"), end=("end", lambda x: x.max() if x.notna().all()
+                                                                     else pd.Timestamp(spec["sample_end"])))
+    current = set(spells.loc[spells["end"].isna(), "symbol"])
+    cmid = PS.match_ciks(names, pd.concat([known, c500[["symbol", "cik"]]]), E.ticker_cik_map(ed),
+                         lookup, current)
+    # name matches and unmatched names: the candidate CIK that filed 10-K/10-Q during the spell
+    check = names[~names["symbol"].isin(set(cmid.loc[cmid["how"] != "name", "symbol"]))]
+    fixed = []
+    for r in check.itertuples():
+        cands = sorted(lookup.get(PS.name_key(r.company), ()))[:8]
+        periodic = {}
+        for c in cands:
+            try:
+                rec = ed.get(f"https://data.sec.gov/submissions/CIK{c:010d}.json").json()["filings"]["recent"]
+                periodic[c] = [d for f, d in zip(rec["form"], rec["filingDate"]) if f in ("10-K", "10-Q")]
+            except Exception as e:  # noqa: BLE001 — a missing entity just drops out
+                log(f"submissions {c}: {e}")
+        c = PS.pick_cik(periodic, *span.loc[r.symbol]) if r.symbol in span.index else None
+        if c is not None:
+            fixed.append((r.symbol, c, "name+filings"))
+    cmid = pd.concat([cmid[cmid["how"] != "name"], pd.DataFrame(fixed, columns=["symbol", "cik", "how"])]) \
+        .assign(universe="sp400")
     ciks = pd.concat([c500, cmid]).drop_duplicates("symbol")
     ciks.to_csv(REPO / spec["ciks_csv"], index=False)
 

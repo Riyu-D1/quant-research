@@ -130,33 +130,38 @@ def is_earnings(items: pd.Series) -> pd.Series:
 # ticker / name -> CIK
 
 _SUFFIX = re.compile(r"\b(the|inc|incorporated|corp|corporation|co|company|companies|ltd|limited|"
-                     r"plc|llc|lp|nv|sa|ag|holdings?|group|class [a-c]|new)\b")
+                     r"plc|llc|lp|nv|sa|ag|holdings?|group|class [a-c]|new|intl|international)\b")
 
 
 def name_key(name: str) -> str:
-    """Normalised company name: lower case, punctuation and legal
-    suffixes removed ("Aaron's, Inc." -> "aarons")."""
-    s = re.sub(r"&", " and ", str(name).lower())
-    s = re.sub(r"[^a-z0-9 ]", "", s.replace("'", ""))
+    """Normalised company name: lower case, SEC state suffixes ("/TX",
+    "/DE/"), punctuation and legal words removed ("Curtiss-Wright Corp"
+    -> "curtiss wright", "Aaron's, Inc." -> "aarons")."""
+    s = re.sub(r"/[a-z]{2,3}/?\s*$", "", str(name).lower().strip())
+    s = re.sub(r"&", " and ", s.replace("'", ""))
+    s = re.sub(r"[^a-z0-9 ]", " ", s)
     return re.sub(r"\s+", " ", _SUFFIX.sub(" ", s)).strip()
 
 
-def parse_cik_lookup(text: str) -> dict[str, int]:
-    """SEC cik-lookup-data.txt ("NAME:CIK:" lines) -> {name key: cik},
-    keeping only keys that map to a single CIK."""
-    seen: dict[str, set[int]] = {}
+def parse_cik_lookup(text: str) -> dict[str, set[int]]:
+    """SEC cik-lookup-data.txt ("NAME:CIK:" lines) -> {name key: CIKs}."""
+    out: dict[str, set[int]] = {}
     for ln in text.splitlines():
         parts = ln.rsplit(":", 2)
         if len(parts) == 3 and parts[1].strip().isdigit():
-            seen.setdefault(name_key(parts[0]), set()).add(int(parts[1]))
-    return {k: next(iter(v)) for k, v in seen.items() if k and len(v) == 1}
+            k = name_key(parts[0])
+            if k:
+                out.setdefault(k, set()).add(int(parts[1]))
+    return out
 
 
 def match_ciks(names: pd.DataFrame, known: pd.DataFrame, tickers: pd.DataFrame,
-               lookup: dict[str, int]) -> pd.DataFrame:
+               lookup: dict[str, set[int]], current: set[str]) -> pd.DataFrame:
     """(symbol, company) -> (symbol, cik, how). Order: the repo's CIK map
     (dead S&P 500 tickers included); SEC's current ticker file when the
-    company names agree; a unique exact name match in cik-lookup-data."""
+    name's first word agrees or the symbol is a member today (a recycled
+    ticker is only a risk for names that left); a name with exactly one
+    CIK in cik-lookup-data ("name", to be confirmed by `pick_cik`)."""
     k = dict(zip(known["symbol"], known["cik"]))
     t = {ev.canon(r.ticker): (int(r.cik), name_key(r.title)) for r in tickers.itertuples()}
     rows = []
@@ -165,8 +170,18 @@ def match_ciks(names: pd.DataFrame, known: pd.DataFrame, tickers: pd.DataFrame,
         first = key.split(" ")[0] if key else ""
         if r.symbol in k:
             rows.append((r.symbol, int(k[r.symbol]), "cik_map"))
-        elif r.symbol in t and first and t[r.symbol][1].split(" ")[0] == first:
+        elif r.symbol in t and (r.symbol in current or (first and t[r.symbol][1].split(" ")[0] == first)):
             rows.append((r.symbol, t[r.symbol][0], "ticker+name"))
-        elif key in lookup:
-            rows.append((r.symbol, lookup[key], "name"))
+        elif len(lookup.get(key, ())) == 1:
+            rows.append((r.symbol, next(iter(lookup[key])), "name"))
     return pd.DataFrame(rows, columns=["symbol", "cik", "how"])
+
+
+def pick_cik(periodic: dict[int, list[str]], start: pd.Timestamp, end: pd.Timestamp) -> int | None:
+    """Among candidate CIKs ({cik: 10-K/10-Q filing dates}), the one with
+    the most periodic reports filed from a year before the membership
+    spell to 120 days after it; None if no candidate filed in that span."""
+    a, b = start - pd.Timedelta(days=365), end + pd.Timedelta(days=120)
+    n = {c: sum(a <= pd.Timestamp(d) <= b for d in ds) for c, ds in periodic.items()}
+    best = max(n, key=n.get, default=None)
+    return best if best is not None and n[best] > 0 else None

@@ -217,15 +217,25 @@ def test_constituents_table_parses_old_and_new_headers():
 def test_cik_matching_order_and_name_keys():
     assert PS.name_key("Aaron's, Inc.") == "aarons"
     assert PS.name_key("The Hain Celestial Group, Inc.") == "hain celestial"
+    assert PS.name_key("Curtiss-Wright Corp") == PS.name_key("CURTISS WRIGHT CORP") == "curtiss wright"
+    assert PS.name_key("TEXAS CAPITAL BANCSHARES INC/TX") == "texas capital bancshares"
     lk = PS.parse_cik_lookup("AARONS INC:0000706688:\nDUP CO:1:\nDUP CORP:2:\n")
-    assert lk == {"aarons": 706688}
-    names = pd.DataFrame({"symbol": ["OLD", "CUR", "NEW", "AAN"],
-                          "company": ["Old Co", "Current Corp", "Other Name", "Aaron's Inc"]})
+    assert lk == {"aarons": {706688}, "dup": {1, 2}}
+    names = pd.DataFrame({"symbol": ["OLD", "CUR", "NEW", "AAN", "LIVE", "DUP"],
+                          "company": ["Old Co", "Current Corp", "Other Name", "Aaron's Inc", "Renamed", "Dup Co"]})
     known = pd.DataFrame({"symbol": ["OLD"], "cik": [11]})
-    tick = pd.DataFrame({"ticker": ["CUR", "NEW"], "cik": [22, 33], "title": ["CURRENT CORP", "RECYCLED TICKER INC"]})
-    m = PS.match_ciks(names, known, tick, lk).set_index("symbol")
-    assert m.loc["OLD", "cik"] == 11 and m.loc["CUR", "cik"] == 22 and m.loc["AAN", "cik"] == 706688
-    assert "NEW" not in m.index                          # a recycled ticker with another name is refused
+    tick = pd.DataFrame({"ticker": ["CUR", "NEW", "LIVE"], "cik": [22, 33, 44],
+                         "title": ["CURRENT CORP", "RECYCLED TICKER INC", "LIVE NAME INC"]})
+    m = PS.match_ciks(names, known, tick, lk, current={"LIVE"}).set_index("symbol")
+    assert m.loc["OLD", "cik"] == 11 and m.loc["CUR", "cik"] == 22 and m.loc["AAN", "how"] == "name"
+    assert m.loc["LIVE", "cik"] == 44                      # a current member trusts today's ticker file
+    assert "NEW" not in m.index and "DUP" not in m.index  # recycled ticker refused; ambiguous name left open
+
+
+def test_pick_cik_needs_periodic_reports_inside_the_spell():
+    per = {1: ["2010-02-01", "2011-05-01"], 2: ["2017-03-01", "2017-08-01", "2018-03-01"], 3: []}
+    assert PS.pick_cik(per, T("2017-01-01"), T("2018-06-01")) == 2
+    assert PS.pick_cik({1: ["2010-02-01"]}, T("2017-01-01"), T("2018-06-01")) is None
 
 
 # ---------------------------------------------------------------------------
