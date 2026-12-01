@@ -311,6 +311,7 @@ and the midcap cross-section is sealed and scored once at the end.
 | [46724308743](https://github.com/Riyu-D1/quant-research/actions/runs/46724308743) | dev `[p14:dev]` | The **one** scoring run of the main record: 20 books × 10 yearly episodes + 11 ETF proxies + the nested walk-forward (484 s). |
 | [46726221432](https://github.com/Riyu-D1/quant-research/actions/runs/46726221432) | sealed `[p14:sealed]` | The **one** scoring run of the sealed midcap record (5 books after duplicate recipes were dropped) + the predeclared promotion at the final n (775 s). |
 | [46708660853](https://github.com/Riyu-D1/quant-research/actions/runs/46708660853), [46711609135](https://github.com/Riyu-D1/quant-research/actions/runs/46711609135), [46716037261](https://github.com/Riyu-D1/quant-research/actions/runs/46716037261) | paper-trade CI (mock day, no keys) | Triggered by the new `src/` modules. Green each time: the paper path is unchanged (no existing `src/` file was edited). |
+| [46730569580](https://github.com/Riyu-D1/quant-research/actions/runs/46730569580), [46730569588](https://github.com/Riyu-D1/quant-research/actions/runs/46730569588) | PR #20 checks | Paper-trade mock day and the full pytest suite on the PR: both green. |
 
 - **Reproduction.** A_spy and QV50p match phase 13's committed yearly
   returns with a maximum difference of **0.0**.
