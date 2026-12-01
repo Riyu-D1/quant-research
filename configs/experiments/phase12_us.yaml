@@ -183,3 +183,19 @@ finalists: {k: 2, mdd_tol: 0.02, always: [MF20_bvt]}
 # Several pass -> the highest full excess-vs-SPY DSR. Replacing the paper
 # book (validated: true) would further need full-sample DSR >= min_dsr.
 promotion: {baseline: B50_honest, mdd_tol: 0.02, min_dsr: 0.95}
+
+# ===========================================================================
+# Amendment (2026-12-01, after the first dev run 46544555292, before any
+# holdout run). MX50 v1 summed the two books' daily TARGETS into one
+# account. The sim (and the live bot, same weights_step) only buys when
+# target - actual >= the 2% band, so every QV50-only name (target 0.5 x
+# 2.5% = 1.25%) could never be opened and ~25% of the book idled in cash
+# (dev beta 0.82; 2019 +23.7% vs +33.2% for the average of the parents).
+# That book was not the declared "mix of two books". MX50 is now run the
+# way the owner already runs B50 and QV50: two separate sub-accounts, the
+# capital split by `parts` at each episode start, each traded by the sim
+# with its own band. Nothing else changed: same candidates, finalist rule
+# and promotion rule. The v1 run stays in the log (stage dev_v1) and in
+# results/phase12/dev_v1.json; its MX50 windows count as extra trials.
+# ===========================================================================
+amendment: {extra_trials: 9, superseded_run: 46544555292}

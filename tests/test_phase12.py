@@ -367,3 +367,19 @@ def test_spec_part2_predeclares_candidates_finalists_and_promotion():
     assert set(SPEC["finalists"]["always"]) <= set(names)
     assert SPEC["promotion"]["baseline"] == "B50_honest" and SPEC["promotion"]["min_dsr"] == 0.95
     assert set(SPEC["mf"]["required"]) <= set(SPEC["mf"]["legs"])
+
+
+def test_mix_result_is_two_sub_accounts_split_at_each_episode_start():
+    days = pd.bdate_range("2024-12-30", periods=5)            # 2 days of 2024, 3 of 2025
+    eps = {"2024": days[:2], "2025": days[2:]}
+    ra = pd.Series([0.0, 0.10, 0.0, 0.10, 0.10], index=days)
+    rb = pd.Series([0.0, -0.10, 0.0, 0.0, 0.0], index=days)
+    cost = pd.Series(0.001, index=days)
+    res = {"A": {"daily": ra, "cost": cost, "turnover": 0.04, "n_trades": 3},
+           "B": {"daily": rb, "cost": cost * 0, "turnover": 0.01, "n_trades": 1}}
+    m = P12.mix_result(res, {"A": 0.5, "B": 0.5}, eps)
+    r = m["daily"]
+    assert r[days[1]] == pytest.approx(0.0)                    # +10% and -10% halves
+    assert r[days[3]] == pytest.approx(0.05)                   # fresh 50/50 split in 2025
+    assert r[days[4]] == pytest.approx(0.5 * 1.1 * 0.1 / (0.5 * 1.1 + 0.5))   # drifted weights
+    assert m["turnover"] == pytest.approx(0.025) and m["cost"].iloc[0] == pytest.approx(0.0005)

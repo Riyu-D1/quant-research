@@ -470,11 +470,47 @@ def candidate_targets(spec: dict, core: dict) -> tuple[dict, dict]:
         elif c["kind"] == "sleeve":
             t = sleeve_book(comps[c["comp"]], close, days, c["n"], cap, keep=c.get("keep"))
         else:
-            t = MA.combine([(w, tg[p]) for p, w in c["parts"].items()])
+            continue                     # mixes are sub-accounts (mix_result), not one book
         if c.get("vt"):
             t, expo[c["name"]] = vt_book(spec, core, t)
         tg[c["name"]] = t
     return tg, expo
+
+
+def mix_result(res: dict, parts: dict, eps: dict) -> dict:
+    """Separate sub-accounts, one per part: capital split by `parts` at each
+    episode start, each part traded by the sim on its own, never rebalanced
+    against the other inside the episode. Turnover and cost are the
+    capital-weighted means of the parts'."""
+    by_ep, dailies, costs = {}, [], []
+    w = pd.Series(parts)
+    for ep, days in eps.items():
+        R = pd.DataFrame({p: res[p]["daily"] for p in parts})
+        R = R[(R.index >= days[0]) & (R.index <= days[-1])].fillna(0.0)
+        E = (1 + R).cumprod() @ w
+        r = E / E.shift(1, fill_value=float(w.sum())) - 1
+        by_ep[ep] = MA.perf(r)
+        dailies.append(r)
+        costs.append(sum(wt * res[p]["cost"].reindex(r.index).fillna(0.0) for p, wt in parts.items()))
+    return {"by_episode": by_ep, "daily": pd.concat(dailies).sort_index(),
+            "cost": pd.concat(costs).sort_index(),
+            "turnover": float(sum(wt * res[p]["turnover"] for p, wt in parts.items())),
+            "n_trades": sum(res[p]["n_trades"] for p in parts)}
+
+
+def run_candidates(spec: dict, core: dict, tg: dict, names: list[str], eps: dict) -> dict:
+    by = {c["name"]: c for c in spec["candidates"]}
+    res = {}
+    for k in names:
+        log(k)
+        c = by[k]
+        if c["kind"] == "mix":
+            for p in c["parts"]:
+                res.setdefault(p, run_book(spec, core, tg[p], eps))
+            res[k] = mix_result(res, c["parts"], eps)
+        else:
+            res[k] = res.get(k) or run_book(spec, core, tg[k], eps)
+    return {k: res[k] for k in names}
 
 
 def summarise(k: str, r: dict, core: dict, ff: pd.DataFrame, lags: int, n: int | None,
@@ -534,14 +570,11 @@ def cmd_dev(spec: dict) -> dict:
     eps = P10.dev_episodes(core["days"], spec["dev_start_year"])
     tg, expo = candidate_targets(spec, core)
     names = [c["name"] for c in spec["candidates"]]
-    check_picks(tg, [k for k in names if k != "A_spy"], core["win"])
-    res = {}
-    for k in names:
-        log(k)
-        res[k] = run_book(spec, core, tg[k], eps)
+    check_picks(tg, [k for k in names if k in tg and k != "A_spy"], core["win"])
+    res = run_candidates(spec, core, tg, names, eps)
     pres = P11.score_proxies(spec, core, eps)
-    prior = stage_trials("gaps")
-    assert prior > 0, "run the gaps stage first"
+    assert stage_trials("gaps") > 0, "run the gaps stage first"
+    prior = stage_trials("gaps") + spec["amendment"]["extra_trials"]
     n_win = sum(len(r["by_episode"]) for r in res.values())
     n = prior + n_win
     sets = frozen_sharpes(core["spy_r"])
@@ -625,8 +658,8 @@ def cmd_holdout(spec: dict) -> dict:
     eps = {"holdout": hd}
     tg, expo = candidate_targets(spec, core)
     names = list(dict.fromkeys(["A_spy", base, "QV50"] + fins))
-    check_picks(tg, [k for k in names if k != "A_spy"], core["win"], hd)
-    res = {k: run_book(spec, core, tg[k], eps) for k in names}
+    check_picks(tg, [k for k in names if k in tg and k != "A_spy"], core["win"], hd)
+    res = run_candidates(spec, core, tg, names, eps)
     pres = P11.score_proxies(spec, core, eps)
     n = dev["n_trials"] + sum(len(r["by_episode"]) for r in res.values())
     sets = frozen_sharpes(core["spy_r"])
