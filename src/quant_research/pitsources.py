@@ -25,6 +25,7 @@ from quant_research import pit
 
 WIKI_API = pit.WIKI_API
 SP400 = "List of S&P 400 companies"
+TICKER = r"[A-Z]{1,5}(-[A-Z]{1,2})?"     # canonical ticker; drops template junk and blank cells
 
 
 # ---------------------------------------------------------------------------
@@ -76,9 +77,11 @@ def constituents_table(html: str) -> pd.DataFrame:
     t.columns = cols
     comp = next((c for c in cols if c.lower() in ("company", "security")), None)
     sec = next((c for c in cols if "sector" in c.lower()), None)
-    return pd.DataFrame({"symbol": t[sym].astype(str).str.strip().map(ev.canon),
-                         "company": t[comp].astype(str) if comp else "",
-                         "sector": t[sec].astype(str).str.strip() if sec else ""})
+    out = pd.DataFrame({"symbol": t[sym].astype(str).str.replace(r"\[.*?\]", "", regex=True)
+                        .str.strip().map(ev.canon),
+                        "company": t[comp].astype(str) if comp else "",
+                        "sector": t[sec].astype(str).str.strip() if sec else ""})
+    return out[out["symbol"].str.fullmatch(TICKER)].reset_index(drop=True)
 
 
 def spells(snaps: dict[pd.Timestamp, set[str]], persist: int) -> pd.DataFrame:

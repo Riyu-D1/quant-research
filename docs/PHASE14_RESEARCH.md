@@ -252,3 +252,66 @@ and the midcap cross-section is sealed and scored once at the end.
   This needs a GPU, so it is a Kaggle notebook for Riyansh
   (`notebooks/phase14_llm_kaggle.ipynb`) and is scored once afterwards by
   `[p14:llm]`. It is not part of the main record.
+
+---
+
+## Step 4: broker and platform (recommendation only, nothing built)
+
+**Stay on Alpaca. The current view holds, with three additions.**
+
+Why Alpaca still fits:
+- Everything phase 14 tested trades on Alpaca: US stocks (S&P 500 and
+  S&P 400 midcaps) and US-listed ETFs (bonds, gold, commodities,
+  international equity, sectors). No candidate needs a market Alpaca
+  lacks, so the "switch only if the winner needs other assets" trigger is
+  not met.
+- Free paper trading with the same API as live, commission-free US
+  equities, fractional shares, and the historical SIP bars the research
+  already uses (with delisted names from 2016). Alpaca accepts UK
+  residents for live US-equity accounts
+  ([Alpaca](https://alpaca.markets/learn/live-trading-account-non-us)).
+- The Notion Trade Journal and the paper workflows already work. Moving
+  broker would cost engineering time and buy no edge.
+
+What to add or check in the ship-ready phase:
+1. **Fill at the open the backtest assumes.** The backtests fill at the
+   next day's *opening price*, but the bots send orders 15 minutes after
+   the open (`order_after_open_min: 15`). That gap is an unmodelled cost
+   (or gain) on every trade. Alpaca supports market-on-open orders
+   (`time_in_force: opg`, routed to the opening auction, submitted before
+   9:28 ET) ([Alpaca docs](https://docs.alpaca.markets/us/docs/orders-at-alpaca)).
+   One Alpaca learn page says OPG needs the "Elite Smart Router", so
+   test it on paper first. The alternative is to measure the open-to-fill
+   slippage from the paper fills already in the journal.
+2. **Real money from the UK: costs the backtest ignores.** A live Alpaca
+   account is in USD. Each GBP→USD transfer pays an FX spread, US
+   dividends are withheld at 15% under the UK treaty (W-8BEN), and gains
+   are taxable with self-reporting. There is no ISA wrapper. For a small
+   UK account, **an ISA can be worth more than any edge found here**: no
+   capital-gains or dividend tax on a broad index fund. If the verdict is
+   "SPY-like", a UK stocks-and-shares ISA holding a low-cost S&P 500 or
+   global index fund beats running a bot on Alpaca after tax.
+3. **When another broker would make sense.** Only if a future strategy
+   needs UK/EU-listed stocks or a GBP base account with an API.
+   Interactive Brokers UK covers those markets with an API and
+   low-cost FX, but it is more complex and has fees, and it is not
+   needed for anything tested so far. Trading 212 and Freetrade offer
+   ISAs; whether their APIs can run a bot was not checked here.
+
+**Dashboard: yes, a small read-only one would help, and it should stay
+tiny.** What it should show:
+- the paper equity curve against SPY and against the backtest's expected
+  range (so "on track" vs "drifting" is visible at a glance);
+- current positions with weights and targets, the last N trades with
+  fill price vs that day's open (the slippage in point 1);
+- the drift-monitor state (lever J: rolling IC and the fall-back flag) if
+  an ML book is ever shipped.
+
+Minimal stack, with no server and no new secrets: the existing daily
+paper workflow already reads the account, so one extra step can write a
+static HTML page (pandas + a plotting library already in the lock, e.g.
+matplotlib, or one self-contained Plotly HTML) and publish it to GitHub
+Pages or a `dashboard` branch. It needs read-only data only, never order
+permissions. The Notion journal stays the system of record. Do not use a
+hosted app (Streamlit Cloud, etc.) that would need the Alpaca keys stored
+somewhere else.

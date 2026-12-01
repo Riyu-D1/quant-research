@@ -207,9 +207,11 @@ def test_constituents_table_parses_old_and_new_headers():
     new = ("<table><tr><th>Symbol</th><th>Security</th><th>GICS Sector</th></tr>"
            "<tr><td>AA</td><td>Alcoa</td><td>Materials</td></tr><tr><td>ACM</td><td>AECOM</td>"
            "<td>Industrials</td></tr></table>")
+    new = new.replace("</table>", "<tr><td>TEMPLATE:INVESTORS EXCHANGE LINK</td><td>x</td><td>y</td></tr>"
+                                  "<tr><td>ACI[3]</td><td>Albertsons</td><td>Staples</td></tr></table>")
     a, b = PS.constituents_table(old), PS.constituents_table(new)
     assert a.iloc[0].tolist() == ["BRK-B", "Berkshire", "Financials"]
-    assert b["symbol"].tolist() == ["AA", "ACM"] and b["sector"].tolist() == ["Materials", "Industrials"]
+    assert b["symbol"].tolist() == ["AA", "ACM", "ACI"] and b["sector"].tolist()[:2] == ["Materials", "Industrials"]
 
 
 def test_cik_matching_order_and_name_keys():
