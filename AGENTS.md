@@ -1,7 +1,8 @@
 # Agent notes
 
 - Env: `uv` + Python 3.11; local venv at `.venv`. Tests: `.venv/bin/python -m pytest tests/ -q`
-  (all synthetic, ~2 min, safe on the Mac).
+  (all synthetic, safe on the Mac; ~2 min on a fast machine, ~20 min on Riyansh's Intel Mac —
+  `tests/test_phase14_e2e.py` alone is ~2 min).
 - Heavy work (backtests, data pulls, FinBERT, retrains) runs on GitHub Actions only — never on the Mac.
   Phase workflows dispatch via `workflow_dispatch` once on master; `phase9.yml` also runs from a
   push to `phase9/improve` whose commit message carries `[p9:news]`, `[p9:wf]` or `[p9:retrain]`;
@@ -14,6 +15,14 @@
   `phase13.yml` from `phase13/push` with `[p13:data]` (SEC lever-1 tags -> artifact `phase13-inputs`),
   `[p13:check]` (targets + PIT checks, no returns, not a trial) or `[p13:dev]` (scores once; refuses
   once `results/phase13/dev.json` exists).
+  `phase14.yml` from `phase14/research` with `[p14:data]` (needs the `ALPACA_API_KEY` environment
+  for midcap/ETF bars; -> artifact `phase14-inputs`), `[p14:check]` (no book returns), `[p14:dev]`,
+  `[p14:sealed]` (after dev) and `[p14:llm]` (after the Kaggle notebook) — each scoring stage refuses
+  a second run once its json exists.
+- Once-only scoring stages: run the whole pipeline on a synthetic dump first
+  (`tests/test_phase14_e2e.py` is the template) — a crash after scores are logged costs a second look.
+  "Check" outputs must not include anything derived from realised returns or labels (phase 14's
+  check printed the ML drift monitor's fall-back months, which are; keep such diagnostics for dev).
 - Polling Actions from an agent shell: `gh run watch` returns immediately without a TTY — loop on
   `gh run view <id> --json status,conclusion` with `sleep` instead.
 - Sim/bot band rule (`micro.weights_step`): a buy needs target − actual ≥ 2%, so a position with a
@@ -28,6 +37,14 @@
   closes are divided by later splits; NVDA 2017 cap 40x too small). Use the phase-13 point-in-time cap
   (`scripts/phase13_us.py pit_caps`: `F.split_index` + `F.split_adjust_shares` + raw close x K). With
   it, QV50 = SPY (alpha t 0.2) and B50 trails SPY; the as-built phase 11/12 numbers overstate both.
+- S&P 400 PIT membership (phase 14): last Wikipedia revision per week from 2015-12, 2-week debounce,
+  tickers regex-filtered (one revision had a `TEMPLATE:...` cell that broke the Alpaca fetch). Wikipedia
+  exits lag: clusters on 2016-12-23 and 2020-12-11 are clean-ups of names that left earlier (they stop
+  being priced, so they are not pickable). The S&P 600 page starts 2018-08; no free PIT Russell list.
+  Midcap CIKs: repo cik_map -> SEC ticker file (current members, or same first name word) -> SEC
+  cik-lookup-data name, confirmed by 10-K/10-Q filings inside the spell (98% of member-days).
+- 8-K Item 2.02 acceptance times (EDGAR submissions `items` + `acceptanceDateTime`, UTC) give the
+  earnings-release day; at/after 16:00 ET the news belongs to the next session (`xsfeat.announcement_day`).
 - No free keyless pre-2016 price source has delisted names (Yahoo ~60% coverage of 2010-15 members;
   WIKI/Tiingo/Stooq need keys); with no untouched window, use a nested walk-forward (phase 13).
 - Artifact lookups in workflows: `--paginate -q '.artifacts[] | select(...) | .id' | sort -n | tail -1`

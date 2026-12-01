@@ -1,0 +1,13 @@
+{
+ "revisions": 1128,
+ "weekly_snapshots": 573,
+ "used": 573,
+ "skipped_sizes": {},
+ "spells": 1008,
+ "symbols": 960,
+ "also_sp500": 214,
+ "alpaca_fetch_symbols": 763,
+ "first_snapshot": "2015-12-04",
+ "last_snapshot": "2026-11-20",
+ "members_at_end": 400
+}

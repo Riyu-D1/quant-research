@@ -1,0 +1,52 @@
+{
+ "ciks": {
+  "sp500": 745,
+  "sp400_symbols": 960,
+  "sp400_matched": 936,
+  "sp400_by_how": {
+   "ticker+name": 493,
+   "name+filings": 248,
+   "cik_map": 195
+  },
+  "sp400_unmatched": [
+   "CADE",
+   "FCS",
+   "FNFG",
+   "GMT",
+   "HLS",
+   "HRC",
+   "IM",
+   "ISIL",
+   "JDSU",
+   "NYCB",
+   "PNRA",
+   "RCII",
+   "RKT",
+   "SBNY",
+   "SKX",
+   "SNV",
+   "TCB",
+   "TMHC",
+   "UMPQ",
+   "VSCO",
+   "WBS",
+   "WDR",
+   "X",
+   "ZI"
+  ]
+ },
+ "companyfacts": {
+  "requested": 741,
+  "with_facts": 740,
+  "with_shares": 694,
+  "failed": [
+   "OZK"
+  ]
+ },
+ "filings_8k": {
+  "rows": 167499,
+  "earnings": 54344,
+  "failed_ciks": []
+ },
+ "llm_inputs": 12890
+}
