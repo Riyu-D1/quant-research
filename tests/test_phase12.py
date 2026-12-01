@@ -228,7 +228,9 @@ def test_spec_reuses_the_phase11_inputs_and_holdout():
 
 
 def test_spec_prior_trials_is_the_pre_phase12_log_total():
-    assert P12.prior_trials() == SPEC["prior_trials"]
+    rows = P12._rows()
+    first = next(i for i, r in enumerate(rows) if r.get("spec") == P12.SPEC_TAG)
+    assert max(int(r.get("n_trials") or 0) for r in rows[:first]) == SPEC["prior_trials"]
 
 
 def test_committed_gaps_never_saw_the_holdout():

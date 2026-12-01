@@ -272,7 +272,9 @@ def test_spec_books_are_well_formed_and_band_feasible():
 
 
 def test_spec_prior_trials_is_the_pre_phase13_log_total():
-    assert P13.prior_trials() == SPEC["prior_trials"]
+    rows = P13.P12._rows()
+    first = next((i for i, r in enumerate(rows) if r.get("spec") == P13.SPEC_TAG), len(rows))
+    assert max(int(r.get("n_trials") or 0) for r in rows[:first]) == SPEC["prior_trials"]
 
 
 def test_committed_dev_counts_every_book_window_once():
