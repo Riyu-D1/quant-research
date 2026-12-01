@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -152,7 +151,9 @@ def build_world(t: Path) -> dict:
     out = t / "results"
     out.mkdir()
     log = t / "holdout_log.jsonl"
-    shutil.copy(P12.LOG_PATH, log)
+    lines = P12.LOG_PATH.read_text().splitlines()        # the log as phase 14 saw it (later phases raise the max)
+    first = next((i for i, x in enumerate(lines) if '"phase14.yaml"' in x), len(lines))
+    log.write_text("\n".join(lines[:first] + [x for x in lines[first:] if '"phase14.yaml"' in x]) + "\n")
     return {"spec": spec, "out": out, "log": log, "t": t}
 
 
