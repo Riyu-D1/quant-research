@@ -12,3 +12,8 @@ session,sym,side,qty,notional,client_order_id,status
 2026-12-02,OGN,buy,37.442846873,520.83,qr-20261202-OGN-buy,submitted
 2026-12-02,FTI,buy,8.401839006,520.83,qr-20261202-FTI-buy,submitted
 2026-12-02,VLO,buy,1.482030561,520.83,qr-20261202-VLO-buy,submitted
+2026-12-03,EBAY,sell,7.16933,781.82,qr-20261203-EBAY-sell,submitted
+2026-12-03,NVDA,sell,5.242632,795.41,qr-20261203-NVDA-sell,submitted
+2026-12-03,SPY,sell,0.946093,699.03,qr-20261203-SPY-sell,submitted
+2026-12-03,WSM,buy,4.351231707,835.48,qr-20261203-WSM-buy,submitted
+2026-12-03,ADBE,buy,3.741034963,833.54,qr-20261203-ADBE-buy,submitted
