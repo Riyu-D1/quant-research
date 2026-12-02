@@ -1,0 +1,232 @@
+# Phase 15 — the adaptive learning paper bot (META).
+# PREDECLARED. Committed before the first live (shadow) day and before the
+# one walk-forward replay; its sha256 is written into
+# docs/PHASE15_ADAPTIVE_BOT.md in the same commit. Any later change is an
+# amendment, listed there with a date and a reason.
+#
+# What the bot is (docs/PHASE15_ADAPTIVE_BOT.md has the plain-English story):
+#   * a library of "experts", each a long-only book with daily target
+#     weights built from point-in-time data and traded on its own virtual
+#     sub-book (next-open fills, 2% band, liquidity-bucket costs — the same
+#     simulator rules as phases 8-14);
+#   * a meta-learner that splits the META book across those sub-books,
+#     updated weekly from each expert's REALISED after-cost returns only;
+#   * shadow mode every trading day (results/meta/ + Notion, tagged META)
+#     and, only when the ALPACA_META_KEY / ALPACA_META_SECRET secrets
+#     exist, real orders on that separate Alpaca PAPER account.
+# Paper only. Nothing here reads or writes the B50 or QV50 accounts, their
+# secrets, configs/paper_signal.yaml, configs/live_signal.yaml or
+# configs/qv50_paper.yaml (the two paper configs are read, never written).
+validated: false
+live_trading: false
+strategy: META
+
+account:
+  shadow_equity_usd: 100000.0   # the META shadow book starts here
+  expert_book_usd: 100000.0     # every expert sub-book is simulated at this size
+  real_band: 0.005              # the real META paper account trades toward the
+                                # net shadow weights when |gap| >= 0.5% ...
+  min_order_usd: 1.0            # ... and the order is at least $1 (Alpaca floor)
+  order_after_open_min: 15      # reused paper_trade.order_session gates
+  order_before_close_min: 15
+costs:
+  flat_bps: 5.0                 # slippage per side, on top of the half-spread
+  spread: liquidity_buckets     # micro.half_spread_bps on the prior day's $ volume
+  transfer_bps: 10.0            # meta re-split cost per unit of one-way turnover
+rebalance_band: 0.02            # expert sub-books: the phase 8-14 band rule
+max_stock_weight: 0.20
+core_symbol: SPY
+cash_symbol: BIL
+membership_csv: results/phase11/sp500_membership.csv   # S&P 500 PIT spells
+sector_map: results/phase12/sector_map_pit.csv          # GICS sector per symbol
+universe: configs/live_universe.txt
+bars: {feed: sip, lookback_days: 1100, delay_min: 20}   # Alpaca free plan: SIP > 15 min old
+
+# ---------------------------------------------------------------------------
+# Experts. Each produces daily long-only target weights from data known at
+# the decision close; its sub-book fills at the next session's open.
+experts:
+  - {name: SPY, kind: hold, weights: {SPY: 1.0}}
+  - {name: QV50p, kind: paper_book, config: configs/qv50_paper.yaml}    # = the QV50 paper bot's recipe
+  - {name: B50p, kind: paper_book, config: configs/paper_signal.yaml}   # = the B50 paper bot's recipe
+  - {name: XA_DM, kind: etf, rule: dualmom, k: 3}                       # phase-14 dual momentum, 26 ETFs
+  - {name: MIX_QVXA, kind: mix, parts: {QV50p: 0.5, XA_DM: 0.5}}        # sub-accounts, re-split each January
+  - {name: STR_LT, kind: str_lt}                                        # low-turnover sector-relative reversal
+  - {name: ML, kind: ml}                                                # phase-14 GBM ranker + drift fall-back
+  - {name: CASH, kind: hold, weights: {BIL: 1.0}}                       # T-bill ETF
+  - {name: LLM, kind: llm, optional: true}                              # only with Kaggle scores, see llm:
+
+# Lever-B ETF universe and estimation windows (configs/experiments/phase14.yaml).
+etf_universe: [SPY, QQQ, IWM, EFA, EEM, EWJ, VGK, TLT, IEF, LQD, HYG, TIP, EMB, GLD, SLV,
+               DBC, VNQ, XLB, XLE, XLF, XLI, XLK, XLP, XLU, XLV, XLY]
+est: {vol_win: 63, cov_win: 252, mom_long: 252, mom_skip: 21, trend_horizons: [21, 63, 252],
+      sma_days: 210, target_vol: 0.10}
+
+# Phase-14 G_STR50 made +17.2%/yr before costs and 8.1% after (22% daily
+# turnover). STR_LT keeps the same signal but trades only when the expected
+# bounce beats the estimated cost:
+#   x_i     = -(5-day return minus its sector's median)  (phase-14 srev5)
+#   beta    = pooled OLS slope (through 0) of the realised next-5-day
+#             sector-relative open-to-open return on x, over the last `win`
+#             sessions whose labels ended at least `embargo` sessions before
+#             the decision day; clipped to [0, beta_max]
+#   bounce  = beta * x_i ; cost_i = half-spread(prior-day $ volume) + flat
+#   fill an empty slot with c if bounce_c > cost_c + cost_core;
+#   exit h to the core if bounce_h < -(cost_h + cost_core);
+#   swap h -> c if bounce_c - bounce_h > cost_c + cost_h (best c vs worst h,
+#   at most max_swaps a day). Book: 50% SPY + up to n equal weights.
+str_lt: {n: 20, core: 0.5, win: 252, embargo: 1, horizon: 5, beta_max: 1.0, x_clip: 0.3,
+         max_swaps: 4}
+
+# Phase-14 ML ranker, live form. LightGBM with the phase-14 settings on the
+# price/volume features (SEC fundamentals live in the QV50p expert: a
+# filing snapshot has no point-in-time history to train on), 21-day label,
+# purged + 5-day embargo, refit monthly. Drift fall-back (lever J): if the
+# mean daily rank IC of its out-of-sample scores over the last 252 realised
+# days is <= 0, the expert holds QV50p's book that month. The web feature
+# families enter as an online-weighted overlay (`overlay:` below).
+ml:
+  n: 20
+  core: 0.5
+  features: {mom12_1: 1, mom6_1: 0, rev21: 1, rev5: 0, vol63: -1, beta252: 0, max21: -1,
+             hi52: 1, on21: 0, id21: 0, dvol: 1, srev5: 1, on5: 1}   # sign = LIN fall-back sign
+  horizon: 21
+  sample_every: 5
+  embargo: 5
+  min_dates: 24
+  gbm: {params: {objective: regression, learning_rate: 0.05, num_leaves: 15,
+                 min_data_in_leaf: 500, feature_fraction: 0.8, bagging_fraction: 0.8,
+                 bagging_freq: 1, lambda_l2: 1.0, seed: 0, num_threads: 4,
+                 deterministic: true, force_row_wise: true},
+        rounds: 200}
+  fallback: {win: 252, ic_floor: 0.0}
+
+# Optional LLM 8-K expert (phase-14 LLM_AGENT50 rule). Enters only when
+# Riyansh has run notebooks/phase14_llm_kaggle.ipynb and `scores` exists;
+# otherwise it is left out of the meta book entirely (weight 0, not SPY).
+llm: {scores: results/phase14/llm/scores.csv, recent: 5, n: 20, core: 0.5, max_age_days: 30}
+
+# ---------------------------------------------------------------------------
+# Meta-learner (one rule, used identically by the live bot and the replay).
+#   g_e,k  = weekly log return of expert e minus SPY's, week k (after costs)
+#   S_e    = sum_k gamma^(K-k) g_e,k            gamma = 0.5^(1/halflife_weeks)
+#   p      = Hedge: p_e ∝ prior_e * exp(eta * S_e)
+#   w      = shrink * SPY + (1 - shrink) * p ; every non-SPY expert capped at
+#            max_weight, the excess goes to SPY.
+# eta = 4: a 10-point lead over SPY sustained for a year multiplies an
+# expert's prior weight by about e^0.4 = 1.5 — weights move only on real
+# evidence. Update: at the first decision close of each ISO week
+# (calendar-free: the first decision whose ISO week differs from the last
+# update's). Prior: uniform over the active experts. Live starts cold
+# (prior weights, no backtest warm start).
+# An expert enters the learner on its first realised day; until it has
+# `min_weeks` weeks it keeps its prior share.
+meta:
+  eta: 4.0
+  halflife_weeks: 52
+  shrink_to_spy: 0.5
+  max_weight: 0.35
+  min_weeks: 4
+  # Drawdown brake, X = 5 points: if the META book's return over the last
+  # 126 sessions trails SPY's by more than 5 points, the book moves 100% to
+  # the brake target until the gap is back inside 2.5 points. Checked at
+  # every decision close; a flip re-splits at once.
+  brake: {window: 126, lag: 0.05, release: 0.025}
+  # brake target: SPY, or half SPY / half T-bills while SPY's own 126-session
+  # return is negative
+  brake_target: {up: {SPY: 1.0}, down: {SPY: 0.5, CASH: 0.5}}
+
+# Regime inputs. Each family is a 0/1 state per decision day, from values
+# dated strictly before it (one-session publication lag). For every family f
+# the learner also builds w^f from scores counted only in past weeks whose
+# state matched today's. The final allocation is a Hedge mixture of the
+# base w and every w^f, with family weights a ∝ prior * exp(eta_family * C_f),
+# C_f = discounted sum of (realised weekly return of w^f - that of the base w).
+# A family that does not help loses weight automatically. eta_family = 50:
+# a 2-point cumulative gain moves a family's weight by e.
+regime:
+  eta_family: 50.0
+  base_prior: 0.5               # the rest is split equally over the families
+  families:
+    curve:   {source: fred, series: T10Y3M, rule: below, threshold: 0.0}       # inverted curve
+    credit:  {source: fred, series: BAA10Y, rule: above_median, window: 252}   # wide credit spreads
+    vix:     {source: fred, series: VIXCLS, rule: above_median, window: 252}   # high implied vol
+    news:    {source: web, series: gdelt_market_tone, rule: below_median, window: 60}
+    insider: {source: web, series: insider_buy_count, rule: above_median, window: 60}
+
+# ML overlay: per-name signals from the web pipeline, each a "feature family".
+# score = sum over {base, families} of a_j * member-rank_j (missing = 0.5),
+# a ∝ prior * exp(eta * discounted sum of weekly out-of-sample rank IC vs the
+# next 5 sessions' open-to-open return), updated weekly. Prior: base 0.8,
+# the rest equal. A family with no or negative IC loses weight on its own.
+overlay:
+  eta: 20.0
+  base_prior: 0.8
+  horizon: 5
+  families:
+    insider: {days: 30}         # $ value of open-market insider buys (Form 4 code P)
+    events:  {days: 10}         # 8-K item tags, rule-based sign (see webdata.ITEM_SIGN)
+    news:    {days: 5}          # lexicon sentiment of press-release headlines
+    holders: {days: 120}        # tracked 13F filers that raised the position
+
+# ---------------------------------------------------------------------------
+# Intraday monitoring of the META book (every in-session tick). Every action
+# is logged with its reason; trims pay the same costs; a trimmed or sold name
+# is kept out of every expert's targets for `cooloff_sessions`.
+monitor:
+  gap_down: -0.08               # open vs prior close -> flag
+  adverse_move: -0.10           # last price vs prior close -> flag
+  trim_frac: 0.5                # adverse move AND negative news/8-K today -> trim half
+  stop_from_entry: -0.30        # net position down 30% from its shadow cost -> sell
+  halt_stale_min: 30            # no IEX trade for 30 min while the market is open -> flag
+  negative_news: -0.25          # headline sentiment at or below -> "negative news"
+  max_actions_per_day: 3
+  cooloff_sessions: 10
+  exempt: [SPY, BIL]            # index/T-bill core never trimmed (ETFs are never stopped)
+
+# ---------------------------------------------------------------------------
+# Web data pipeline (free, keyless; robots.txt honoured, per-host rate limits,
+# on-disk cache; every row keeps the first time we saw it and is never revised
+# in place — a changed value is a new row with a new first_seen).
+web:
+  user_agent: "quant-research/1.0 (academic research; contact: riyanshdiwan@gmail.com)"
+  min_interval_s: {www.sec.gov: 0.15, data.sec.gov: 0.15, api.gdeltproject.org: 6.0,
+                   fred.stlouisfed.org: 1.0, www.prnewswire.com: 2.0, default: 2.0}
+  cache_ttl_min: 25
+  sec_forms: ["8-K", "8-K/A", "10-Q", "10-K", "4", "13F-HR"]
+  daily_index_lookback_days: 7
+  fred_series: [T10Y3M, T10Y2Y, BAA10Y, VIXCLS, DGS10, DTB3]
+  rss: [https://www.prnewswire.com/rss/news-releases-list.rss,
+        https://www.globenewswire.com/RssFeed/orgclass/1/feedTitle/GlobeNewswire%20-%20News%20about%20Public%20Companies]
+  sp500_page: https://en.wikipedia.org/wiki/List_of_S%26P_500_companies   # /w/api.php is robots-disallowed
+  gdelt_market_query: '"stock market" sourcelang:english'
+  reddit: {url: "https://www.reddit.com/r/stocks/new.json?limit=100"}   # robots.txt disallows -> skipped
+  tracked_13f: {1067983: Berkshire Hathaway, 1336528: Pershing Square, 1649339: Scion,
+                1029160: Soros Fund Management, 921669: Icahn, 1350694: Bridgewater,
+                1037389: Renaissance Technologies, 1423053: Citadel Advisors,
+                1167483: Tiger Global, 1061768: Baupost}
+
+# ---------------------------------------------------------------------------
+# The one walk-forward replay (scripts/meta_bot.py replay, Actions only).
+# Experts are the committed phase-13/14 after-cost daily records (yearly
+# episodes, same simulator) plus STR_LT, built and scored here for the first
+# time; CASH = BIL. ML = phase-14 ML_GBM50f (the closest scored recipe).
+# The learner starts cold on `start`, exactly as live; regime families with
+# free history (curve, credit, vix) are fetched from FRED. Logged to
+# results/holdout_log.jsonl: META_replay (8 test years) + STR_LT (10 yearly
+# episodes) = 18 trials. Run ONCE; nothing is tuned on it.
+replay:
+  start: "2019-01-02"
+  end: "2026-11-23"
+  spec: configs/experiments/phase14.yaml
+  sources:
+    results/phase14/dev_daily.csv: {SPY: A_spy, QV50p: QV50p, XA_DM: XA_DM, MIX_QVXA: MIX_QVXA, ML: ML_GBM50f}
+    results/phase13/dev_daily.csv: {B50p: B50p}
+  compare: [SPY, QV50p, MIX_QVXA, EQB]   # EQB = all replay experts at fixed equal weights
+  trials: {META_replay: 8, STR_LT: 10}
+
+# Later, not in this phase: real money needs at least 6 months of live paper,
+# META beating SPY after costs over that time, and a max drawdown no worse
+# than SPY's over the same days. Even then validated stays false until the
+# owner decides; this file never sets live_trading.
+promotion: {min_live_months: 6, beat_spy_after_costs: true, mdd_no_worse_than_spy: true}

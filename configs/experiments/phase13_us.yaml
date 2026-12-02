@@ -1,0 +1,196 @@
+# Phase-13 US — push the benchmark higher, honestly.
+# PREDECLARED. Committed 2026-12-01 BEFORE any phase-13 book was scored;
+# its sha256 is written into docs/PHASE13_PUSH.md in the same commit.
+#
+# Step 1 — fresh test data (the brief's first ask), finding:
+#   * No clean untouched window exists with free, keyless data.
+#     - Alpaca SIP (the repo's price source, existing secret) starts 2016-01.
+#     - The only keyless pre-2016 daily source, Yahoo's chart API, has no
+#       history for most names that later left the market or changed
+#       ticker. Probe 2026-12-01: 60 random tickers of the 614 S&P 500
+#       members in 2010-2015 (pinned fja05680 file) -> 34 full histories,
+#       3 partial, 23 missing (HNZ, BMC, CEPH, MHS, WAG, KFT, AGN, CA, ...).
+#       A ~60%-coverage survivor universe is not a clean test.
+#     - WIKI/Quandl, Tiingo and Stooq (docs/US_DATA.md) need an account or
+#       key, which the brief rules out.
+#     - The days after sample_end (2026-11-24..) are 4 sessions.
+#   * So, per the brief: a STRICT NESTED WALK-FORWARD on 2017-01-03 ..
+#     2026-11-23 (the burned phase 10-12 holdout is dev data). Outer test
+#     years 2019..2026; for each, the book is chosen by a fixed rule from
+#     training years strictly before it. The concatenated outer-year returns
+#     are the selection-adjusted ("honest") record. Caveat stated up front:
+#     every year here was seen by earlier phases, so this controls phase-13
+#     selection, not design knowledge from phases 8-12.
+#
+# Step 0 — a bug found while reading the code, fixed before any lever:
+#   F.vq_mcap / F.qv_features compute market cap as dei shares (as filed,
+#   then-current share units) x the ADJUSTED close. Alpaca's adjustment=all
+#   scales every past close by all LATER splits and dividends, so past
+#   market caps are understated by the cumulative future split factor
+#   (NVDA 2017-01-03: adjusted 2.51 vs raw 101.9 -> 40x too small; 101 of
+#   the 741 universe names split in 2016-2026). Future splitters (= future
+#   winners) look cheap: half of B50_honest's committed pick-days
+#   (results/phase11/b50_honest_picks.csv) are names whose cap was
+#   understated > 1.5x. That is look-ahead in the B/M, E/P and EBIT/TEV
+#   legs of B50_honest and QV50. (The live/paper bots use the signal day's
+#   close and are not affected, apart from stale share counts in the weeks
+#   after a split.)
+#   Fix ("p" books): cap(d) = shares(e) / K(e) x raw_close(d) x K(d), where
+#   raw = adjusted / factor (the dump's factor.day.bin), e = the share
+#   count's period end, and K = the cumulative split index read from
+#   factor jumps (a day-on-day factor ratio r > 1.25 or < 0.8 where r, or
+#   1/r for a reverse split, is within 1% of a ratio p/q with q <= 4).
+#   Only splits in (e, d] enter, so it is point in time. Dividend look-ahead disappears with the raw close.
+#
+# Honesty protocol (as phases 11-12)
+#   * Inputs: the phase11-inputs artifact (PIT feed to 2026-11-23, SEC
+#     facts, ETF bars) + one new SEC companyfacts pull (data stage, no key)
+#     for the lever-1 tags. No new secrets.
+#   * One simulator (phase-8 micro sim, ~$100k paper book, next-open fills,
+#     liquidity-bucket half-spread + 5 bps per side, $1 floor, 2% band,
+#     delist liquidation, 20% single-stock cap). Long only, cash account,
+#     no leverage, no shorting, no CFDs; uninvested cash is BIL.
+#   * PIT universe: a name is pickable on signal day d only if it was an
+#     S&P 500 member on d (asserted for every book); facts visible only
+#     when filed < d.
+#   * Episodes: calendar years 2017..2026 (2026 to 2026-11-23), each book
+#     starts flat on the first trading day of the year.
+#   * Trials: n = running total before phase 13 (1309) + every phase-13
+#     book x episode, references re-scored included (13 books x 10 = 130).
+#     A superseded run's windows would also count. ETF proxies are imposed
+#     benchmarks, not trials.
+#   * DSR (Bailey & Lopez de Prado) at the final n, trial-Sharpe dispersion
+#     FROZEN to the phase-10 + phase-11 dev candidates (phase-12 convention:
+#     sigma 0.26 total / 0.61 excess-vs-SPY) so many similar variants
+#     cannot lower the hurdle.
+#   * Paper only. Nothing here writes configs/paper_signal.yaml,
+#     live_signal.yaml, qv50_paper.yaml or touches scripts/paper_trade.py.
+
+provider: data/qlib/us_alpaca
+etf_bars: data/etf/etf_bars.parquet
+fundamentals: data/events/fundamentals.parquet        # phase-11 SEC pull (QV/VQ tags)
+fundamentals_p13: data/events/fundamentals_p13.parquet  # phase-13 pull (lever-1 tags)
+shares: data/events/shares_out.parquet
+cik_map: data/events/cik_map.parquet
+sector_map: configs/benchmarks/assets/sp500_sector_map.csv
+membership_csv: results/phase11/sp500_membership.csv
+costs: {flat_bps: 5.0, spread: liquidity_buckets}
+fill: next_open
+delist_liquidate: true
+rebalance_band: 0.02
+min_order_usd: 1.0
+max_stock_weight: 0.20
+core_symbol: SPY
+cash_symbol: BIL
+books:
+  paper: {cash_gbp: 78740.16, gbpusd: 1.27}   # ~$100k — the paper account
+
+data_start: "2016-01-01"
+sample_end: "2026-11-23"
+dev_start_year: 2017
+prior_trials: 1309            # max n_trials in results/holdout_log.jsonl after phase 12
+factors: {out: results/phase12/ff_daily.csv, nw_lags: 5}   # Ken French FF5+MOM (phase 12, to 2026-09-30)
+
+# Phase-12 committed dev results, 2017-2024 yearly episodes: the as-built
+# references must reproduce them (same code path, same inputs).
+reproduce: {file: results/phase12/dev.json, books: [A_spy, B50_honest, QV50],
+            years: ["2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024"], tol: 1.0e-6}
+
+split_index: {jump: 1.25, max_den: 4, tol: 0.01}
+
+# Lever-1 SEC tags (data stage). Revenue and CFO tags are merged per
+# period in this priority order (the phase-11 parse kept only the first
+# tag a filer ever used, which drops pre-ASC-606 revenue for many names).
+sec_p13:
+  groups:
+    cfo: [NetCashProvidedByUsedInOperatingActivities,
+          NetCashProvidedByUsedInOperatingActivitiesContinuingOperations]
+    rev: [RevenueFromContractWithCustomerExcludingAssessedTax, Revenues, SalesRevenueNet]
+    ca: [AssetsCurrent]
+    cl: [LiabilitiesCurrent]
+
+# Lever-1 quality legs (QVX). No fitted weights: QVX = rank(0.5 value +
+# 0.5 quality), value = rank(EBIT/TEV) as in QV, quality = NaN-skipping mean
+# member rank of the seven legs below (sign: higher rank = better).
+#   gpa, roa         as QV (GP/A, ROA; TTM / latest assets)
+#   fscore           Piotroski (2000) share of the 9 signals that are
+#                    positive, >= 6 of 9 computable: ROA>0, CFO>0, dROA>0,
+#                    CFO>NI, d(debt/assets)<0, d(current ratio)>0,
+#                    split-adjusted shares not up, d(gross margin)>0,
+#                    d(asset turnover)>0. Flows: TTM of 3-month facts,
+#                    CFO and the accrual test on the latest fiscal year
+#                    (10-Q cash flows are year-to-date). d = vs 252 days ago.
+#   -accruals        (NI_FY - CFO_FY) / assets          (Sloan 1996)
+#   -ni_vol          std of the last 12 quarterly NI (>= 8) / assets
+#   gm_trend         gross margin TTM minus 252 days ago
+#   -issuance        log split-adjusted shares vs 252 days ago, |ratio|
+#                    outside [0.75, 1.33] = NaN    (Pontiff & Woodgate 2008)
+qvx:
+  quality_legs: [gpa, roa, fscore, neg_accruals, neg_ni_vol, gm_trend, neg_issuance]
+  fscore_min: 6
+  ni_vol: {quarters: 12, min: 8}
+  lag: 252
+
+# Lever 2: drop names in the bottom third of 12-1 momentum (member rank
+# < 1/3) before picking the top n by the value/quality composite.
+mom_filter: 0.3333333333
+
+# Lever 5: Faber (2007) 10-month SMA on SPY's month-end (dividend-adjusted)
+# close; while below, the SPY core sits in BIL from the next open.
+trend: {months: 10}
+
+# Lever 6: equal-risk blend = separate sub-accounts, capital split at each
+# episode start in proportion to 1 / (std of the part's realised daily
+# returns over the 252 days before the start); < 126 days -> equal.
+erb: {win: 252, min_obs: 126}
+
+# Books. kind: hold | sleeve | mix. comp: qv (as built), b50 (as built),
+# qvp / b50p (PIT cap fix), qvx (lever 1). Every sleeve ranks PIT members,
+# equal weight, n names; core = SPY weight (0 = all sleeve).
+candidates:
+  # references (re-scored, count as trials, never selectable)
+  - {name: A_spy,      kind: hold,   weights: {SPY: 1.0}, ref: true}
+  - {name: B50_honest, kind: sleeve, comp: b50, n: 6,  core: 0.5, ref: true}   # paper book, as built
+  - {name: QV50,       kind: sleeve, comp: qv,  n: 20, core: 0.5, ref: true}   # paper shadow, as built
+  # phase-13 books (the nested walk-forward pool)
+  - {name: QV50p,     kind: sleeve, comp: qvp,  n: 20, core: 0.5}              # fix: the honest QV50
+  - {name: B50p,      kind: sleeve, comp: b50p, n: 6,  core: 0.5}              # fix: the honest B50
+  - {name: QVX50,     kind: sleeve, comp: qvx,  n: 20, core: 0.5}              # lever 1
+  - {name: QVM50,     kind: sleeve, comp: qvp,  n: 20, core: 0.5, mom: true}   # lever 2
+  - {name: QVXM50,    kind: sleeve, comp: qvx,  n: 20, core: 0.5, mom: true}   # levers 1+2
+  - {name: QVXM70,    kind: sleeve, comp: qvx,  n: 20, core: 0.3, mom: true}   # lever 3
+  - {name: QVXM100,   kind: sleeve, comp: qvx,  n: 20, core: 0.0, mom: true}   # lever 3
+  - {name: QVXM100b,  kind: sleeve, comp: qvx,  n: 20, core: 0.0, mom: true, keep: 40}  # lever 4: hold buffer
+  - {name: QVXM50t,   kind: sleeve, comp: qvx,  n: 20, core: 0.5, mom: true, trend: true} # lever 5
+  - {name: ERB,       kind: mix,    parts: [QVXM100, B50p], erb: true}         # lever 6
+
+# Nested walk-forward (selection rule, applied identically in every fold
+# and once more on all ten years for the final pick):
+#   pool     = every non-ref book above;
+#   eligible = training MDD >= QV50p's training MDD - mdd_tol;
+#   pick     = the eligible book with the highest training Sharpe (vs BIL)
+#              on the concatenated training-year daily returns; none -> QV50p.
+nested_wf: {first_test_year: 2019, mdd_tol: 0.01, fallback: QV50p}
+
+# Promotion to PAPER SHADOW (configs/candidates/<name>.yaml, validated:
+# false, live_trading: false; nothing reads it). X = the final pick (all
+# ten years). X != QV50p and ALL of:
+#   1. nested-WF record (outer years 2019-2026) vs QV50p over the same
+#      days: Sharpe higher, CAGR higher, MDD >= QV50p's - mdd_tol;
+#   2. full sample (2017-2026): X's Sharpe and CAGR above both QV50p's and
+#      SPY's, and X's MDD >= QV50p's - mdd_tol;
+#   3. X's full-sample DSR > max(0.46 [QV50 in phase 12], QV50p's DSR).
+# Reported, not gating: X vs QV50 as built (phase-12 full sample: Sharpe
+# 0.85, CAGR 17.7%, MDD -32.3%, DSR 0.46).
+promotion: {mdd_tol: 0.01, min_dsr_floor: 0.46, validate_dsr: 0.95}
+
+proxies:
+  - {name: X_MTUM,  weights: {MTUM: 1.0}}
+  - {name: X_QUAL,  weights: {QUAL: 1.0}}
+  - {name: X_USMV,  weights: {USMV: 1.0}}
+  - {name: X_VLUE,  weights: {VLUE: 1.0}}
+  - {name: X_DBMF,  weights: {DBMF: 1.0}}
+  - {name: X_KMLM,  weights: {KMLM: 1.0}}
+  - {name: X_QMOM,  weights: {QMOM: 1.0}}
+  - {name: X_QVAL,  weights: {QVAL: 1.0}}
+  - {name: X_6040,  weights: {SPY: 0.6, AGG: 0.4}}

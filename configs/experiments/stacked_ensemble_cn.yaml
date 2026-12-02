@@ -1,0 +1,7 @@
+# Phase 2 (c): stacked ensemble — SUPERSEDED.
+# The stacking pipeline now runs on out-of-fold predictions:
+#   python scripts/stack_ensemble.py --market cn
+# Components are auto-discovered from results/oof/cn/*__fold*.pkl (GPU preds
+# merge in automatically once present). Meta-weights are fit on OOF data only;
+# the holdout is scored once via `phase2_run.py --holdout <signal>@<strategy>`.
+# Kept only as a pointer for anyone following the old Phase-1 file layout.

@@ -1,0 +1,201 @@
+# Phase-12 US — how the top quant products make money, where B50_honest and
+# QV50 fall short of them, and fixes for the biggest gaps.
+# PREDECLARED. Part 1 (this block) was committed 2026-11-30 BEFORE any
+# phase-12 run: inputs, the sealed holdout, the gap diagnostics (part B of
+# the brief) and the trial accounting. Candidates (part C), the finalist
+# rule and the promotion rule are appended in a later commit, after the
+# gaps job and before any candidate is scored.
+#
+# Honesty protocol
+#   * Same inputs as phase 11 (artifact phase11-inputs): the PIT S&P 500
+#     universe (a name is pickable on signal day d only if it was a member
+#     on d), the Alpaca SIP dump to 2026-11-23, SEC XBRL facts (filed < d)
+#     and the ETF bars. No new paid data, no new secrets.
+#   * Holdout = phase 11's window. Every command except `holdout` slices the
+#     feed to days < holdout.start BEFORE any signal is built (asserted), and
+#     the gap diagnostics run on the dev window only.
+#     Stated up front: phases 10 and 11 already scored B50, QV50, SPY and
+#     every ETF proxy on this window and the numbers are in the brief, so
+#     it is a RE-VIEWED holdout. It can veto a candidate; it cannot prove
+#     one. The full-sample DSR is the binding statistic.
+#   * One simulator (phase-8 micro sim, ~$100k paper book, next-open fills,
+#     liquidity-bucket half-spread + 5 bps per side, $1 floor, 2% band,
+#     delist liquidation, 20% single-stock cap). Long-only cash account:
+#     no leverage, no shorting, no CFDs. Uninvested cash is held as BIL.
+#   * Trials: n_trials = running total before phase 12 (1033) + every
+#     phase-12 scored, implementable book-window, re-runs of B50_honest,
+#     QV50 and SPY and the rebalance-schedule variants included. Zero-cost
+#     runs (the cost-drag measurement) are not tradable books and are not
+#     counted. ETF proxies are imposed benchmarks, never selected, and are
+#     not counted.
+#   * DSR (Bailey & Lopez de Prado 2014) at the cumulative n. The trial-
+#     Sharpe dispersion is FROZEN to the phase-10 + phase-11 dev candidates
+#     (total: their Sharpe vs BIL; excess: their Sharpe vs SPY, plus 0 for
+#     SPY), so adding many similar phase-12 variants cannot shrink SR*.
+#   * Paper only. Nothing here writes configs/paper_signal.yaml,
+#     configs/live_signal.yaml or configs/qv50_paper.yaml.
+
+provider: data/qlib/us_alpaca
+etf_bars: data/etf/etf_bars.parquet
+fundamentals: data/events/fundamentals.parquet
+shares: data/events/shares_out.parquet
+cik_map: data/events/cik_map.parquet
+sector_map: configs/benchmarks/assets/sp500_sector_map.csv
+membership_csv: results/phase11/sp500_membership.csv
+costs: {flat_bps: 5.0, spread: liquidity_buckets}
+fill: next_open
+delist_liquidate: true
+rebalance_band: 0.02
+min_order_usd: 1.0
+max_stock_weight: 0.20
+core_symbol: SPY
+cash_symbol: BIL
+books:
+  paper: {cash_gbp: 78740.16, gbpusd: 1.27}   # ~$100k — the paper account
+
+data_start: "2016-01-01"
+sample_end: "2026-11-23"
+holdout: {start: "2025-11-24", end: "2026-11-23"}
+dev_start_year: 2017
+prior_trials: 1033            # max n_trials in results/holdout_log.jsonl after phase 11
+
+# Free reference data fetched by the `data` command (committed to results/phase12/)
+factors:
+  # Kenneth R. French data library (CRSP-based, free, no key)
+  ff5: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_5_Factors_2x3_daily_CSV.zip
+  mom: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Momentum_Factor_daily_CSV.zip
+  out: results/phase12/ff_daily.csv
+  nw_lags: 5                  # Newey-West lags for the daily factor regressions
+sectors:
+  # GICS sectors for names that left the index before the current map was
+  # built: the latest "GICS Sector" seen for each symbol in Wikipedia's
+  # constituents table, read at the first revision of every quarter. The
+  # committed current-member map takes precedence.
+  wiki_from: "2016-01-01"
+  out: results/phase12/sector_map_pit.csv
+
+# Part B — gap diagnostics on the dev window (2017 .. 2025-11-21)
+gaps:
+  books:                      # the phase-11 books, rebuilt through the phase-11 code path
+    - {name: A_spy,      kind: hold, weights: {SPY: 1.0}}
+    - {name: B50_honest, comp: b50, n: 6}
+    - {name: QV50,       comp: qv,  n: 20}
+  drawdowns: 5                # deepest peak-to-trough episodes per book
+  # Rebalance-day sensitivity ("timing luck", Hoffstein, Faber & Braun 2020):
+  # both books re-ranked only on these days instead of daily; between
+  # refreshes the pick list is frozen and the sim's 2% band handles drift.
+  schedules:
+    - {name: wk_mon, weekly: 0}
+    - {name: wk_tue, weekly: 1}
+    - {name: wk_wed, weekly: 2}
+    - {name: wk_thu, weekly: 3}
+    - {name: wk_fri, weekly: 4}
+    - {name: mo_t01, monthly: 0}    # 1st trading day of the month
+    - {name: mo_t06, monthly: 5}
+    - {name: mo_t11, monthly: 10}
+    - {name: mo_t16, monthly: 15}
+
+# Investable proxies — buy-and-hold through the same sim, never selected,
+# not trials. DBMF from 2019-05, KMLM from 2020-12 (own windows).
+proxies:
+  - {name: X_MTUM,  weights: {MTUM: 1.0}}
+  - {name: X_QUAL,  weights: {QUAL: 1.0}}
+  - {name: X_USMV,  weights: {USMV: 1.0}}
+  - {name: X_VLUE,  weights: {VLUE: 1.0}}
+  - {name: X_DBMF,  weights: {DBMF: 1.0}}
+  - {name: X_KMLM,  weights: {KMLM: 1.0}}
+  - {name: X_QMOM,  weights: {QMOM: 1.0}}
+  - {name: X_QVAL,  weights: {QVAL: 1.0}}
+  - {name: X_SPY,   weights: {SPY: 1.0}}
+  - {name: X_6040,  weights: {SPY: 0.6, AGG: 0.4}}
+
+# ===========================================================================
+# Part 2 — part C candidates. Appended 2026-12-01 AFTER the gaps job (run
+# 46542291381, dev window only) and BEFORE any candidate was scored.
+# Each candidate targets a gap measured in part B (results/phase12/gaps.json):
+#   G1 drawdown = SPY's (B50 MDD -33.7% vs SPY -33.8%; beta 1.08; every deep
+#      drawdown is the market leg)                    -> conditional vol target
+#   G2 cost drag 1.9%/yr on B50 (10.8x turnover/yr)   -> hold buffer (buy/hold spread)
+#   G3 unrewarded concentration (B50 residual vol 8.2%, residual IR 0.37)
+#                                                     -> 20-name sleeves
+#   G4 one style per book, B50 alpha t = 1.1; B50/QV50 active-return corr 0.21
+#                                                     -> integrated multi-signal
+#                                                        composite vs a book mix
+# Not chosen: sector neutralisation (allocation effect +0.7%/yr for B50 and
+# -1.0%/yr for QV50: mixed sign, noise-sized), and any one rebalance weekday
+# from the part-B schedule grid (picking the best of 9 schedules on dev would
+# be selecting on timing luck).
+# ===========================================================================
+
+# Integrated composite (Fitzgibbons, Friedman, Pomorski & Serban 2017):
+# equal-weight mean of five member-ranked legs, re-ranked among members.
+#   mom       12-1 month return (the B50 leg)
+#   value     mean rank of EBIT/TEV, B/M, E/P
+#   quality   mean rank of GP/A, ROA, ROE
+#   lowrisk   minus 252-day realised volatility
+#   issuance  minus 12-month net share issuance (buybacks rank high;
+#             Pontiff & Woodgate 2008), split-guarded
+# A name needs mom, value and quality; a missing lowrisk/issuance leg sits
+# at the neutral 0.5. PEAD/SUE is left out: phase 10 found it below SPY on
+# this universe and Martineau (2022) finds large-cap PEAD gone since 2006.
+mf:
+  legs: [mom, value, quality, lowrisk, issuance]
+  required: [mom, value, quality]
+  vol_days: 252
+  issuance_lag: 252
+
+# Unlevered conditional volatility target (Bongaerts, Kang & van Dijk 2020),
+# applied to the WHOLE book (core + sleeve): exposure = min(1, 80th pct of
+# the trailing 3y of 21-day vol / today's 21-day vol) of the book's own
+# cost-free return, in 0.1 steps; the freed share is held in BIL. It only
+# de-risks, never levers.
+vol_target: {win: 21, lookback: 756, q: 0.80, min_obs: 252, step: 0.1}
+
+# Candidates (dev = yearly episodes 2017-2025, book flat each 1 January;
+# every sleeve ranks PIT members only and holds 50% SPY).
+#   keep   hold buffer: a held name stays while it ranks in the day's top
+#          `keep` (Novy-Marx & Velikov 2016); new buys come from the top n
+#   vt     the vol-target overlay above
+#   mix    a weighted sum of other candidates' daily books
+candidates:
+  - {name: A_spy,      kind: hold, weights: {SPY: 1.0}}
+  - {name: B50_honest, kind: sleeve, comp: b50, n: 6}                  # the bar
+  - {name: QV50,       kind: sleeve, comp: qv,  n: 20}                 # reference (already a paper shadow)
+  - {name: B50_buf,    kind: sleeve, comp: b50, n: 6, keep: 12}        # G2
+  - {name: B50_vt,     kind: sleeve, comp: b50, n: 6, vt: true}        # G1
+  - {name: MX50,       kind: mix, parts: {B50_honest: 0.5, QV50: 0.5}} # G4 mix
+  - {name: MF20,       kind: sleeve, comp: mf,  n: 20}                 # G3 + G4 integrate
+  - {name: MF20_bvt,   kind: sleeve, comp: mf,  n: 20, keep: 40, vt: true}  # end model: G1-G4
+
+# Finalists (dev only): eligible = every candidate except A_spy, B50_honest
+# and QV50 whose dev MDD >= B50_honest dev MDD - mdd_tol; the top k by dev
+# Sharpe, plus the end model if it is not among them.
+finalists: {k: 2, mdd_tol: 0.02, always: [MF20_bvt]}
+
+# Promotion to PAPER SHADOW (a configs/candidates/<name>.yaml with
+# validated: false, live_trading: false; no live/paper config is touched)
+# needs ALL of:
+#   1. dev Sharpe > B50_honest dev Sharpe AND dev MDD >= B50_honest dev MDD;
+#   2. holdout Sharpe > B50_honest holdout Sharpe AND holdout MDD >=
+#      B50_honest holdout MDD - mdd_tol;
+#   3. full-sample (dev + holdout) excess-vs-SPY DSR >= B50_honest's at the
+#      same n_trials.
+# Several pass -> the highest full excess-vs-SPY DSR. Replacing the paper
+# book (validated: true) would further need full-sample DSR >= min_dsr.
+promotion: {baseline: B50_honest, mdd_tol: 0.02, min_dsr: 0.95}
+
+# ===========================================================================
+# Amendment (2026-12-01, after the first dev run 46544555292, before any
+# holdout run). MX50 v1 summed the two books' daily TARGETS into one
+# account. The sim (and the live bot, same weights_step) only buys when
+# target - actual >= the 2% band, so every QV50-only name (target 0.5 x
+# 2.5% = 1.25%) could never be opened and ~25% of the book idled in cash
+# (dev beta 0.82; 2019 +23.7% vs +33.2% for the average of the parents).
+# That book was not the declared "mix of two books". MX50 is now run the
+# way the owner already runs B50 and QV50: two separate sub-accounts, the
+# capital split by `parts` at each episode start, each traded by the sim
+# with its own band. Nothing else changed: same candidates, finalist rule
+# and promotion rule. The v1 run stays in the log (stage dev_v1) and in
+# results/phase12/dev_v1.json; its MX50 windows count as extra trials.
+# ===========================================================================
+amendment: {extra_trials: 9, superseded_run: 46544555292}

@@ -1,0 +1,92 @@
+{
+ "asof": "2026-11-27",
+ "generated": "2026-11-30T17:55:31.714993",
+ "git_sha": "b43cfba",
+ "model": {
+  "name": "AD50_full",
+  "core": 0.5,
+  "comp": "ens",
+  "n": 6,
+  "overlay": [
+   "vol"
+  ],
+  "drift": true
+ },
+ "live_effect": "shadow \u2014 no live/paper config reads this file (adoption rule not met; see docs/PHASE9_IMPROVE.md)",
+ "mode": "fallback_b50",
+ "drift": {
+  "act_126": -0.018311819758110894,
+  "ic_ew": -0.06514330484245678,
+  "b50_vs_spy_252": 0.10055189953001974
+ },
+ "sleeve_exposure": 1.0,
+ "picks_adaptive_model": [
+  "SNDK",
+  "APA",
+  "VLO",
+  "MPC",
+  "PSX",
+  "LYB"
+ ],
+ "picks_b50": [
+  "SNDK",
+  "APA",
+  "VLO",
+  "MPC",
+  "PSX",
+  "LYB"
+ ],
+ "targets": {
+  "SNDK": 0.08333333333333333,
+  "APA": 0.08333333333333333,
+  "VLO": 0.08333333333333333,
+  "MPC": 0.08333333333333333,
+  "PSX": 0.08333333333333333,
+  "LYB": 0.08333333333333333,
+  "SPY": 0.5
+ },
+ "ic_weights_latest": {
+  "date": "2026-11-02",
+  "src": "ic",
+  "nobs": 252,
+  "ic": {
+   "mom": 0.02814,
+   "vq": 0.03007,
+   "mom6": -0.00049,
+   "lowvol": -0.03093,
+   "beta": -0.01273,
+   "rev": 0.0131
+  },
+  "w": {
+   "mom": 0.4473,
+   "vq": 0.4608,
+   "mom6": 0.0,
+   "lowvol": 0.0,
+   "beta": 0.0,
+   "rev": 0.0918
+  }
+ },
+ "gbm_latest": {
+  "month": "2026-11-02",
+  "train_last_day": "2026-09-24",
+  "n_train_days": 489,
+  "n_rows": 268220,
+  "params": {
+   "num_leaves": 31,
+   "n_estimators": 400
+  },
+  "cv": null,
+  "importance": {
+   "mom": 1247,
+   "mom6": 1170,
+   "rev": 868,
+   "srev5": 443,
+   "lowvol": 966,
+   "beta": 1300,
+   "vq": 1239,
+   "vq_bm": 1560,
+   "vq_ep": 1528,
+   "vq_roe": 1679
+  }
+ }
+}

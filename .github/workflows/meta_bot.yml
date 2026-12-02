@@ -1,0 +1,260 @@
+name: meta-bot
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 15 — the adaptive META paper bot (configs/meta_bot.yaml, predeclared;
+# docs/PHASE15_ADAPTIVE_BOT.md). Separate from paper-trade.yml: its own
+# concurrency group, its own state branch, its own (optional) paper account.
+#
+#   mock_day  CI: the synthetic/offline test suite + a dry-run tick (no keys)
+#   tick      the live shadow day: in session -> intraday monitor, otherwise
+#             -> open fills, close marks and the next decision. Triggered by
+#             the paper-trade crons, the external paper-tick ping
+#             (docs/SCHEDULER.md), a 30-minute in-session cron, and a daily
+#             full web-data collection. State (results/meta, data/web) is
+#             read from and written back to the `meta-state` branch, so a
+#             rerun or a late cron never trades twice.
+#   pages     publishes the scorecard (site/) with GitHub Pages
+#   replay    the ONE walk-forward replay (refuses a second run)
+#
+# Secrets: ALPACA_META_KEY / ALPACA_META_SECRET (optional; the separate META
+# paper account). Without them the bot is shadow-only. Market data uses the
+# META keys, or else the existing paper keys for DATA ONLY (bars). The B50
+# and QV50 trading keys are never given to the META trading client.
+# Branch runs (push tags below) never get trading keys or Notion, and never
+# write the state branch.
+#
+# Push tags on phase15/adaptive: [p15:replay], [p15:collect], [p15:dryday].
+# ─────────────────────────────────────────────────────────────────────────────
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "tick = what the schedule runs; collect = full web pull; replay = the one-shot replay"
+        type: choice
+        options: [tick, daily, monitor, collect, replay]
+        default: tick
+  repository_dispatch:
+    types: [paper-tick, meta-tick]
+  schedule:
+    - cron: "10 8 * * 1-5"      # same slots as paper-trade: pre-open decision/queue
+    - cron: "0 15 * * 1-5"
+    - cron: "20 15 * * 1-5"
+    - cron: "10 16 * * 1-5"
+    - cron: "30 17 * * 1-5"
+    - cron: "5 19 * * 1-5"
+    - cron: "0 22 * * 1-5"      # post-close: fills/marks + next decision
+    - cron: "20 22 * * 1-5"
+    - cron: "30 23 * * 1-5"
+    - cron: "*/30 14-20 * * 1-5"   # intraday monitor every 30 minutes
+    - cron: "40 10 * * *"       # full web-data collection (SEC daily index, FRED, GDELT, Wikipedia)
+  push:
+    branches: [phase15/adaptive]
+  pull_request:
+    paths:
+      - scripts/meta_bot.py
+      - scripts/meta_dashboard.py
+      - scripts/paper_trade.py
+      - src/quant_research/**
+      - configs/meta_bot.yaml
+      - tests/test_meta_bot.py
+      - tests/fixtures/meta/**
+      - .github/workflows/meta_bot.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meta-bot-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  mock_day:
+    name: mocked full META day (CI, no keys)
+    if: >-
+      github.event_name == 'pull_request'
+      || (github.event_name == 'push' && !contains(github.event.head_commit.message, '[p15:'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: META tests (synthetic, offline) + the paper-bot tests it must not change
+        run: uv run --no-sync python -m pytest tests/test_meta_bot.py tests/test_paper_trade.py tests/test_workflows.py -q
+      - name: dry-run ticks (fake market, broker, journal) + scorecard
+        run: |
+          for t in 2026-11-27T22:30:00Z 2026-11-30T15:30:00Z 2026-11-30T22:30:00Z 2026-12-01T22:30:00Z; do
+            uv run --no-sync python scripts/meta_bot.py tick --dry-run --now "$t" --out build/meta_dry
+          done
+          uv run --no-sync python scripts/meta_dashboard.py --state build/meta_dry/meta --out build/site
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meta-mock-day
+          path: |
+            build/meta_dry/
+            build/site/
+          retention-days: 14
+
+  tick:
+    name: META tick
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.job != 'replay')
+      || github.event_name == 'repository_dispatch'
+      || github.event_name == 'schedule'
+      || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[p15:dryday]')
+          || contains(github.event.head_commit.message, '[p15:collect]')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ALPACA_API_KEY      # holds the existing paper keys (used here for market data only)
+    permissions:
+      contents: write                # the meta-state branch
+    env:
+      LIVE: ${{ github.ref == 'refs/heads/master' }}
+      # trading keys and the journal only on master: branch runs are dry by construction
+      ALPACA_META_KEY: ${{ github.ref == 'refs/heads/master' && secrets.ALPACA_META_KEY || '' }}
+      ALPACA_META_SECRET: ${{ github.ref == 'refs/heads/master' && secrets.ALPACA_META_SECRET || '' }}
+      ALPACA_DATA_KEY: ${{ secrets.ALPACA_META_KEY || secrets.ALPACA_API_KEY }}
+      ALPACA_DATA_SECRET: ${{ secrets.ALPACA_META_SECRET || secrets.ALPACA_API_SECRET }}
+      NOTION_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.NOTION_TOKEN || '' }}
+      NOTION_DB_ID: ${{ secrets.NOTION_DB_ID }}
+      NOTION_PARENT_PAGE_ID: ${{ secrets.NOTION_PARENT_PAGE_ID }}
+      BOT_HALT: ${{ vars.BOT_HALT }}
+      META_HALT: ${{ vars.META_HALT }}
+      CMD: >-
+        ${{ github.event_name == 'workflow_dispatch' && inputs.job
+        || (github.event_name == 'schedule' && github.event.schedule == '40 10 * * *' && 'collect')
+        || (contains(github.event.head_commit.message, '[p15:collect]') && 'collect')
+        || (contains(github.event.head_commit.message, '[p15:dryday]') && 'daily')
+        || 'tick' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: Restore META state (master only)
+        if: env.LIVE == 'true'
+        run: |
+          if git ls-remote --exit-code --heads origin meta-state > /dev/null; then
+            git fetch -q origin meta-state
+            git checkout origin/meta-state -- results/meta data/web 2>/dev/null || echo "state branch empty"
+          else
+            echo "no meta-state branch yet — first live day"
+          fi
+      - name: META ${{ env.CMD }}
+        run: uv run --no-sync python scripts/meta_bot.py "$CMD"
+      - name: Scorecard
+        if: always()
+        run: uv run --no-sync python scripts/meta_dashboard.py
+      - name: Save META state to the meta-state branch (master only)
+        if: always() && env.LIVE == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin meta-state > /dev/null; then
+            git worktree add -q /tmp/st origin/meta-state && git -C /tmp/st checkout -q -B meta-state
+          else
+            git worktree add -q --detach /tmp/st && git -C /tmp/st checkout -q --orphan meta-state
+            git -C /tmp/st rm -rq . || true
+          fi
+          mkdir -p /tmp/st/results /tmp/st/data
+          rm -rf /tmp/st/results/meta /tmp/st/data/web
+          [ -d results/meta ] && cp -r results/meta /tmp/st/results/
+          [ -d data/web ] && cp -r data/web /tmp/st/data/
+          git -C /tmp/st add -A
+          git -C /tmp/st commit -qm "meta state — $CMD run ${{ github.run_id }}" || { echo "state unchanged"; exit 0; }
+          git -C /tmp/st push -q origin meta-state
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meta-${{ env.CMD }}-${{ github.run_id }}
+          path: |
+            results/meta/
+            data/web/
+            site/
+          if-no-files-found: ignore
+          retention-days: 30
+      - uses: actions/upload-pages-artifact@v3
+        if: always() && env.LIVE == 'true'
+        with:
+          path: site
+      - name: failure annotation
+        if: failure()
+        run: echo "::error::META $CMD failed — see the log; the bot also writes an error row (META) to Notion"
+
+  pages:
+    name: publish scorecard (GitHub Pages)
+    needs: tick
+    if: always() && github.ref == 'refs/heads/master' && needs.tick.result != 'skipped'
+    runs-on: ubuntu-latest
+    continue-on-error: true          # Pages not switched on yet must not turn the bot red
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  replay:
+    name: phase-15 walk-forward replay (ONCE)
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.job == 'replay')
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[p15:replay]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch inputs (phase11-inputs, phase13-inputs, phase14-inputs)
+        run: |
+          art() {
+            AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+              -q ".artifacts[] | select(.name==\"$1\" and (.expired|not)) | .id" | sort -n | tail -1)
+            [ -n "$AID" ] || { echo "artifact $1 not found"; return 1; }
+            gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+            unzip -o -q /tmp/a.zip -d "$2"
+          }
+          mkdir -p data
+          art phase11-inputs data
+          art phase13-inputs data/events
+          art phase14-inputs data
+          tail -1 data/qlib/us_alpaca/calendars/day.txt
+      - name: Replay (refuses once results/phase15/replay.json exists)
+        run: uv run --no-sync python scripts/meta_bot.py replay
+      - name: Commit results to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase15/ results/holdout_log.jsonl
+          git commit -qm "phase15 replay — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done

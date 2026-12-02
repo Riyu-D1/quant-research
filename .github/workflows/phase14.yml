@@ -1,0 +1,176 @@
+name: phase14-research
+
+# Phase 14: deep research for a real, tradeable edge
+# (configs/experiments/phase14.yaml, predeclared; hash in docs/PHASE14_RESEARCH.md).
+#
+#   data    S&P 400 PIT membership (Wikipedia weekly snapshots), Alpaca daily
+#           bars for the S&P 400 names the S&P 500 dump lacks and for the extra
+#           ETFs (existing paper data keys, as phase 11's data job), Ken French
+#           factors, CIKs, midcap SEC companyfacts and 8-K items (free, no key)
+#           -> artifact phase14-inputs; membership + coverage committed.
+#   check   every composite and target + PIT checks, no returns (not a trial).
+#   dev     the main record (S&P 500 nested walk-forward), scored ONCE.
+#   sealed  the sealed S&P 400 / S&P 900 record + promotion, scored ONCE.
+#   llm     the LLM 8-K books, scored ONCE (needs results/phase14/llm/scores.csv
+#           from notebooks/phase14_llm_kaggle.ipynb).
+# The scripts refuse a second dev / sealed / llm run once their json exists.
+#
+# Triggers: workflow_dispatch (needs this file on master) or a push to
+# phase14/research whose head commit message carries [p14:<job>]. Nothing
+# here trades or writes a paper/live config.
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        required: true
+        type: choice
+        options: [data, check, dev, sealed, llm]
+        default: data
+  push:
+    branches: [phase14/research]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: phase14-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  data:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.job == 'data')
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[p14:data]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: ALPACA_API_KEY   # paper data keys (historical bars only)
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch
+          --no-install-package xgboost --no-install-package mlflow
+          --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch phase11-inputs (S&P 500 dump, SEC facts, cik_map)
+        run: |
+          AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+            -q '.artifacts[] | select(.name=="phase11-inputs" and (.expired|not)) | .id' | sort -n | tail -1)
+          [ -n "$AID" ] || { echo "artifact phase11-inputs not found"; exit 1; }
+          gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+          mkdir -p data && unzip -o -q /tmp/a.zip -d data
+      - name: S&P 400 PIT membership (Wikipedia weekly snapshots)
+        run: uv run --no-sync python scripts/phase14_us.py universe
+      - name: Alpaca dump of the S&P 400 names not in the S&P 500 dump
+        run: |
+          END_ARG=$(uv run --no-sync python -c "import yaml;print(yaml.safe_load(open('configs/experiments/phase14.yaml'))['sample_end'])")
+          uv run --no-sync python scripts/alpaca_us_data.py fetch \
+            --universe-csv build/universe_sp400.csv --csv-dir data/us_mid_csv \
+            --start 2016-01-01 --end "$END_ARG" --feed auto \
+            --coverage-json results/phase14/sp400_bars_coverage.json
+          uv run --no-sync python scripts/us_data_to_qlib.py \
+            --input-dir data/us_mid_csv --output-dir data/qlib/us_mid --universe sp400
+          uv run --no-sync python scripts/alpaca_us_data.py finalize \
+            --qlib-dir data/qlib/us_mid --csv-dir data/us_mid_csv \
+            --universe-csv build/universe_sp400.csv --universe sp400
+          tail -1 data/qlib/us_mid/calendars/day.txt
+      - name: Extra ETF bars
+        run: uv run --no-sync python scripts/phase14_us.py etf
+      - name: Factors, CIKs, midcap SEC facts, 8-K items, LLM input list (SEC, no key)
+        run: uv run --no-sync python scripts/phase14_us.py sec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase14-inputs
+          path: |
+            data/qlib/us_mid
+            data/etf/etf_bars_p14.parquet
+            data/events/fund_mid.parquet
+            data/events/fund_mid_p13.parquet
+            data/events/shares_mid.parquet
+            data/events/filings_8k.parquet
+          retention-days: 90
+      - name: Commit membership + coverage to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase14/
+          git commit -qm "phase14 data — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done
+
+  run:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.job != 'data')
+      || (github.event_name == 'push' && (
+          contains(github.event.head_commit.message, '[p14:check]')
+          || contains(github.event.head_commit.message, '[p14:dev]')
+          || contains(github.event.head_commit.message, '[p14:sealed]')
+          || contains(github.event.head_commit.message, '[p14:llm]')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      STAGE: >-
+        ${{ github.event_name == 'workflow_dispatch' && inputs.job
+        || (contains(github.event.head_commit.message, '[p14:llm]') && 'llm')
+        || (contains(github.event.head_commit.message, '[p14:sealed]') && 'sealed')
+        || (contains(github.event.head_commit.message, '[p14:dev]') && 'dev')
+        || 'check' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch
+          --no-install-package xgboost --no-install-package mlflow
+          --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch inputs (phase11-inputs, phase13-inputs, phase14-inputs)
+        run: |
+          art() {
+            AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+              -q ".artifacts[] | select(.name==\"$1\" and (.expired|not)) | .id" | sort -n | tail -1)
+            [ -n "$AID" ] || { echo "artifact $1 not found"; return 1; }
+            gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+            unzip -o -q /tmp/a.zip -d "$2"
+          }
+          mkdir -p data
+          art phase11-inputs data
+          art phase13-inputs data/events
+          art phase14-inputs data
+          tail -1 data/qlib/us_alpaca/calendars/day.txt
+          ls -la data/events data/etf
+      - name: Run phase-14 ${{ env.STAGE }}
+        run: |
+          uv run --no-sync python scripts/phase14_us.py "$STAGE"
+          if [ "$STAGE" != check ]; then uv run --no-sync python scripts/phase14_us.py report > /dev/null; fi
+      - name: Commit results to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase14/
+          if [ "$STAGE" != check ]; then
+            git add results/holdout_log.jsonl
+            [ -d configs/candidates ] && git add configs/candidates
+          fi
+          git commit -qm "phase14 $STAGE — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done

@@ -1,0 +1,76 @@
+# Agent notes
+
+- Env: `uv` + Python 3.11; local venv at `.venv`. Tests: `.venv/bin/python -m pytest tests/ -q`
+  (all synthetic, safe on the Mac; ~2 min on a fast machine, ~20 min on Riyansh's Intel Mac —
+  `tests/test_phase14_e2e.py` alone is ~2 min).
+- Heavy work (backtests, data pulls, FinBERT, retrains) runs on GitHub Actions only — never on the Mac.
+  Phase workflows dispatch via `workflow_dispatch` once on master; `phase9.yml` also runs from a
+  push to `phase9/improve` whose commit message carries `[p9:news]`, `[p9:wf]` or `[p9:retrain]`;
+  `phase10.yml` likewise from `phase10/alpha` with `[p10:data]`, `[p10:dev]` or `[p10:holdout]`
+  (the holdout job refuses a second run once `results/phase10_holdout.json` exists);
+  `phase11.yml` from `phase11/hybrid` with `[p11:data]`, `[p11:baseline]`, `[p11:text]`,
+  `[p11:llm]`, `[p11:dev]` or `[p11:holdout]` (holdout refuses once `results/phase11/holdout.json` exists);
+  `phase12.yml` from `phase12/research` with `[p12:gaps]`, `[p12:dev]` or `[p12:holdout]` (reads the
+  `phase11-inputs` artifact, no secrets; holdout refuses once `results/phase12/holdout.json` exists).
+  `phase13.yml` from `phase13/push` with `[p13:data]` (SEC lever-1 tags -> artifact `phase13-inputs`),
+  `[p13:check]` (targets + PIT checks, no returns, not a trial) or `[p13:dev]` (scores once; refuses
+  once `results/phase13/dev.json` exists).
+  `phase14.yml` from `phase14/research` with `[p14:data]` (needs the `ALPACA_API_KEY` environment
+  for midcap/ETF bars; -> artifact `phase14-inputs`), `[p14:check]` (no book returns), `[p14:dev]`,
+  `[p14:sealed]` (after dev) and `[p14:llm]` (after the Kaggle notebook) — each scoring stage refuses
+  a second run once its json exists.
+  `meta_bot.yml` (phase 15, the META paper bot) runs `tick` from the paper-trade crons, the `paper-tick`
+  dispatch, a 30-min in-session cron and a daily 10:40 UTC web `collect`; from `phase15/adaptive` the tags
+  `[p15:replay]` (the one replay; refuses once `results/phase15/replay.json` exists), `[p15:collect]` and
+  `[p15:dryday]` run it on a branch, where trading keys and Notion are blanked and nothing is written to
+  the `meta-state` branch (the live state store: `results/meta/`, `data/web/`).
+- Once-only scoring stages: run the whole pipeline on a synthetic dump first
+  (`tests/test_phase14_e2e.py` is the template) — a crash after scores are logged costs a second look.
+  "Check" outputs must not include anything derived from realised returns or labels (phase 14's
+  check printed the ML drift monitor's fall-back months, which are; keep such diagnostics for dev).
+- Polling Actions from an agent shell: `gh run watch` returns immediately without a TTY — loop on
+  `gh run view <id> --json status,conclusion` with `sleep` instead.
+- Sim/bot band rule (`micro.weights_step`): a buy needs target − actual ≥ 2%, so a position with a
+  target under 2% can never be opened. At a 50% SPY core a sleeve holds at most 25 names, and books
+  must not be "mixed" by summing targets (phase 12 MX50 v1); run sub-accounts instead.
+- CI: `.github/workflows/pytest.yml` runs the suite on every PR and on push to master;
+  `tests/test_workflows.py` lints workflows for per-page `--paginate` reductions.
+- Backtest universe (phase 11): rank only names that were S&P 500 members on the signal day
+  (`src/quant_research/pit.py`, `results/phase11/sp500_membership.csv`); the bar is `B50_honest`.
+  The pre-phase-11 B50 numbers used every ever-member and overstate the edge.
+- Market cap in backtests: `F.vq_mcap`/`F.qv_features` fed the ADJUSTED close are look-ahead (past
+  closes are divided by later splits; NVDA 2017 cap 40x too small). Use the phase-13 point-in-time cap
+  (`scripts/phase13_us.py pit_caps`: `F.split_index` + `F.split_adjust_shares` + raw close x K). With
+  it, QV50 = SPY (alpha t 0.2) and B50 trails SPY; the as-built phase 11/12 numbers overstate both.
+- S&P 400 PIT membership (phase 14): last Wikipedia revision per week from 2015-12, 2-week debounce,
+  tickers regex-filtered (one revision had a `TEMPLATE:...` cell that broke the Alpaca fetch). Wikipedia
+  exits lag: clusters on 2016-12-23 and 2020-12-11 are clean-ups of names that left earlier (they stop
+  being priced, so they are not pickable). The S&P 600 page starts 2018-08; no free PIT Russell list.
+  Midcap CIKs: repo cik_map -> SEC ticker file (current members, or same first name word) -> SEC
+  cik-lookup-data name, confirmed by 10-K/10-Q filings inside the spell (98% of member-days).
+- 8-K Item 2.02 acceptance times (EDGAR submissions `items` + `acceptanceDateTime`, UTC) give the
+  earnings-release day; at/after 16:00 ET the news belongs to the next session (`xsfeat.announcement_day`).
+- No free keyless pre-2016 price source has delisted names (Yahoo ~60% coverage of 2010-15 members;
+  WIKI/Tiingo/Stooq need keys); with no untouched window, use a nested walk-forward (phase 13).
+- Artifact lookups in workflows: `--paginate -q '.artifacts[] | select(...) | .id' | sort -n | tail -1`
+  (a `[...] | max` filter prints one value per page and breaks).
+- Paper only: never set `live_trading: true` or `validated: true` without strong out-of-sample evidence;
+  new candidates go in a predeclared `configs/experiments/phaseN_us.yaml` committed before any run, and
+  every scored window counts toward `n_trials` in `results/holdout_log.jsonl`.
+- META bot (phase 15): `tests/test_meta_bot.py` (~25 s) is the mocked full day; `scripts/meta_bot.py tick
+  --dry-run --now <ISO>` replays days offline. One rule (`quant_research.meta.run`) drives live and replay;
+  the live book is recomputed from `results/meta/expert_returns.csv` every run. Decisions are keyed on the
+  decision close and only made before the next open, so a missed run skips, never double-trades. Experts
+  are mixed as sub-accounts (never summed targets), so the 2% band rule still opens small positions.
+- QV50p/B50p experts call `paper_trade.signal_book` / `price_marks` / `sleeve_targets` (extracted from
+  `run_day` unchanged); keep those functions the single path for both the bots and the experts.
+- Web scraping: check robots.txt with `webdata.robots_allows` — the stdlib `urllib.robotparser` drops rules
+  after a blank line and has no wildcards, so it wrongly allows sec.gov `/cgi-bin` (the EDGAR "latest
+  filings" Atom feed is disallowed; use the daily form index + `.hdr.sgml` headers). Wikipedia `/w/api.php`
+  is disallowed for generic agents (use `/wiki/...` pages); Reddit is `Disallow: /`; GlobeNewswire and
+  Business Wire answer robots.txt with 403 (treated as disallowed).
+- EDGAR times: a filing header's `ACCEPTANCE-DATETIME` is US/Eastern; `data.sec.gov/submissions`
+  `acceptanceDateTime` is true UTC (HON 8-K: 07:09:40 in the header = 12:09:40Z in the JSON).
+- FRED's ICE high-yield OAS (BAMLH0A0HYM2) now serves only ~3 years; use BAA10Y for a credit spread with
+  history. GDELT DOC answers bursts (and some shared IPs) with a plain-text "limit requests" note.
+
