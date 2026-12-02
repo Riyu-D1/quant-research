@@ -1,0 +1,2 @@
+session,time,sym,rule,action,frac,reason
+2026-12-02,2026-12-02 19:13:22.497358+00:00,BIL,halt,flag,0.0,BIL: no trade since 18:00 UTC — possible halt
