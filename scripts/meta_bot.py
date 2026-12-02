@@ -413,6 +413,63 @@ def halted() -> bool:
     return os.environ.get("BOT_HALT") == "1" or os.environ.get("META_HALT") == "1"
 
 
+def account_activity(broker, now: pd.Timestamp) -> str:
+    """Positions or recent live orders on the META paper account — the sign
+    that a book already exists even when results/meta is missing. Empty
+    string means the account is clean. Read-only; an unreadable account
+    counts as active (fail closed — no blind second book)."""
+    try:
+        pos = broker.positions() or {}
+        ords = [o for o in broker.orders_since(pd.Timestamp(now) - pd.Timedelta(days=10))
+                if o.get("status") not in ("canceled", "expired", "rejected")]
+    except Exception as e:  # noqa: BLE001
+        return f"account unreadable ({type(e).__name__}: {e})"
+    bits = []
+    if pos:
+        bits.append("positions " + ",".join(sorted(pos)[:10]))
+    if ords:
+        bits.append(f"{len(ords)} live order(s) in the last 10 days")
+    return "; ".join(bits)
+
+
+def sync_account(ctx: "Ctx") -> None:
+    """Read-only snapshot of the real META paper account into the ledger —
+    positions, equity and the status of every order the bot sent (open,
+    filled, canceled): the scorecard's real-book view, and the record that
+    makes a lost state recoverable. Never cancels or submits anything."""
+    broker = ctx.broker
+    if broker is None:
+        return
+    try:
+        pos = broker.positions() or {}
+        ctx.ledger.write("account_positions", pd.DataFrame(
+            [{"sym": s, "qty": p["qty"], "market_value": p.get("market_value"),
+              "avg_entry_price": p.get("avg_entry_price"), "asof": str(ctx.now)} for s, p in sorted(pos.items())],
+            columns=["sym", "qty", "market_value", "avg_entry_price", "asof"]))
+        acct = broker.account() or {}
+        eq = float(acct.get("portfolio_value") or acct.get("equity") or 0.0)
+        have = ctx.ledger.table("real_equity")
+        today = f"{et(ctx.now):%Y-%m-%d}"
+        if eq and (have.empty or str(have["date"].iloc[-1]) != today or float(have["equity"].iloc[-1]) != eq):
+            ctx.ledger.add("real_equity", [{"date": today, "equity": eq}])
+        ro = ctx.ledger.table("real_orders")
+        if ro.empty:
+            return
+        since = pd.Timestamp(sorted(ro["session"])[0]) - pd.Timedelta(days=7)   # queued orders predate their target session
+        cols = ["client_order_id", "sym", "side", "notional", "qty", "tif", "status",
+                "filled_qty", "filled_avg_price", "submitted_at", "filled_at"]
+        rows = [{"client_order_id": o.get("client_order_id"), "sym": o.get("symbol"), "side": o.get("side"),
+                 "notional": o.get("notional"), "qty": o.get("qty"), "tif": o.get("time_in_force"),
+                 "status": o.get("status"), "filled_qty": o.get("filled_qty"),
+                 "filled_avg_price": o.get("filled_avg_price"), "submitted_at": o.get("submitted_at"),
+                 "filled_at": o.get("filled_at")}
+                for o in broker.orders_since(since)
+                if str(o.get("client_order_id") or "").startswith(("qr-", "qm-"))]
+        ctx.ledger.write("order_status", pd.DataFrame(rows, columns=cols))
+    except Exception as e:  # noqa: BLE001 — the sync is a read-only view; a hiccup must not kill the tick
+        log(f"account sync failed (non-fatal): {type(e).__name__}: {e}")
+
+
 def real_rebalance(cfg: dict, broker, targets: dict, prices: dict, now: pd.Timestamp, ledger: Ledger) -> dict:
     """Queue the next session's orders on the META paper account toward
     the net shadow weights. Out of session only (the shadow fills at the
@@ -589,6 +646,13 @@ def run_daily(ctx: Ctx) -> dict:
         return {"note": "no completed session in the bars"}
     C = closed[-1]
     if "books" not in st:
+        if ctx.broker is not None:
+            active = account_activity(ctx.broker, now)
+            if active:
+                raise RuntimeError(
+                    f"results/meta/state.json is missing but the META paper account is active ({active}). "
+                    "Refusing to start a blind second book — restore results/meta from the meta-state "
+                    "branch or a meta-tick artifact first.")
         st["books"] = {e["name"]: new_book(cfg["account"]["expert_book_usd"], f"{C:%Y-%m-%d}")
                        for e in experts_on(cfg) if e["kind"] != "mix"}
         st["meta"] = {"equity": cfg["account"]["shadow_equity_usd"], "start": f"{C:%Y-%m-%d}"}
@@ -651,6 +715,7 @@ def run_daily(ctx: Ctx) -> dict:
     ledger.write("positions", pos.rename_axis("sym"))
     rec["meta_equity"] = round(eq, 2)
     journal_daily(ctx, st, C, adv, res, eq)
+    sync_account(ctx)
     ledger.save(st)
     ledger.add("runs", [{"kind": "daily", **{k: json.dumps(v, default=str) if isinstance(v, (dict, list)) else v
                                            for k, v in rec.items()}}])
@@ -769,6 +834,7 @@ def run_monitor(ctx: Ctx) -> dict:
             txt = f"META monitor {r['rule']} -> {r['action']}: {r['reason']}"
             if not ctx.journal.note_logged(D, txt):
                 journal_safe(ctx.journal.log_note, D, txt, {"strategy": "META", "validated": False})
+    sync_account(ctx)
     ledger.save(st)
     ledger.add("runs", [{"kind": "monitor", "now": str(now), "open_fills": len(fills), "flags": len(rows),
                          "actions": sum(r["action"] != "flag" for r in rows)}])
