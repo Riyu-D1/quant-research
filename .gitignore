@@ -5,7 +5,6 @@ __pycache__/
 *.egg-info/
 
 # Data & experiment artifacts (large / machine-specific)
-data/
 mlruns/
 third_party/qlib/
 /runs/
@@ -35,5 +34,4 @@ results/paper_dryrun/
 results/paper_run/
 
 # phase-15 META bot: live state lives on the meta-state branch; site/ is the generated scorecard
-results/meta/
 site/
