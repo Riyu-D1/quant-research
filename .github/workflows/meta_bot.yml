@@ -147,13 +147,27 @@ jobs:
           --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
       - name: Restore META state (master only)
         if: env.LIVE == 'true'
+        # results/meta and data/web are the ONLY state paths; the save step
+        # below writes exactly these. A state branch without the ledger is a
+        # hard failure — running on would start a blind second book on an
+        # account that already has positions and orders.
         run: |
-          if git ls-remote --exit-code --heads origin meta-state > /dev/null; then
-            git fetch -q origin meta-state
-            git checkout origin/meta-state -- results/meta data/web 2>/dev/null || echo "state branch empty"
-          else
+          if [ -z "$(git ls-remote --heads origin meta-state 2>/dev/null)" ]; then
             echo "no meta-state branch yet — first live day"
+            exit 0
           fi
+          git fetch -q origin meta-state
+          if ! git cat-file -e origin/meta-state:results/meta/state.json 2>/dev/null; then
+            echo "::error::meta-state exists but has no results/meta/state.json — the META book is NOT"
+            echo "::error::restored. Refusing to run blind: repair the state branch from a meta-tick"
+            echo "::error::artifact (every run uploads results/meta + data/web) instead of starting over."
+            exit 1
+          fi
+          rm -rf results/meta data/web
+          git checkout origin/meta-state -- results/meta
+          git checkout origin/meta-state -- data/web 2>/dev/null || echo "note: no data/web on the state branch yet — collect rebuilds it"
+          test -f results/meta/state.json
+          echo "restored META state: $(find results/meta -type f | wc -l | tr -d ' ') ledger files, $(find data/web -type f 2>/dev/null | wc -l | tr -d ' ') web files"
       - name: META ${{ env.CMD }}
         run: uv run --no-sync python scripts/meta_bot.py "$CMD"
       - name: Scorecard
@@ -161,22 +175,39 @@ jobs:
         run: uv run --no-sync python scripts/meta_dashboard.py
       - name: Save META state to the meta-state branch (master only)
         if: always() && env.LIVE == 'true'
+        # Root-cause fix for the lost first-live-day state: the orphan branch
+        # inherited master's index (the `git rm` cleanup fails on an unborn
+        # branch and was hidden by `|| true`), so master's .gitignore — which
+        # ignores results/meta/ and data/ — made `git add -A` silently skip
+        # the copied state. Now: the orphan index is emptied with read-tree,
+        # the state paths are staged with `add -f` so no .gitignore can ever
+        # hide them, and the commit is verified before pushing. Nothing
+        # outside results/meta and data/web is ever written to the branch.
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git ls-remote --exit-code --heads origin meta-state > /dev/null; then
-            git worktree add -q /tmp/st origin/meta-state && git -C /tmp/st checkout -q -B meta-state
-          else
-            git worktree add -q --detach /tmp/st && git -C /tmp/st checkout -q --orphan meta-state
-            git -C /tmp/st rm -rq . || true
+          ST="$(mktemp -d)"
+          if [ ! -f results/meta/state.json ]; then
+            echo "::warning::no results/meta/state.json in this run — leaving the state branch untouched"
+            exit 0
           fi
-          mkdir -p /tmp/st/results /tmp/st/data
-          rm -rf /tmp/st/results/meta /tmp/st/data/web
-          [ -d results/meta ] && cp -r results/meta /tmp/st/results/
-          [ -d data/web ] && cp -r data/web /tmp/st/data/
-          git -C /tmp/st add -A
-          git -C /tmp/st commit -qm "meta state — $CMD run ${{ github.run_id }}" || { echo "state unchanged"; exit 0; }
-          git -C /tmp/st push -q origin meta-state
+          if [ -n "$(git ls-remote --heads origin meta-state 2>/dev/null)" ]; then
+            git fetch -q origin meta-state
+            git worktree add -q "$ST" origin/meta-state
+            git -C "$ST" checkout -q -B meta-state
+          else
+            git worktree add -q --detach "$ST"
+            git -C "$ST" checkout -q --orphan meta-state
+            git -C "$ST" read-tree --empty
+          fi
+          mkdir -p "$ST/results" "$ST/data"
+          rm -rf "$ST/results/meta" "$ST/data/web"
+          cp -r results/meta "$ST/results/"
+          [ ! -d data/web ] || cp -r data/web "$ST/data/"
+          git -C "$ST" add -f -A -- results/meta data/web
+          git -C "$ST" commit -qm "meta state — $CMD run ${{ github.run_id }}" || { echo "state unchanged"; exit 0; }
+          git -C "$ST" cat-file -e HEAD:results/meta/state.json || { echo "::error::state.json missing from the commit — NOT pushing"; exit 1; }
+          git -C "$ST" push -q origin meta-state
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -80,6 +80,8 @@ def build(state: Path, out: Path, replay_dir: Path) -> Path:
     net = read(state / "net_trades.csv")
     mon = read(state / "monitor.csv")
     real = read(state / "real_equity.csv")
+    acct_pos = read(state / "account_positions.csv")
+    ostat = read(state / "order_status.csv")
     runs = read(state / "runs.csv")
     coll = read(state / "collect_log.csv")
     st = json.loads((state / "state.json").read_text()) if (state / "state.json").exists() else {}
@@ -87,6 +89,9 @@ def build(state: Path, out: Path, replay_dir: Path) -> Path:
     parts = ["<h1>META paper bot — scorecard</h1>",
              "<p class=warn>Paper trading only. UNVALIDATED: nothing here is evidence of an edge until at least "
              "6 months of live paper results beat SPY after costs with a drawdown no worse than SPY's.</p>"]
+    if not st:
+        parts.append("<p class=warn><b>results/meta/state.json is missing</b> — the bot's book is not visible. "
+                     "The state branch (meta-state) must carry the ledger; check the last tick's error log.</p>")
     if md.empty:
         parts.append("<p>The bot has not completed a trading day yet.</p>")
     else:
@@ -115,10 +120,29 @@ def build(state: Path, out: Path, replay_dir: Path) -> Path:
             r = real.drop_duplicates("date", keep="last").set_index("date")["equity"]
             lines["META paper account"] = 100 * r / r.iloc[0]
         parts += ["<h2>How the book has done (start = 100)</h2>", svg_lines(lines, "Growth of 100")]
-        applied = pd.DataFrame({k: v["applied"] for k, v in mlog.items()}).T
-        if len(applied):
-            applied.index = pd.to_datetime(applied.index)
-        cur = pd.Series(st.get("meta", {}).get("eff_next", {}), dtype=float).sort_values(ascending=False)
+        x = md["ret"] - wide.get("SPY", 0.0)
+        roll = {"3-month lead over SPY (points)": 100 * ((1 + md["ret"]).rolling(63).apply(np.prod, raw=True)
+                                                         - (1 + wide["SPY"]).rolling(63).apply(np.prod, raw=True))}
+        if len(md) >= 126:
+            b = md["ret"].rolling(126).cov(wide["SPY"]) / wide["SPY"].rolling(126).var()
+            roll["6-month alpha vs SPY (%/yr)"] = 100 * 252 * (md["ret"].rolling(126).mean() - b * wide["SPY"].rolling(126).mean())
+        parts += ["<h2>Is it beating SPY?</h2>", svg_lines(roll, "Rolling comparison", "{:+.1f}"),
+                  f"<p>Average daily lead over SPY so far: {10000 * x.mean():+.1f} basis points.</p>"]
+        cost_usd = net["cost_usd"].groupby(pd.to_datetime(net["session"])).sum() if not net.empty else pd.Series(dtype=float)
+        transfer = md["transfer_cost"] * md["equity"].shift(1).fillna(st.get("meta", {}).get("equity", 0))
+        cum = cost_usd.reindex(md.index).fillna(0.0).add(transfer, fill_value=0.0).cumsum()
+        yrs = max((md.index[-1] - md.index[0]).days / 365.25, 1 / 252)
+        parts += ["<h2>What trading cost</h2>",
+                  f"<p>Spreads and slippage paid so far: <b>${cum.iloc[-1]:,.2f}</b> "
+                  f"(about {cum.iloc[-1] / eq / yrs:.2%} of the book a year at this pace), including the weekly "
+                  "re-split between strategies.</p>", svg_lines({"cumulative cost $": cum}, "Costs paid", "${:,.0f}")]
+
+    # -- sections that only need the ledger/state, shown even before the first completed day --
+    applied = pd.DataFrame({k: v["applied"] for k, v in mlog.items()}).T if mlog else pd.DataFrame()
+    if len(applied):
+        applied.index = pd.to_datetime(applied.index)
+    cur = pd.Series(st.get("meta", {}).get("eff_next", {}), dtype=float).sort_values(ascending=False)
+    if len(cur):
         parts += ["<h2>Who the bot trusts now</h2>",
                   "<p>Share of the book in each strategy for the next session (the meta-learner re-splits once a "
                   "week, from realised after-cost returns only; most money stays in SPY until a strategy earns more).</p>",
@@ -142,33 +166,38 @@ def build(state: Path, out: Path, replay_dir: Path) -> Path:
                             .rename(columns={"index": "family"}), {"weight": "{:.1%}"}),
                       f"<p>ML drift check: trailing out-of-sample IC {ml[-1].get('mean_ic', float('nan')):+.3f}; "
                       f"now using: {html.escape(str(ml[-1].get('used')))}.</p>"]
-        if not pos.empty:
-            pos = pos.rename(columns={"sym": "symbol"})
-            parts += ["<h2>What it holds (net of all strategies)</h2>",
-                      table(pos[["symbol", "qty", "price", "value", "weight", "cost"]].head(40),
-                            {"qty": "{:.4f}", "price": "{:.2f}", "value": "${:,.0f}", "weight": "{:.2%}",
-                             "cost": "{:.2f}"})]
-        if not net.empty:
-            parts += ["<h2>Recent trades (simulated at the official open)</h2>",
-                      table(net.tail(30).iloc[::-1][["session", "side", "sym", "qty", "price", "notional", "cost_usd",
-                                                     "reason"]],
-                            {"qty": "{:.4f}", "price": "{:.2f}", "notional": "${:,.0f}", "cost_usd": "${:,.2f}"})]
-        x = md["ret"] - wide.get("SPY", 0.0)
-        roll = {"3-month lead over SPY (points)": 100 * ((1 + md["ret"]).rolling(63).apply(np.prod, raw=True)
-                                                         - (1 + wide["SPY"]).rolling(63).apply(np.prod, raw=True))}
-        if len(md) >= 126:
-            b = md["ret"].rolling(126).cov(wide["SPY"]) / wide["SPY"].rolling(126).var()
-            roll["6-month alpha vs SPY (%/yr)"] = 100 * 252 * (md["ret"].rolling(126).mean() - b * wide["SPY"].rolling(126).mean())
-        parts += ["<h2>Is it beating SPY?</h2>", svg_lines(roll, "Rolling comparison", "{:+.1f}"),
-                  f"<p>Average daily lead over SPY so far: {10000 * x.mean():+.1f} basis points.</p>"]
-        cost_usd = net["cost_usd"].groupby(pd.to_datetime(net["session"])).sum() if not net.empty else pd.Series(dtype=float)
-        transfer = md["transfer_cost"] * md["equity"].shift(1).fillna(st.get("meta", {}).get("equity", 0))
-        cum = cost_usd.reindex(md.index).fillna(0.0).add(transfer, fill_value=0.0).cumsum()
-        yrs = max((md.index[-1] - md.index[0]).days / 365.25, 1 / 252)
-        parts += ["<h2>What trading cost</h2>",
-                  f"<p>Spreads and slippage paid so far: <b>${cum.iloc[-1]:,.2f}</b> "
-                  f"(about {cum.iloc[-1] / eq / yrs:.2%} of the book a year at this pace), including the weekly "
-                  "re-split between strategies.</p>", svg_lines({"cumulative cost $": cum}, "Costs paid", "${:,.0f}")]
+    if not pos.empty:
+        pos = pos.rename(columns={"sym": "symbol"})
+        parts += ["<h2>What it holds (net of all strategies)</h2>",
+                  table(pos[["symbol", "qty", "price", "value", "weight", "cost"]].head(40),
+                        {"qty": "{:.4f}", "price": "{:.2f}", "value": "${:,.0f}", "weight": "{:.2%}",
+                         "cost": "{:.2f}"})]
+    if not net.empty:
+        parts += ["<h2>Recent trades (simulated at the official open)</h2>",
+                  table(net.tail(30).iloc[::-1][["session", "side", "sym", "qty", "price", "notional", "cost_usd",
+                                                 "reason"]],
+                        {"qty": "{:.4f}", "price": "{:.2f}", "notional": "${:,.0f}", "cost_usd": "${:,.2f}"})]
+
+    if not acct_pos.empty or not ostat.empty:
+        parts.append("<h2>The real META paper account</h2>")
+        if not real.empty:
+            parts.append(f"<p>Account equity: <b>${float(real['equity'].iloc[-1]):,.2f}</b> "
+                         f"(as of {real['date'].iloc[-1]}).</p>")
+        if not acct_pos.empty:
+            parts += ["<h3>Open positions</h3>",
+                      table(acct_pos[["sym", "qty", "market_value", "avg_entry_price"]],
+                            {"qty": "{:.4f}", "market_value": "${:,.2f}", "avg_entry_price": "{:.2f}"})]
+        else:
+            parts.append("<p>No open positions — everything is cash or queued.</p>")
+        if not ostat.empty:
+            o = ostat.copy()
+            o["session"] = o["client_order_id"].astype(str).str.extract(r"qr-(\d{8})-", expand=False)
+            cols = ["session", "sym", "side", "notional", "tif", "status", "filled_qty", "filled_avg_price",
+                    "client_order_id"]
+            parts += ["<h3>Orders (status synced from Alpaca every tick)</h3>",
+                      table(o.tail(30).iloc[::-1][[c for c in cols if c in o]],
+                            {"notional": "${:,.2f}", "filled_qty": "{:.4f}", "filled_avg_price": "{:.2f}"})]
+
     if not mon.empty:
         parts += ["<h2>Intraday watch (gap-downs, halts, filings, stops)</h2>",
                   table(mon.tail(25).iloc[::-1][["time", "sym", "rule", "action", "reason"]])]
@@ -189,7 +218,7 @@ def build(state: Path, out: Path, replay_dir: Path) -> Path:
         last = json.loads(coll["summary"].iloc[-1])
         parts += ["<h2>Data feeds (last collection)</h2>",
                   table(pd.DataFrame([{"source": k, "result": json.dumps(v)[:160]} for k, v in last.items()]))]
-    parts.append(f"<p class=small>Config sha256 {html.escape(str(st.get('config_sha256', '')))}. Generated "
+    parts.append(f"<p class=small>Config sha256 {html.escape(str(st.get('config_sha256', '— missing with the state')))}. Generated "
                  f"{pd.Timestamp.now(tz='UTC'):%Y-%m-%d %H:%M} UTC by GitHub Actions.</p>")
     out.mkdir(parents=True, exist_ok=True)
     css = ("body{font-family:system-ui,sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#222}"

@@ -62,6 +62,13 @@
   the live book is recomputed from `results/meta/expert_returns.csv` every run. Decisions are keyed on the
   decision close and only made before the next open, so a missed run skips, never double-trades. Experts
   are mixed as sub-accounts (never summed targets), so the 2% band rule still opens small positions.
+- META state branch: the only state paths are `results/meta` + `data/web`, staged with `git add -f` in the
+  save step because master's `.gitignore` ignores both (a plain `add -A` silently drops them — that lost the
+  first live day's state on 2026-12-02 after the orphan-branch `git rm` cleanup failed hidden by `|| true`).
+  Restore hard-fails when the branch lacks `results/meta/state.json`; `run_daily` refuses to start a fresh
+  book when the META paper account already holds positions or live orders (repair the branch from a
+  `meta-tick-*` artifact instead — every run uploads one). Never let a commit land on `meta-state` without
+  the ledger; the save step verifies `state.json` is in the commit before pushing.
 - QV50p/B50p experts call `paper_trade.signal_book` / `price_marks` / `sleeve_targets` (extracted from
   `run_day` unchanged); keep those functions the single path for both the bots and the experts.
 - Web scraping: check robots.txt with `webdata.robots_allows` — the stdlib `urllib.robotparser` drops rules

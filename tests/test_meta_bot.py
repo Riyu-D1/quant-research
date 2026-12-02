@@ -517,3 +517,170 @@ def test_replay_runs_once_on_a_synthetic_dump(tmp_path, monkeypatch):
     assert {r["candidate"] for r in rows} == {"phase15:META_replay", "phase15:STR_LT"}
     with pytest.raises(SystemExit):
         MB.cmd_replay(cfg, spec, fx, tmp_path / "p15", w["log"])
+
+
+
+# ---------------------------------------------------------------------------
+# state save/restore + blind-start guard + account sync
+
+
+def sp_run(cmd):
+    import subprocess as sp
+    return sp.run(cmd, shell=True, capture_output=True, text=True).returncode
+
+
+def sp_out(cmd):
+    import subprocess as sp
+    return sp.run(cmd, shell=True, capture_output=True, text=True).stdout.strip()
+
+
+def _step_body(job_step_name: str) -> str:
+    """The `run:` body of a tick-job step, with GitHub expressions substituted."""
+    import re
+    wf = yaml.safe_load((REPO / ".github" / "workflows" / "meta_bot.yml").read_text())
+    for s in wf["jobs"]["tick"]["steps"]:
+        if str(s.get("name", "")).startswith(job_step_name):
+            return re.sub(r"\$\{\{[^}]*\}\}", "12345", s["run"])
+    raise AssertionError(f"step {job_step_name} not found")
+
+
+def _git_scratch(tmp: Path):
+    """A bare origin + clone carrying the repo's real .gitignore — the exact
+    ignore rules that hid the first live day's state."""
+    origin, work = tmp / "origin.git", tmp / "work"
+    assert sp_run(f"git init -q --bare {origin}") == 0
+    assert sp_run(f"git clone -q {origin} {work}") == 0
+    (work / ".gitignore").write_text((REPO / ".gitignore").read_text())
+    (work / "README.md").write_text("x")
+    assert sp_run(f"git -C {work} config user.email t@t && git -C {work} config user.name t") == 0
+    assert sp_run(f"git -C {work} add -A && git -C {work} commit -qm init && git -C {work} push -q origin HEAD:master") == 0
+    return work
+
+
+def _run_step(body: str, work: Path):
+    """Run a workflow step body the way Actions does (bash -e, pipefail),
+    then drop the /tmp/st worktree the save step leaves behind (in CI each
+    run is a fresh runner; in tests the next step would collide with it)."""
+    import os
+    import subprocess as sp
+    r = sp.run(["bash", "-e", "-o", "pipefail"], input=body, cwd=work, capture_output=True, text=True,
+               env={**os.environ, "CMD": "tick"})
+    for line in sp_out(f"git -C {work} worktree list --porcelain").splitlines():
+        wt = line.split(None, 1)[1] if line.startswith("worktree ") else str(work)
+        if line.startswith("worktree ") and Path(wt) != work:
+            sp.run(["git", "worktree", "remove", "--force", wt], cwd=work, capture_output=True)
+    return r
+
+
+def test_state_save_and_restore_roundtrip_through_the_workflow_steps(tmp_path):
+    work = _git_scratch(tmp_path)
+    (work / "results/meta").mkdir(parents=True)
+    (work / "data/web").mkdir(parents=True)
+    (work / "results/meta/state.json").write_text(json.dumps({"books": {}, "last_decision": "2026-12-01"}))
+    (work / "results/meta/real_orders.csv").write_text("session,sym\n2026-12-02,SPY\n")
+    (work / "data/web/insider.csv").write_text("x\n1\n")
+    save, restore = _step_body("Save META state"), _step_body("Restore META state")
+
+    r = _run_step(save, work)                                   # first ever save: the orphan-branch case
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert sp_run(f"git -C {work} fetch -q origin meta-state") == 0
+    ls = sp_out(f"git -C {work} ls-tree -r --name-only origin/meta-state").split()
+    assert "results/meta/state.json" in ls and "results/meta/real_orders.csv" in ls and "data/web/insider.csv" in ls, ls
+    assert ".gitignore" not in ls and "README.md" not in ls     # the orphan carries state only, never master's tree
+
+    assert sp_run(f"rm -rf {work}/results/meta {work}/data/web") == 0
+    r = _run_step(restore, work)
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert (work / "results/meta/state.json").exists() and (work / "data/web/insider.csv").exists()
+
+    (work / "results/meta/expert_returns.csv").write_text("date,expert,ret,cost,equity\n2026-12-02,SPY,0,0,1\n")
+    r = _run_step(save, work)                                   # second save: a NEW ledger file must not be dropped
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert sp_run(f"git -C {work} fetch -q origin meta-state") == 0
+    assert "results/meta/expert_returns.csv" in sp_out(f"git -C {work} ls-tree -r --name-only origin/meta-state").split()
+
+    tip = sp_out(f"git -C {work} rev-parse origin/meta-state")
+    assert sp_run(f"rm -rf {work}/results/meta {work}/data/web") == 0
+    r = _run_step(save, work)                                   # nothing to save: the branch must not be erased
+    assert r.returncode == 0
+    assert "leaving the state branch untouched" in r.stdout
+    assert sp_out(f"git -C {work} rev-parse origin/meta-state") == tip
+
+
+def test_restore_fails_loudly_when_the_state_branch_has_no_ledger(tmp_path):
+    work = _git_scratch(tmp_path)
+    assert sp_run(f"git -C {work} checkout -q --orphan meta-state && git -C {work} read-tree --empty") == 0
+    (work / "junk.txt").write_text("the first-live-commit shape: no results/meta at all")
+    assert sp_run(f"git -C {work} add junk.txt && git -C {work} commit -qm junk && git -C {work} push -q origin meta-state") == 0
+    r = _run_step(_step_body("Restore META state"), work)
+    assert r.returncode != 0, r.stdout
+    assert "results/meta/state.json" in r.stdout + r.stderr
+    assert not (work / "results/meta").exists()                 # nothing half-restored
+
+
+def test_blind_start_refused_when_meta_account_active(tmp_path, world):
+    fb = fake_broker("2026-11-27T22:30:00Z")
+    fb.api_orders.append({"client_order_id": "qr-20261127-SPY-buy", "status": "filled",
+                          "submitted_at": "2026-11-26T14:00:00Z", "symbol": "SPY"})
+    ctx = make_ctx(tmp_path, world, "2026-11-27T22:30:00Z", broker=fb)
+    with pytest.raises(RuntimeError, match="blind second book"):
+        MB.run_daily(ctx)
+    assert not fb.orders                                        # nothing submitted
+    assert not (tmp_path / "meta" / "state.json").exists()      # no parallel book started
+
+    (tmp_path / "p2").mkdir()
+    fb2 = fake_broker("2026-11-27T22:30:00Z")
+    fb2.pos = {"SPY": {"qty": 95.9, "market_value": 70800.0, "avg_entry_price": 738.3}}
+    ctx2 = make_ctx(tmp_path / "p2", world, "2026-11-27T22:30:00Z", broker=fb2)
+    with pytest.raises(RuntimeError, match="blind second book"):
+        MB.run_daily(ctx2)
+
+    (tmp_path / "p3").mkdir()
+    fb3 = fake_broker("2026-11-27T22:30:00Z")                   # clean account: the first live day may start
+    ctx3 = make_ctx(tmp_path / "p3", world, "2026-11-27T22:30:00Z", broker=fb3)
+    MB.run_daily(ctx3)
+    assert "books" in ctx3.ledger.state and fb3.orders
+
+
+def test_real_rebalance_skips_session_orders_alpaca_already_has(tmp_path):
+    fb = fake_broker("2026-12-02T22:30:00Z")
+    fb.api_orders.append({"client_order_id": "qr-20261203-SPY-buy", "status": "filled",
+                          "submitted_at": "2026-12-02T21:00:00Z", "symbol": "SPY"})
+    out = MB.real_rebalance(CFG, fb, {"SPY": 1.0}, {"SPY": 100.0},
+                            pd.Timestamp("2026-12-02T22:30:00Z"), MB.Ledger(tmp_path / "m"))
+    assert "skipped" in out and "idempotent" in out["skipped"]
+    assert not fb.orders
+
+
+def test_account_sync_is_read_only_and_writes_the_real_book(tmp_path, world):
+    fb = fake_broker("2026-11-27T22:30:00Z")
+    ctx = make_ctx(tmp_path, world, "2026-11-27T22:30:00Z", broker=fb)
+    MB.run_daily(ctx)
+    fb.api_orders.extend({"client_order_id": o["client_order_id"], "symbol": o["sym"], "side": "buy",
+                          "notional": str(o["notional"]), "time_in_force": "day", "status": "filled",
+                          "filled_qty": "12.5", "filled_avg_price": "101.25",
+                          "submitted_at": "2026-11-27T22:30:00Z", "filled_at": "2026-11-30T14:31:00Z"}
+                         for o in fb.orders)
+    fb.pos = {"SPY": {"qty": 12.5, "market_value": 1270.0, "avg_entry_price": 101.25}}
+    n_orders, statuses = len(fb.orders), [o["status"] for o in fb.api_orders]
+    MB.sync_account(ctx)
+    assert len(fb.orders) == n_orders                           # read-only: nothing submitted
+    assert [o["status"] for o in fb.api_orders] == statuses     # nothing cancelled
+    ostat = ctx.ledger.table("order_status")
+    assert len(ostat) == n_orders and set(ostat["status"]) == {"filled"}
+    assert ostat["filled_avg_price"].astype(float).iloc[0] == pytest.approx(101.25)
+    ap = ctx.ledger.table("account_positions")
+    assert list(ap["sym"]) == ["SPY"] and ap["qty"].iloc[0] == pytest.approx(12.5)
+    eq = ctx.ledger.table("real_equity")
+    assert not eq.empty and float(eq["equity"].iloc[-1]) == pytest.approx(100000.0)
+
+    page = MD.build(ctx.ledger.root, tmp_path / "site", tmp_path / "noreplay")
+    txt = page.read_text()
+    for s in ("The real META paper account", "filled", "Who the bot trusts now", "Config sha256"):
+        assert s in txt
+
+
+def test_dashboard_shows_missing_state_loudly(tmp_path):
+    page = MD.build(tmp_path / "nostate", tmp_path / "site", tmp_path / "noreplay")
+    txt = page.read_text()
+    assert "state.json is missing" in txt and "not visible" in txt
