@@ -1,8 +1,8 @@
 {
  "stage": "phase16_probe",
- "git_sha": "3327af7",
- "now": "2026-12-03 20:29:50.215637+00:00",
- "run": "47196439740",
+ "git_sha": "a294181",
+ "now": "2026-12-03 20:37:38.499661+00:00",
+ "run": "47197805176",
  "sources": {
   "sec_daily_index": {
    "ok": true,
@@ -16,13 +16,13 @@
     "10-K": 4,
     "8-K/A": 2
    },
-   "seconds": 0.63
+   "seconds": 0.5
   },
   "sec_8k_header": {
    "ok": true,
    "items": "2.01,3.01,3.03,5.01,5.02,5.03,7.01,9.01",
    "accepted_utc": "2026-12-02T15:53:25Z",
-   "seconds": 0.56
+   "seconds": 0.22
   },
   "sec_form4": {
    "ok": true,
@@ -30,62 +30,62 @@
    "codes": [
     "A"
    ],
-   "seconds": 0.43
+   "seconds": 0.2
   },
   "sec_submissions_json": {
    "ok": true,
    "filings": 1000,
    "latest_accepted": "2026-11-30T23:30:38.000Z",
-   "seconds": 0.45
+   "seconds": 0.37
   },
   "prnewswire_rss": {
    "ok": true,
    "items": 20,
    "with_ticker": 3,
-   "seconds": 2.07
+   "seconds": 2.13
   },
   "globenewswire_rss": {
    "ok": false,
    "skipped": "robots.txt disallows https://www.globenewswire.com/RssFeed/orgclass/1/feedTitle/GlobeNewswire%20-%20News%20about%20Public%20Companies",
-   "seconds": 0.05
+   "seconds": 0.17
   },
   "gdelt_doc_artlist": {
    "ok": false,
    "error": "HTTPError: 503 https://api.gdeltproject.org/api/v2/doc/doc?query=%22Apple%22%20sourcelang%3Aenglish&mode=artlist&maxrecords=20&timespan=1d&format=json",
-   "seconds": 111.41
+   "seconds": 86.79
   },
   "fred_series_csv": {
    "ok": true,
    "rows": 9330,
    "last": "2026-12-02",
-   "seconds": 1.16
+   "seconds": 1.46
   },
   "fred_release_calendar_page": {
    "ok": true,
-   "bytes": 77458,
-   "seconds": 1.02
+   "bytes": 77197,
+   "seconds": 1.08
   },
   "fred_api_release_dates_keyless": {
    "ok": false,
    "status": 400,
    "body": "{\"error_code\":400,\"error_message\":\"Bad Request.  Variable api_key is not set.  Read https:\\/\\/fred.stlouisfed.org\\/docs\\/api\\/api_key.html for more information.",
-   "seconds": 2.4
+   "seconds": 2.39
   },
   "fomc_calendar_page": {
    "ok": true,
    "bytes": 166355,
-   "seconds": 2.25
+   "seconds": 2.3
   },
   "bls_release_schedule_page": {
    "ok": true,
    "bytes": 55415,
-   "seconds": 2.36
+   "seconds": 2.35
   },
   "alpaca_news": {
    "ok": true,
    "universe_articles_24h": 383,
-   "minutes_since_newest": 27.1,
-   "seconds": 9.77
+   "minutes_since_newest": 34.9,
+   "seconds": 5.4
   }
  },
  "llm": {
@@ -95,16 +95,34 @@
    "body": "OK\r\n",
    "seconds": 0.25
   },
-  "local_llama_cpp": {
+  "github_models_labels": {
+   "ok": false,
+   "asked": 40,
+   "valid": 0,
+   "failed": 40,
+   "seconds": 179.86,
+   "seconds_per_item": 4.5,
+   "rule_flags": 25,
+   "both_labelled": 0,
+   "llm_direction_counts": {},
+   "same_category_as_rule": null,
+   "same_direction_as_rule": null,
+   "examples": []
+  },
+  "local_llama_cpp_labels": {
    "ok": true,
    "asked": 40,
-   "valid": 20,
+   "valid": 22,
    "failed": 0,
-   "seconds": 114.43,
-   "seconds_per_item": 2.86,
-   "both_labelled": 9,
-   "same_category": 0.3333333333333333,
-   "same_direction": 0.4444444444444444,
+   "seconds": 65.04,
+   "seconds_per_item": 1.62,
+   "rule_flags": 25,
+   "both_labelled": 11,
+   "llm_direction_counts": {
+    "-1": 22
+   },
+   "same_category_as_rule": 0.2727272727272727,
+   "same_direction_as_rule": 0.36363636363636365,
    "examples": [
     {
      "symbol": "IBKR",
@@ -112,6 +130,14 @@
      "category": "legal",
      "direction": -1,
      "confidence": 0.8,
+     "proposal": "trim"
+    },
+    {
+     "symbol": "CRM",
+     "text": "Oppenheimer Adjusts Salesforce Price Target to $225",
+     "category": "management",
+     "direction": -1,
+     "confidence": 0.95,
      "proposal": "trim"
     },
     {
@@ -155,19 +181,27 @@
      "proposal": "trim"
     },
     {
-     "symbol": "SIG",
-     "text": "UBS Adjusts Signet Jewelers Price Target to $130 From $139, Maintains Buy Rating",
+     "symbol": "CPB",
+     "text": "UBS Adjusts Price Target on Campbell's to $20 From $19, Maintains Sell Rating",
      "category": "management",
      "direction": -1,
      "confidence": 0.9,
      "proposal": "trim"
     },
     {
-     "symbol": "CPB",
-     "text": "UBS Adjusts Price Target on Campbell's to $20 From $19, Maintains Sell Rating",
+     "symbol": "M",
+     "text": "UBS Adjusts Price Target on Macy's to $13 From $10, Maintains Sell Rating",
      "category": "management",
      "direction": -1,
      "confidence": 0.9,
+     "proposal": "trim"
+    },
+    {
+     "symbol": "AAL",
+     "text": "Naples Airport Launches New Service with American Airlines",
+     "category": "deal",
+     "direction": -1,
+     "confidence": 0.95,
      "proposal": "trim"
     }
    ]
