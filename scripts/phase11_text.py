@@ -22,7 +22,6 @@ before 2017-01-01, so its embeddings cannot encode any 2017+ outcome
 from __future__ import annotations
 
 import argparse
-import html
 import re
 import sys
 import time
@@ -35,6 +34,8 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "scripts"))
+
+from quant_research.filings import html_text  # noqa: E402
 
 TEXT = REPO / "data" / "text"
 SECTIONS = TEXT / "tenk_1a.parquet"
@@ -49,16 +50,6 @@ MIN_CHARS = 2000
 
 def log(msg: str) -> None:
     print(f"[phase11-text {time.strftime('%H:%M:%S')}] {msg}", flush=True)
-
-
-def html_text(raw: bytes) -> str:
-    """Primary-document HTML -> plain text (inline-XBRL header dropped).
-    Regex tag stripping: the section cut only needs approximate text."""
-    s = raw.decode("utf-8", errors="ignore")
-    s = re.sub(r"<ix:header>.*?</ix:header>", " ", s, flags=re.S | re.I)
-    s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s, flags=re.S | re.I)
-    s = re.sub(r"<[^>]+>", " ", s)
-    return re.sub(r"\s+", " ", html.unescape(s).replace("\xa0", " "))
 
 
 def risk_factors(text: str) -> str:

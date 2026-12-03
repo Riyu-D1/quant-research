@@ -1,0 +1,231 @@
+name: phase17
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 17 — slow edges (docs/PHASE17_SLOW_EDGES.md, spec
+# configs/experiments/phase17_us.yaml, live rules configs/meta_services.yaml).
+#
+#   trend      the risk-off switch test, ONCE (FF market 1928-2026 + the books)
+#   filings    10-K / 10-Q text -> features, 3 polite SEC shards (no returns)
+#              -> artifact phase17-filings
+#   minute     Alpaca 1-minute bars for the day-trade test (paper market-data
+#              keys only; no returns) -> artifact phase17-minute
+#   check      filing coverage, PIT-checked targets, minute coverage; no returns
+#   fdev       the filing-reader books + ICs, ONCE
+#   daytrade   the day-trading test (record only), ONCE
+# Every scoring stage refuses a second run once its json exists. Data stages
+# (filings, minute) may run in parallel; scoring stages are serialised.
+# Never given trading keys or Notion. Push tags on phase17/slow-edges:
+# [p17:trend], [p17:filings], [p17:minute], [p17:check], [p17:fdev], [p17:daytrade].
+# ─────────────────────────────────────────────────────────────────────────────
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "trend | filings | minute | check | fdev | daytrade"
+        type: choice
+        options: [trend, filings, minute, check, fdev, daytrade]
+        default: check
+  push:
+    branches: [phase17/slow-edges]
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  JOB: >-
+    ${{ github.event_name == 'workflow_dispatch' && inputs.job
+    || (contains(github.event.head_commit.message, '[p17:trend]') && 'trend')
+    || (contains(github.event.head_commit.message, '[p17:filings]') && 'filings')
+    || (contains(github.event.head_commit.message, '[p17:minute]') && 'minute')
+    || (contains(github.event.head_commit.message, '[p17:check]') && 'check')
+    || (contains(github.event.head_commit.message, '[p17:fdev]') && 'fdev')
+    || (contains(github.event.head_commit.message, '[p17:daytrade]') && 'daytrade')
+    || 'none' }}
+
+jobs:
+  filings:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.job == 'filings')
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[p17:filings]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: 10-K / 10-Q text features, shard ${{ matrix.shard }} of 3
+        run: uv run --no-sync python scripts/phase17_us.py filings --shard ${{ matrix.shard }} --of 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase17-filings-${{ matrix.shard }}
+          path: data/phase17/filings/features_${{ matrix.shard }}.parquet
+          retention-days: 7
+
+  filings_merge:
+    needs: filings
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: phase17-filings-*
+          path: data/phase17/filings
+          merge-multiple: true
+      - name: Merge shards + coverage (no returns)
+        run: uv run --no-sync python scripts/phase17_us.py filings-merge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase17-filings
+          path: data/phase17/filings/features.parquet
+          retention-days: 90
+      - name: Commit coverage to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase17/filings_coverage.json
+          git commit -qm "phase17 filings — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done
+
+  minute:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.job == 'minute')
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[p17:minute]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    environment: ALPACA_API_KEY      # the existing paper keys, used for market data only
+    permissions:
+      contents: write
+      actions: read
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch phase11-inputs (daily dump for the yearly symbol picks)
+        run: |
+          AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+            -q '.artifacts[] | select(.name=="phase11-inputs" and (.expired|not)) | .id' | sort -n | tail -1)
+          [ -n "$AID" ] || { echo "artifact phase11-inputs not found"; exit 1; }
+          gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+          unzip -o -q /tmp/a.zip -d data
+      - name: 1-minute bars (no returns computed)
+        run: uv run --no-sync python scripts/phase17_us.py minute
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase17-minute
+          path: data/phase17/minute/
+          retention-days: 30
+      - name: Commit coverage to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase17/minute_coverage.json
+          git commit -qm "phase17 minute — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done
+
+  score:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && contains(fromJSON('["trend","check","fdev","daytrade"]'), inputs.job))
+      || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[p17:trend]')
+          || contains(github.event.head_commit.message, '[p17:check]')
+          || contains(github.event.head_commit.message, '[p17:fdev]')
+          || contains(github.event.head_commit.message, '[p17:daytrade]')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    concurrency:                     # scoring stages write holdout_log.jsonl: one at a time
+      group: phase17-score-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch inputs
+        run: |
+          art() {
+            AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+              -q ".artifacts[] | select(.name==\"$1\" and (.expired|not)) | .id" | sort -n | tail -1)
+            [ -n "$AID" ] || { echo "artifact $1 not found"; return 1; }
+            gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+            shift
+            unzip -o -q /tmp/a.zip "${@:2}" -d "$1"
+          }
+          mkdir -p data/events data/phase17/filings data/phase17/minute
+          art phase11-inputs data
+          if [ "$JOB" = check ] || [ "$JOB" = fdev ]; then
+            art phase13-inputs data/events
+            art phase14-inputs data
+            art phase17-filings data/phase17/filings || [ "$JOB" = check ]
+          fi
+          if [ "$JOB" = check ] || [ "$JOB" = daytrade ]; then
+            art phase17-minute data/phase17/minute || [ "$JOB" = check ]
+          fi
+          ls -la data data/phase17/*
+      - name: Phase-17 ${{ env.JOB }}
+        run: uv run --no-sync python scripts/phase17_us.py "$JOB"
+      - name: Report
+        if: env.JOB != 'check'
+        run: uv run --no-sync python scripts/phase17_us.py report
+      - uses: actions/upload-artifact@v4
+        if: env.JOB == 'daytrade'
+        with:
+          name: phase17-daytrade-trades
+          path: data/phase17/daytrade_trades.csv.gz
+          retention-days: 90
+      - name: Commit results to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase17/ results/holdout_log.jsonl
+          git commit -qm "phase17 $JOB — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done

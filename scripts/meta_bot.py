@@ -53,9 +53,11 @@ sys.path.insert(0, str(REPO / "scripts"))
 import paper_trade as PT
 
 from quant_research import alpaca_bot as AB
+from quant_research import daytrade as DT
 from quant_research import eventflags as EF
 from quant_research import experts as EX
 from quant_research import live as LV
+from quant_research import memory as MEM
 from quant_research import meta as MT
 from quant_research import micro as MC
 from quant_research import monitor as MON
@@ -66,6 +68,7 @@ from quant_research import webdata as W
 
 CFG_PATH = REPO / "configs" / "meta_bot.yaml"
 EVENTS_PATH = REPO / "configs" / "meta_events.yaml"
+SERVICES_PATH = REPO / "configs" / "meta_services.yaml"
 STATE_DIR = REPO / "results" / "meta"
 WEB_DIR = REPO / "data" / "web"
 P15 = REPO / "results" / "phase15"
@@ -85,6 +88,8 @@ def load_cfg(path: Path = CFG_PATH) -> dict:
     ev = EVENTS_PATH.read_bytes()
     cfg["events"] = {**yaml.safe_load(ev), "_sha256": hashlib.sha256(ev).hexdigest()}
     assert cfg["events"]["mode"] in ("off", "shadow", "act"), "configs/meta_events.yaml mode: off | shadow | act"
+    sv = SERVICES_PATH.read_bytes()
+    cfg["services"] = {**yaml.safe_load(sv), "_sha256": hashlib.sha256(sv).hexdigest()}
     return cfg
 
 
@@ -551,7 +556,7 @@ class Ctx:
     def __init__(self, cfg, ledger, store, bars, quotes, broker, journal, now, state_dir):
         self.cfg, self.ledger, self.store, self.bars, self.quotes = cfg, ledger, store, bars, quotes
         self.broker, self.journal, self.now, self.state_dir = broker, journal, now, state_dir
-        self.memory = EF.Memory(W.Store(ledger.root / "memory"))
+        self.memory = MEM.Memory(W.Store(ledger.root / "memory"))
         self.llm_post = requests.post
         self.paper_cfgs = {e["name"]: yaml.safe_load((REPO / e["config"]).read_text())
                            for e in cfg["experts"] if e["kind"] == "paper_book"}
@@ -727,7 +732,7 @@ def run_daily(ctx: Ctx) -> dict:
     journal_daily(ctx, st, C, adv, res, eq)
     sync_account(ctx)
     if events_on(cfg):
-        st["events"]["rows"] = ctx.memory.counts()
+        st.setdefault("memory", {})["rows"] = ctx.memory.counts()
     ledger.save(st)
     ledger.add("runs", [{"kind": "daily", **{k: json.dumps(v, default=str) if isinstance(v, (dict, list)) else v
                                            for k, v in rec.items()}}])
@@ -776,7 +781,7 @@ def ingest_events(ctx: Ctx, st: dict) -> dict:
     checks that memory still holds every row the state recorded."""
     ev, now = ctx.cfg["events"], pd.Timestamp(ctx.now).tz_convert("UTC")
     es = st.setdefault("events", {})
-    ctx.memory.verify(es.get("rows", {}))
+    ctx.memory.verify(st.get("memory", {}).get("rows", {}))
     since = pd.Timestamp(es["cursor"]) if es.get("cursor") else \
         now - pd.Timedelta(hours=ev["sources"]["alpaca_news"]["lookback_hours"])
     news, filings, insider = EF.live_items(ctx.store, since, now, set(universe(ctx.cfg)))
@@ -1010,7 +1015,7 @@ def run_monitor(ctx: Ctx) -> dict:
     ledger.add("net_trades", net_fills(st, trades))
     ledger.add("monitor", rows)
     if events_on(cfg):
-        st["events"]["rows"] = ctx.memory.counts()
+        st.setdefault("memory", {})["rows"] = ctx.memory.counts()
     if ctx.journal is not None:
         for r in rows:
             txt = f"META monitor {r['rule']} -> {r['action']}: {r['reason']}"
@@ -1049,6 +1054,73 @@ def collect_news(cfg: dict, store: W.Store, key: str, secret: str, now: pd.Times
         out = {"alpaca_news": {"error": f"{type(e).__name__}: {e}"[:300]}}
     ledger.add("collect_log", [{"now": str(now), "full": False, "summary": json.dumps(out, default=str)}])
     log(f"news: {json.dumps(out, default=str)}")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# daily services (configs/meta_services.yaml), collect only: never in a tick,
+# never an order
+
+
+def daytrade_picks(cfg: dict, st: dict, store: W.Store, daily_fetch, now: pd.Timestamp) -> list[str]:
+    """This year's symbols by the backtest's rule (daytrade.pick_symbols on
+    the daily bars up to 1 January), cached in the state for the year."""
+    y, d = et(now).year, cfg["services"]["daytrade"]
+    c = st.get("daytrade_picks", {})
+    if c.get("year") == y:
+        return c["symbols"]
+    jan1 = pd.Timestamp(f"{y}-01-01", tz="UTC")
+    syms = sorted(set(universe(cfg)) | set(d["universe"]["fixed"]))
+    bars = daily_fetch(syms, (jan1 - pd.Timedelta(days=130)).tz_localize(None), jan1 + pd.Timedelta(minutes=30))
+    dv = bars["close"] * bars["volume"]
+    picks = DT.pick_symbols(dv, members_panel(cfg, store, dv.index, list(dv.columns)), y, d)
+    st["daytrade_picks"] = {"year": y, "symbols": picks}
+    return picks
+
+
+def record_daytrade(cfg: dict, st: dict, mem: MEM.Memory, store: W.Store, daily_fetch, minute_fetch,
+                    now: pd.Timestamp) -> dict:
+    """RECORD ONLY: the setups on every complete session of the last
+    lookback_days not yet in memory -> memory table `daytrade`."""
+    d = cfg["services"]["daytrade"]
+    picks = daytrade_picks(cfg, st, store, daily_fetch, now)
+    df = minute_fetch(picks, now - pd.Timedelta(days=d["lookback_days"]), now - pd.Timedelta(minutes=cfg["bars"]["delay_min"]))
+    done = set(mem.get("daytrade").get("session", []))
+    today = et(now).tz_localize(None).normalize()
+    rows = DT.run_sessions(df, picks, d, lambda day: day < today and f"{day:%Y-%m-%d}" not in done)
+    n = mem.add("daytrade", pd.DataFrame(rows, columns=DT.TRADE_COLS), now)
+    return {"picks": picks, "sessions": sorted({r["session"] for r in rows}), "new_trades": n}
+
+
+def run_services(cfg: dict, ledger: Ledger, store: W.Store, now: pd.Timestamp, daily_fetch=None,
+                 minute_fetch=None) -> dict:
+    """The day-trade recorder (if enabled), then memory pruning. Fails loudly
+    if memory lost rows, and after a size emergency (lessons deleted)."""
+    st, sv = ledger.state, cfg["services"]
+    if not st:
+        return {"skipped": "no META state yet"}
+    mem = MEM.Memory(W.Store(ledger.root / "memory"))
+    mem.verify(st.get("memory", {}).get("rows", {}))
+    out: dict = {}
+    if sv["daytrade"]["enabled"]:
+        if daily_fetch is None or minute_fetch is None:
+            dk, ds = os.environ["ALPACA_DATA_KEY"], os.environ["ALPACA_DATA_SECRET"]
+            daily_fetch = bars_live(dk, ds, cfg)
+            minute_fetch = lambda s, a, b: LV.alpaca_minutes(dk, ds, s, a, b, feed=cfg["bars"]["feed"])  # noqa: E731
+        out["daytrade"] = record_daytrade(cfg, st, mem, store, daily_fetch, minute_fetch, now)
+    if (ledger.root / "memory").exists():
+        out["prune"] = mem.prune(now, sv["memory"])
+        if events_on(cfg):
+            out["trust_changes"] = mem.log_trust(EF.trust_now(mem, cfg["events"], now), now)
+        if sv["memory"]["vault_dir"]:
+            out["vault_note"] = str(MEM.export_markdown(mem, REPO / sv["memory"]["vault_dir"], now))
+        st.setdefault("memory", {})["rows"] = mem.counts()
+    ledger.save(st)
+    ledger.add("collect_log", [{"now": str(now), "full": True, "summary": json.dumps(out, default=str)}])
+    log(f"services: {json.dumps(out, default=str)[:1500]}")
+    if any(p.get("level") == "emergency" for p in out.get("prune", [])):
+        raise RuntimeError("memory size emergency: long-term lessons were deleted to fit memory.max_mb — see "
+                           "results/meta/memory/prune_log.csv, then raise max_mb or find what grew")
     return out
 
 
@@ -1205,6 +1277,7 @@ def main() -> None:
         held = sorted({s for b in ledger.state.get("books", {}).values() for s in b["held"]})
         run_collect(cfg, store, fx, now, held, full=cmd == "collect", ledger=ledger)
         if cmd == "collect":
+            run_services(cfg, ledger, store, now)
             return
         dk, ds = os.environ.get("ALPACA_DATA_KEY", ""), os.environ.get("ALPACA_DATA_SECRET", "")
         if not dk or not ds:

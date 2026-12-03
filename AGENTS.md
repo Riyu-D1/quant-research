@@ -95,3 +95,14 @@
 - FRED's ICE high-yield OAS (BAMLH0A0HYM2) now serves only ~3 years; use BAA10Y for a credit spread with
   history. GDELT DOC answers bursts (and some shared IPs) with a plain-text "limit requests" note.
 
+- Phase 17 (`docs/PHASE17_SLOW_EDGES.md`, spec `configs/experiments/phase17_us.yaml`): `phase17.yml` from
+  `phase17/slow-edges` with `[p17:trend]` (once), `[p17:filings]` (3 SEC shards, ~9 req/s total -> artifact
+  `phase17-filings`), `[p17:minute]` (Alpaca 1-min bars, paper data keys -> artifact `phase17-minute`),
+  `[p17:check]` (no returns), `[p17:fdev]` (once) and `[p17:daytrade]` (once). Data stages run in parallel;
+  scoring stages share one concurrency group (they all write `holdout_log.jsonl`).
+- `configs/meta_services.yaml` (phase 17): `memory` (two tiers, `quant_research.memory`) and `daytrade`
+  (record-only recorder, `enabled: false`). Both run only in the daily `collect` job (`meta_bot.run_services`),
+  never in a tick. Trust reads both memory tiers (`Memory.weekly_sums`), so pruning never changes a trust value;
+  `state.json` keeps memory row counts under `memory.rows` (was `events.rows` in phase 16, never written live).
+- The `meta-state` branch tree still carries ~370 MB of master files copied in before the PR #22 fix (the save
+  step only rewrites `results/meta` + `data/web`). The memory cap measures `results/meta/memory` only.
