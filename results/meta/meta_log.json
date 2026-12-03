@@ -21,10 +21,16 @@
    "CASH": 0.0625
   },
   "families": {
-   "base": 1.0
+   "base": 0.5,
+   "curve": 0.166667,
+   "credit": 0.166667,
+   "vix": 0.166667
   },
   "family_gain": {
-   "base": 0.0
+   "base": 0.0,
+   "curve": 0.0,
+   "credit": 0.0,
+   "vix": 0.0
   },
   "brake": false,
   "update": true

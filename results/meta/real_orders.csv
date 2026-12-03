@@ -17,3 +17,4 @@ session,sym,side,qty,notional,client_order_id,status
 2026-12-03,SPY,sell,0.946093,699.03,qr-20261203-SPY-sell,submitted
 2026-12-03,WSM,buy,4.351231707,835.48,qr-20261203-WSM-buy,submitted
 2026-12-03,ADBE,buy,3.741034963,833.54,qr-20261203-ADBE-buy,submitted
+2026-12-04,SPY,buy,2.158621716,1595.61,qr-20261204-SPY-buy,submitted
