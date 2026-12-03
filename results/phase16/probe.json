@@ -1,8 +1,8 @@
 {
  "stage": "phase16_probe",
- "git_sha": "a8a2002",
- "now": "2026-12-03 20:46:32.064940+00:00",
- "run": "47199442728",
+ "git_sha": "1a483d0",
+ "now": "2026-12-03 20:56:10.319596+00:00",
+ "run": "47201028838",
  "sources": {
   "sec_daily_index": {
    "ok": true,
@@ -16,13 +16,13 @@
     "10-K": 4,
     "8-K/A": 2
    },
-   "seconds": 0.41
+   "seconds": 0.59
   },
   "sec_8k_header": {
    "ok": true,
    "items": "2.01,3.01,3.03,5.01,5.02,5.03,7.01,9.01",
    "accepted_utc": "2026-12-02T15:53:25Z",
-   "seconds": 0.25
+   "seconds": 0.21
   },
   "sec_form4": {
    "ok": true,
@@ -30,63 +30,63 @@
    "codes": [
     "A"
    ],
-   "seconds": 0.27
+   "seconds": 0.22
   },
   "sec_submissions_json": {
    "ok": true,
    "filings": 1000,
    "latest_accepted": "2026-11-30T23:30:38.000Z",
-   "seconds": 0.51
+   "seconds": 0.54
   },
   "prnewswire_rss": {
    "ok": true,
    "items": 20,
-   "with_ticker": 2,
+   "with_ticker": 1,
    "seconds": 2.08
   },
   "globenewswire_rss": {
-   "ok": false,
-   "skipped": "robots.txt disallows https://www.globenewswire.com/RssFeed/orgclass/1/feedTitle/GlobeNewswire%20-%20News%20about%20Public%20Companies",
-   "seconds": 0.08
+   "ok": true,
+   "items": 20,
+   "with_ticker": 3,
+   "seconds": 2.09
   },
   "gdelt_doc_artlist": {
-   "ok": true,
-   "articles": 20,
-   "note": "",
-   "seconds": 69.21
+   "ok": false,
+   "error": "HTTPError: 503 https://api.gdeltproject.org/api/v2/doc/doc?query=%22Apple%22%20sourcelang%3Aenglish&mode=artlist&maxrecords=20&timespan=1d&format=json",
+   "seconds": 87.82
   },
   "fred_series_csv": {
    "ok": true,
    "rows": 9330,
    "last": "2026-12-02",
-   "seconds": 1.2
+   "seconds": 1.37
   },
   "fred_release_calendar_page": {
    "ok": true,
-   "bytes": 77197,
-   "seconds": 1.64
+   "bytes": 76714,
+   "seconds": 1.07
   },
   "fred_api_release_dates_keyless": {
    "ok": false,
    "status": 400,
    "body": "{\"error_code\":400,\"error_message\":\"Bad Request.  Variable api_key is not set.  Read https:\\/\\/fred.stlouisfed.org\\/docs\\/api\\/api_key.html for more information.",
-   "seconds": 2.78
+   "seconds": 2.38
   },
   "fomc_calendar_page": {
    "ok": true,
    "bytes": 166355,
-   "seconds": 2.11
+   "seconds": 2.3
   },
   "bls_release_schedule_page": {
    "ok": true,
    "bytes": 55415,
-   "seconds": 2.33
+   "seconds": 2.21
   },
   "alpaca_news": {
    "ok": true,
    "universe_articles_24h": 383,
-   "minutes_since_newest": 43.8,
-   "seconds": 3.22
+   "minutes_since_newest": 53.4,
+   "seconds": 9.37
   }
  },
  "llm": {
@@ -95,7 +95,7 @@
    "status": 200,
    "content_type": "text/plain",
    "body": "OK\r\n",
-   "seconds": 0.12
+   "seconds": 0.3
   },
   "github_models_labels": {
    "ok": false,
@@ -103,8 +103,8 @@
    "valid": 0,
    "failed": 5,
    "last_error": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)",
-   "seconds": 18.4,
-   "seconds_per_item": 3.68,
+   "seconds": 19.17,
+   "seconds_per_item": 3.84,
    "rule_flags": 2,
    "both_labelled": 0,
    "llm_direction_counts": {},
@@ -113,19 +113,103 @@
    "examples": []
   },
   "local_llama_cpp_labels": {
-   "ok": false,
+   "ok": true,
    "asked": 40,
-   "valid": 0,
-   "failed": 40,
-   "last_error": "ConnectionError: HTTPConnectionPool(host='127.0.0.1', port=8080): Max retries exceeded with url: /v1/chat/completions (Caused by NewConnectionError(\"HTTPConnect",
-   "seconds": 0.05,
-   "seconds_per_item": 0.0,
+   "valid": 34,
+   "failed": 0,
+   "seconds": 323.83,
+   "seconds_per_item": 8.1,
    "rule_flags": 25,
-   "both_labelled": 0,
-   "llm_direction_counts": {},
-   "same_category_as_rule": null,
-   "same_direction_as_rule": null,
-   "examples": []
+   "both_labelled": 23,
+   "llm_direction_counts": {
+    "1": 22,
+    "-1": 8,
+    "0": 4
+   },
+   "same_category_as_rule": 0.9565217391304348,
+   "same_direction_as_rule": 0.30434782608695654,
+   "examples": [
+    {
+     "symbol": "IBKR",
+     "text": "US Authorities Proposing New Rules on Consumer Protection for Prediction Markets",
+     "category": "legal",
+     "direction": 0,
+     "confidence": 0.5,
+     "proposal": "none"
+    },
+    {
+     "symbol": "CRM",
+     "text": "Oppenheimer Adjusts Salesforce Price Target to $225",
+     "category": "analyst",
+     "direction": 1,
+     "confidence": 0.8,
+     "proposal": "none"
+    },
+    {
+     "symbol": "GOOG",
+     "text": "Alphabet's YouTube to Pay $415 Million for Five-Year Oscars Rights Deal",
+     "category": "deal",
+     "direction": 1,
+     "confidence": 0.8,
+     "proposal": "none"
+    },
+    {
+     "symbol": "JPM",
+     "text": "AlphaSense Secures $700 Million Funding Led by JPMorgan Chase",
+     "category": "deal",
+     "direction": 1,
+     "confidence": 0.8,
+     "proposal": "none"
+    },
+    {
+     "symbol": "MO",
+     "text": "Bank of America Securities Maintains Buy Rating on Altria Group",
+     "category": "analyst",
+     "direction": 1,
+     "confidence": 0.8,
+     "proposal": "none"
+    },
+    {
+     "symbol": "BA",
+     "text": "First B-52 Bomber Arrives at Boeing for CERP Modification",
+     "category": "product",
+     "direction": 1,
+     "confidence": 0.8,
+     "proposal": "none"
+    },
+    {
+     "symbol": "IBM",
+     "text": "IBM CEO Calls for Immediate Action on Post-Quantum Security",
+     "category": "management",
+     "direction": 1,
+     "confidence": 0.8,
+     "proposal": "none"
+    },
+    {
+     "symbol": "META",
+     "text": "Zocdoc Integrates Healthcare Appointment Booking with Meta's Muse AI",
+     "category": "product",
+     "direction": 0,
+     "confidence": 0.3,
+     "proposal": "none"
+    },
+    {
+     "symbol": "SIG",
+     "text": "UBS Adjusts Signet Jewelers Price Target to $130 From $139, Maintains Buy Rating",
+     "category": "analyst",
+     "direction": 0,
+     "confidence": 0.5,
+     "proposal": "none"
+    },
+    {
+     "symbol": "SIG",
+     "text": "BofA Securities Maintains Signet Jewelers Hold Rating, Cuts Target Price to $112",
+     "category": "analyst",
+     "direction": -1,
+     "confidence": 0.8,
+     "proposal": "veto"
+    }
+   ]
   }
  }
 }
