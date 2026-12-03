@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://riyu-d1.github.io/quant-research/api/v1/schemas/index.schema.json",
+  "title": "Scorecard API index",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["api_version", "status", "disclaimer", "last_updated", "data_quality", "endpoints"],
+  "properties": {
+    "api_version": {"type": "string", "const": "v1"},
+    "status": {"type": "string", "const": "UNVALIDATED paper results, not advice"},
+    "disclaimer": {"type": "string", "minLength": 40},
+    "last_updated": {"type": "string", "format": "date-time"},
+    "data_quality": {"$ref": "data-quality.schema.json"},
+    "endpoints": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "description"],
+        "properties": {
+          "path": {"type": "string"},
+          "description": {"type": "string"}
+        }
+      }
+    }
+  }
+}

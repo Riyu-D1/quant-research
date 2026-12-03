@@ -94,4 +94,5 @@
   `acceptanceDateTime` is true UTC (HON 8-K: 07:09:40 in the header = 12:09:40Z in the JSON).
 - FRED's ICE high-yield OAS (BAMLH0A0HYM2) now serves only ~3 years; use BAA10Y for a credit spread with
   history. GDELT DOC answers bursts (and some shared IPs) with a plain-text "limit requests" note.
+- Product API (read-only): `scripts/meta_dashboard.py` also writes `site/api/v1` through `scripts/meta_api.py`; static OpenAPI/schemas live in `api/v1`, usage/compliance/monetisation docs are `docs/PRODUCT_*.md`, and `tests/test_product_api.py` checks schema, freshness, disclaimer and no broker-id/secret leakage.
 

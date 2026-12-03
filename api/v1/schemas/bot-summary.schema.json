@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://riyu-d1.github.io/quant-research/api/v1/schemas/bot-summary.schema.json",
+  "title": "Scorecard API paper-bot summary",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "api_version",
+    "id",
+    "name",
+    "status",
+    "disclaimer",
+    "paper_only",
+    "validation",
+    "benchmark",
+    "last_updated",
+    "config_sha256",
+    "data_quality",
+    "metrics",
+    "units",
+    "links"
+  ],
+  "properties": {
+    "api_version": {"type": "string", "const": "v1"},
+    "id": {"type": "string", "const": "meta-paper"},
+    "name": {"type": "string"},
+    "status": {"type": "string", "const": "UNVALIDATED paper results, not advice"},
+    "disclaimer": {"type": "string", "minLength": 40},
+    "paper_only": {"type": "boolean", "const": true},
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["validated", "evidence_required", "performance_claim"],
+      "properties": {
+        "validated": {"type": "boolean", "const": false},
+        "evidence_required": {"type": "string"},
+        "performance_claim": {"type": "string", "const": "none"}
+      }
+    },
+    "benchmark": {"type": "string", "const": "SPY"},
+    "last_updated": {"type": "string", "format": "date-time"},
+    "config_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "data_quality": {"$ref": "data-quality.schema.json"},
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start_date",
+        "end_date",
+        "sessions",
+        "meta_total_return",
+        "spy_total_return",
+        "excess_return",
+        "meta_max_drawdown",
+        "spy_max_drawdown",
+        "trades_count",
+        "trades_count_basis",
+        "fees"
+      ],
+      "properties": {
+        "start_date": {"type": ["string", "null"], "format": "date"},
+        "end_date": {"type": ["string", "null"], "format": "date"},
+        "sessions": {"type": "integer", "minimum": 0},
+        "meta_total_return": {"type": ["number", "null"]},
+        "spy_total_return": {"type": ["number", "null"]},
+        "excess_return": {"type": ["number", "null"]},
+        "meta_max_drawdown": {"type": ["number", "null"], "maximum": 0},
+        "spy_max_drawdown": {"type": ["number", "null"], "maximum": 0},
+        "trades_count": {"type": "integer", "minimum": 0},
+        "trades_count_basis": {"type": "string"},
+        "fees": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total_usd", "net_trade_cost_usd", "transfer_cost_usd", "cost_model"],
+          "properties": {
+            "total_usd": {"type": "number", "minimum": 0},
+            "net_trade_cost_usd": {"type": "number", "minimum": 0},
+            "transfer_cost_usd": {"type": "number", "minimum": 0},
+            "cost_model": {"type": "string"}
+          }
+        }
+      }
+    },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["returns", "drawdown", "growth_of_100", "fees"],
+      "properties": {
+        "returns": {"type": "string"},
+        "drawdown": {"type": "string"},
+        "growth_of_100": {"type": "string"},
+        "fees": {"type": "string"}
+      }
+    },
+    "links": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["equity", "openapi"],
+      "properties": {
+        "equity": {"type": "string", "const": "bots/meta-paper/equity.json"},
+        "openapi": {"type": "string", "const": "openapi.json"}
+      }
+    }
+  }
+}

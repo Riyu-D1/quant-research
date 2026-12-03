@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://riyu-d1.github.io/quant-research/api/v1/schemas/equity.schema.json",
+  "title": "Scorecard API equity and drawdown series",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "api_version",
+    "bot_id",
+    "status",
+    "disclaimer",
+    "benchmark",
+    "frequency",
+    "last_updated",
+    "data_quality",
+    "units",
+    "series"
+  ],
+  "properties": {
+    "api_version": {"type": "string", "const": "v1"},
+    "bot_id": {"type": "string", "const": "meta-paper"},
+    "status": {"type": "string", "const": "UNVALIDATED paper results, not advice"},
+    "disclaimer": {"type": "string", "minLength": 40},
+    "benchmark": {"type": "string", "const": "SPY"},
+    "frequency": {"type": "string", "const": "1 trading day"},
+    "last_updated": {"type": "string", "format": "date-time"},
+    "data_quality": {"$ref": "data-quality.schema.json"},
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["returns", "drawdown", "growth_of_100", "fees"],
+      "properties": {
+        "returns": {"type": "string"},
+        "drawdown": {"type": "string"},
+        "growth_of_100": {"type": "string"},
+        "fees": {"type": "string"}
+      }
+    },
+    "series": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["date", "meta_growth_of_100", "spy_growth_of_100", "meta_drawdown", "spy_drawdown"],
+        "properties": {
+          "date": {"type": "string", "format": "date"},
+          "meta_growth_of_100": {"type": ["number", "null"], "minimum": 0},
+          "spy_growth_of_100": {"type": ["number", "null"], "minimum": 0},
+          "meta_drawdown": {"type": ["number", "null"], "maximum": 0},
+          "spy_drawdown": {"type": ["number", "null"], "maximum": 0}
+        }
+      }
+    }
+  }
+}

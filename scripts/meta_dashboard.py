@@ -13,6 +13,7 @@ import html
 import json
 from pathlib import Path
 
+import meta_api as MA
 import numpy as np
 import pandas as pd
 
@@ -285,6 +286,8 @@ def build(state: Path, out: Path, replay_dir: Path, p16: Path = REPO / "results"
         last = json.loads(coll["summary"].iloc[-1])
         parts += ["<h2>Data feeds (last collection)</h2>",
                   table(pd.DataFrame([{"source": k, "result": json.dumps(v)[:160]} for k, v in last.items()]))]
+    parts.append("<p class=small>Machine-readable read-only JSON: <a href=\"api/v1/index.json\">api/v1/index.json</a> "
+                 "(same unvalidated paper data; not advice).</p>")
     parts.append(f"<p class=small>Config sha256 {html.escape(str(st.get('config_sha256', '— missing with the state')))}. Generated "
                  f"{pd.Timestamp.now(tz='UTC'):%Y-%m-%d %H:%M} UTC by GitHub Actions.</p>")
     out.mkdir(parents=True, exist_ok=True)
@@ -295,6 +298,7 @@ def build(state: Path, out: Path, replay_dir: Path, p16: Path = REPO / "results"
     page = out / "index.html"
     page.write_text(f"<!doctype html><html><head><meta charset=utf-8><title>META paper bot</title>"
                     f"<style>{css}</style></head><body>{''.join(parts)}</body></html>")
+    MA.build_api(state, out)
     return page
 
 

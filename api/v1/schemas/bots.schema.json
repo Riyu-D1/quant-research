@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://riyu-d1.github.io/quant-research/api/v1/schemas/bots.schema.json",
+  "title": "Scorecard API bot list",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["api_version", "status", "disclaimer", "last_updated", "data_quality", "bots"],
+  "properties": {
+    "api_version": {"type": "string", "const": "v1"},
+    "status": {"type": "string", "const": "UNVALIDATED paper results, not advice"},
+    "disclaimer": {"type": "string", "minLength": 40},
+    "last_updated": {"type": "string", "format": "date-time"},
+    "data_quality": {"$ref": "data-quality.schema.json"},
+    "bots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "paper_only",
+          "validation_status",
+          "summary_path",
+          "equity_path",
+          "config_sha256",
+          "last_close_processed"
+        ],
+        "properties": {
+          "id": {"type": "string", "const": "meta-paper"},
+          "name": {"type": "string"},
+          "paper_only": {"type": "boolean", "const": true},
+          "validation_status": {"type": "string", "const": "unvalidated"},
+          "summary_path": {"type": "string", "const": "bots/meta-paper.json"},
+          "equity_path": {"type": "string", "const": "bots/meta-paper/equity.json"},
+          "config_sha256": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "last_close_processed": {
+            "type": ["string", "null"],
+            "format": "date"
+          }
+        }
+      }
+    }
+  }
+}
