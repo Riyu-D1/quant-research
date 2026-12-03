@@ -3,3 +3,4 @@ session,time,sym,rule,action,frac,reason,real_order
 2026-12-03,2026-12-03 15:02:09.098580+00:00,FTI,universe,sell,1.0,FTI is no longer an S&P 500 member,qm-20261203-FTI-universe
 2026-12-03,2026-12-03 15:02:09.098580+00:00,OGN,universe,sell,1.0,OGN is no longer an S&P 500 member,qm-20261203-OGN-universe
 2026-12-03,2026-12-03 15:02:09.098580+00:00,R,universe,sell,1.0,R is no longer an S&P 500 member,qm-20261203-R-universe
+2026-12-03,2026-12-03 19:01:27.384081+00:00,DBC,halt,flag,0.0,DBC: no trade since 18:17 UTC — possible halt,
