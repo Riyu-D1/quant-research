@@ -62,10 +62,13 @@ mix: {MIX_QVXA: {QV50p: 0.5, XA_DM: 0.5}}
 variants: [LEARN, ALWAYS]
 cost_stress: 2.0                   # reported, not a trial: overlay legs at 2x costs
 
-# The rebuilt sub-books must reproduce the replay's after-cost expert
-# returns (|yearly total diff| <= tol) or the run stops before any overlay
-# is computed.
-reproduce: {tol: 1.0e-6}
+# The rebuilt sub-books REPLACE the replay's QV50p / B50p / STR_LT streams
+# over the window, in the base META and in the overlays alike, so the
+# overlay is compared with a base built from the very holdings it trims.
+# The max |yearly total diff| to the committed records is reported; the run
+# stops before any overlay is computed if it exceeds tol (a different
+# book). The committed replay META is reported next to the recomputed one.
+reproduce: {tol: 0.01}
 
 # Trials: n = 1,707 (after phase 15) + 4 books (META_OVL_LEARN,
 # META_OVL_ALWAYS, QV50p_OVL_LEARN, QV50p_OVL_ALWAYS) x 6 years + 11

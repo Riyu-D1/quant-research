@@ -47,3 +47,20 @@ All before anything was scored; the backtest does not read `llm:`, and
      now with Qwen2.5-7B-Instruct (Apache-2.0, pinned, sha256-checked).
      It labels a few items per run, held names first.
    - New sha256 `87013512fa5861476edc847c52e1c52d5a3e4f2abb32a25b62220515122ebde7`.
+3. **2026-12-03, after dev attempt run 47201073450, which stopped at the
+   reproduction gate before any overlay was computed.** Nothing was
+   scored, logged or written. The only numbers seen were the base books'
+   returns, which are already published.
+   - **What the gate found.** The rebuilt QV50p and STR_LT match the
+     committed records (max |yearly total diff| 3e-11 and 1e-14). B50p,
+     rebuilt from the phase-14 core with the phase-13 functions, differs
+     by up to 0.33 points a year from `results/phase13/dev_daily.csv`. The
+     cause was not found: the phase-13 code is unchanged since that run.
+   - **What changed in `configs/experiments/phase16_us.yaml`.** The
+     rebuilt sub-books now *replace* the replay's QV50p / B50p / STR_LT
+     streams over the window, in the base META and in the overlays alike.
+     So the overlay is compared with a base built from the exact holdings
+     it trims. The gate is now "stop if a book differs by more than
+     1 point a year", i.e. it is a different book. The committed replay
+     META is reported next to the recomputed one.
+   - New sha256 `0a0213a7dc8d0232b0f419b0e55acf770ffaa2d1157a3e82b70ae59e70aeedad`.

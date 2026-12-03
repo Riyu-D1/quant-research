@@ -69,6 +69,20 @@
   book when the META paper account already holds positions or live orders (repair the branch from a
   `meta-tick-*` artifact instead — every run uploads one). Never let a commit land on `meta-state` without
   the ledger; the save step verifies `state.json` is in the commit before pushing.
+- Phase 16 (event flags, `configs/meta_events.yaml`, `quant_research.eventflags`): `mode: "off" | shadow | act`
+  (quote "off" — bare YAML `off` is boolean False); off = nothing new runs. `phase16.yml` from
+  `phase16/event-monitor` with `[p16:probe]` (free sources + LLM routes; paper data keys only), `[p16:check]`
+  (flags/coverage/targets, no returns) or `[p16:dev]` (once; refuses once `results/phase16/dev.json` exists).
+  Memory lives in `results/meta/memory/` (so the meta-state save/restore carries it); `state.json` records each
+  table's row count and the next run fails loudly if a table shrank. Flags only trim/veto held stocks through
+  the phase-15 monitor sell path (coid `qm-YYYYMMDD-SYM-event`); trims buy the SPY core in the shadow books.
+- GitHub Models is retired but its endpoint still answers `200 text/plain "OK"` to ANY request (any model, no
+  token) — a route counts as working only if it returns a chat completion. The free LLM route is
+  `scripts/llm_server.sh` (llama.cpp b12287 + Qwen2.5-7B-Instruct Q4_K_M, pinned + sha256-checked, CPU).
+- Sub-book trims smaller than the 2% band never execute in `micro.weights_step`, so the phase-16 backtest
+  applies event trims in return space from the simulator's own share ledger (`phase16_us.overlay_book`).
+- Synthetic `pd.bdate_range` calendars include market holidays (2017-01-02): a book's first return day there
+  is the 3rd, not the 4th.
 - QV50p/B50p experts call `paper_trade.signal_book` / `price_marks` / `sleeve_targets` (extracted from
   `run_day` unchanged); keep those functions the single path for both the bots and the experts.
 - Web scraping: check robots.txt with `webdata.robots_allows` — the stdlib `urllib.robotparser` drops rules

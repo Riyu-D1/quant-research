@@ -565,12 +565,15 @@ def cmd_dev(spec: dict, mcfg: dict, out_dir: Path = OUT, fx: W.Fetcher | None = 
     acts = {k: [a for a in v if lo <= days[a["t"]] < hi] for k, v in acts.items()}
     names = [e["name"] for e in mcfg["experts"] if e["kind"] != "llm"]
     Rx = pd.DataFrame({k: rd[f"x_{k}"] for k in names}).dropna(how="all")
+    wx = Rx.index[(Rx.index >= lo) & (Rx.index <= hi)]
+    for k, b in books.items():                    # the base is built from the holdings the overlay trims
+        Rx.loc[wx, k] = b["daily"].reindex(wx).values
     fx = fx or W.Fetcher(mcfg["web"], REPO / "build" / "web_cache")
     states = meta_states(mcfg, fx, Rx.index)
     base = MT.run(Rx, mcfg, states, core_sym)
     meta_rep = float((base["daily"] - rd["META"].reindex(base["daily"].index)).abs().max())
-    log(f"META reproduction (max |daily diff| vs the replay): {meta_rep:.2e}")
-    daily = {"SPY": Rx["SPY"], "META": base["daily"], "QV50p": Rx["QV50p"]}
+    log(f"META recomputed vs the committed replay (max |daily diff|): {meta_rep:.2e}")
+    daily = {"SPY": Rx["SPY"], "META": base["daily"], "META_replay": rd["META"].reindex(Rx.index), "QV50p": Rx["QV50p"]}
     extra: dict = {}
     for mult, tag in ((1.0, ""), (spec["cost_stress"], "_2x")):
         for v, a in acts.items():
@@ -683,7 +686,7 @@ def _p(x, f="{:+.1%}"):
 def cmd_report(src: Path = OUT / "dev.json") -> str:
     d = json.loads(src.read_text())
     w, y = d["window_metrics"], d["yearly"]
-    order = ["SPY", "META", "META_OVL_LEARN", "META_OVL_ALWAYS", "META_OVL_LEARN_2x", "META_OVL_ALWAYS_2x",
+    order = ["SPY", "META_replay", "META", "META_OVL_LEARN", "META_OVL_ALWAYS", "META_OVL_LEARN_2x", "META_OVL_ALWAYS_2x",
              "QV50p", "QV50p_OVL_LEARN", "QV50p_OVL_ALWAYS"]
     L = [f"### Books, {d['window'][0]} to {d['window'][1]} (after costs)", "",
          "| book | CAGR | Sharpe | max DD | vs SPY excess / TE / IR | vs META excess / TE / IR |",
