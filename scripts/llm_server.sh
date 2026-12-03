@@ -14,6 +14,13 @@ REV=bb5d59e06d9551d752d08b292a50eb208b07ab1f
 BASE=https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/$REV
 SHARDS=("qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf dfce12e3862a5283ccfb88221b48480e58745165de856439950d0f22590580db"
         "qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf 539cf93f78e887edea1c04e2d7d8cdaca9d01dae9c9025bcb8accbe29df3d72a")
+DIR="${LLM_DIR:-$HOME/.cache/qr-llm}"
+mkdir -p "$DIR"
+if [ ! -x "$DIR/llama-$TAG/llama-server" ]; then
+  curl -fsSL -o "$DIR/llama.tgz" "https://github.com/ggml-org/llama.cpp/releases/download/$TAG/llama-$TAG-bin-ubuntu-x64.tar.gz"
+  echo "$TAR_SHA  $DIR/llama.tgz" | sha256sum -c -
+  tar -xzf "$DIR/llama.tgz" -C "$DIR" && rm "$DIR/llama.tgz"
+fi
 for row in "${SHARDS[@]}"; do
   read -r f sha <<< "$row"
   if [ ! -f "$DIR/$f" ] || ! echo "$sha  $DIR/$f" | sha256sum -c - >/dev/null 2>&1; then
