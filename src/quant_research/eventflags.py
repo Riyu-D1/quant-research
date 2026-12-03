@@ -205,8 +205,9 @@ def llm_flags(news: pd.DataFrame, cfg: dict, post=requests.post, limit: int | No
                                     "json_schema": {"name": "flag", "strict": True, "schema": llm_schema(cats)}}})
             resp.raise_for_status()
             v = validate(resp.json()["choices"][0]["message"]["content"], cats)
-        except (requests.RequestException, KeyError, IndexError, ValueError):
+        except (requests.RequestException, KeyError, IndexError, TypeError, ValueError) as e:
             st["failed"] += 1
+            st["last_error"] = f"{type(e).__name__}: {e}"[:160]
             continue
         if v is None:
             continue

@@ -38,25 +38,21 @@ extractor: rule                  # rule | llm
 # Optional LLM labeller of news headlines (8-K items and Form 4 codes are
 # structured; the rules read them exactly). Off by default; the bot trades
 # the same without it. Route (phase-16 probe, results/phase16/probe.json):
-#   GitHub Models, free with the workflow GITHUB_TOKEN (`models: read`),
-#   OpenAI gpt-4o-mini. The docs page says GitHub Models was retired on
-#   2026-07-30, but the inference API answered from the runner on 2026-12-03
-#   — so it can vanish at any time; every failure is a logged skip and the
-#   rule flags carry on. Free-tier limits: ~150 requests a day, 15 a
-#   minute -> the budget and pacing below.
-#   Alternative (no network dependency): scripts/llm_server.sh runs a pinned
-#   Qwen2.5-1.5B on the runner — base_url http://127.0.0.1:8080/v1, model
-#   qwen2.5-1.5b-instruct-q4_k_m, token_env "", min_interval_s 0. The probe
-#   found it labels nearly everything "bad news, trim"; not recommended.
+# GitHub Models is retired — its endpoint answers every request, with or
+# without a token, with a plain-text "OK" (no completion) — so the free route
+# is an open model on the Actions runner itself: scripts/llm_server.sh
+# starts llama.cpp with Qwen2.5-7B-Instruct (Apache-2.0, pinned, sha256-
+# checked) on CPU. It is slow (seconds per headline), so each run labels a
+# few items, held names first; every failure is a logged skip.
 llm:
   enabled: false
-  base_url: "https://models.github.ai/inference"
-  model: openai/gpt-4o-mini
-  token_env: GITHUB_TOKEN          # sent as a Bearer token; never logged
-  max_items_per_run: 25
-  max_requests_per_day: 120
-  min_interval_s: 4.5
-  timeout_s: 60
+  base_url: "http://127.0.0.1:8080/v1"
+  model: qwen2.5-7b-instruct-q4_k_m
+  token_env: ""                    # a hosted route would name its token variable here
+  max_items_per_run: 8
+  max_requests_per_day: 150
+  min_interval_s: 0.0
+  timeout_s: 120
 
 # Flag categories (fixed taxonomy; trust is learned per category and
 # extractor). Rule extractor: news headlines by keyword (first match wins,

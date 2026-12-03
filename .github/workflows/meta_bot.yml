@@ -118,7 +118,6 @@ jobs:
     environment: ALPACA_API_KEY      # holds the existing paper keys (used here for market data only)
     permissions:
       contents: write                # the meta-state branch
-      models: read                   # GitHub Models for the optional event-flag LLM (configs/meta_events.yaml)
     env:
       LIVE: ${{ github.ref == 'refs/heads/master' }}
       # trading keys and the journal only on master: branch runs are dry by construction
@@ -129,7 +128,6 @@ jobs:
       NOTION_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.NOTION_TOKEN || '' }}
       NOTION_DB_ID: ${{ secrets.NOTION_DB_ID }}
       NOTION_PARENT_PAGE_ID: ${{ secrets.NOTION_PARENT_PAGE_ID }}
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BOT_HALT: ${{ vars.BOT_HALT }}
       META_HALT: ${{ vars.META_HALT }}
       CMD: >-
@@ -180,7 +178,7 @@ jobs:
         if: steps.llm.outputs.on == '1'
         with:
           path: ~/.cache/qr-llm
-          key: qr-llm-b12287-6a1a2eb6
+          key: qr-llm-b12287-qwen7b-bb5d59e0
       - name: Local LLM for event flags (only when configured; the bot trades the same without it)
         if: steps.llm.outputs.on == '1'
         run: scripts/llm_server.sh || echo "::warning::local LLM unavailable — rule flags only this run"

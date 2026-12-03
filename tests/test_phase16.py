@@ -111,7 +111,8 @@ def test_llm_output_cannot_set_ticker_url_time_or_size():
 def test_live_llm_labels_stay_inside_the_daily_budget(tmp_path, world, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     ctx = _two_days(tmp_path, world, mode="shadow")
-    ctx.cfg["events"]["llm"].update({"enabled": True, "max_requests_per_day": 3, "min_interval_s": 0.0})
+    ctx.cfg["events"]["llm"].update({"enabled": True, "max_requests_per_day": 3, "min_interval_s": 0.0,
+                                     "token_env": "GITHUB_TOKEN"})          # a hosted route's token header
     seen = []
 
     def post(url, json=None, timeout=None, headers=None):
@@ -127,7 +128,7 @@ def test_live_llm_labels_stay_inside_the_daily_budget(tmp_path, world, monkeypat
         MB.run_monitor(ctx)
     assert len(seen) == 3 and seen[0] == {"Authorization": "Bearer tok"}  # 3 a day, across runs
     f = ctx.memory.get("flags")
-    assert (f["extractor"] == "llm:openai/gpt-4o-mini").sum() == 3 and (f["extractor"] == "rule").sum() == 10
+    assert (f["extractor"] == f"llm:{EV['llm']['model']}").sum() == 3 and (f["extractor"] == "rule").sum() == 10
 
 
 # ---------------------------------------------------------------------------
@@ -383,14 +384,13 @@ def test_probe_records_every_source_without_crashing(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     cfg = MB.load_cfg()
 
-    class Gone:
-        ok, status_code, text = False, 410, '{"error": "GitHub Models has been retired"}'
+    class Gone:                                                          # what the retired endpoint really answers
+        ok, status_code, text, headers = True, 200, "OK\r\n", {"content-type": "text/plain"}
     res = P16.cmd_probe(cfg, tmp_path, W.Fetcher(cfg["web"], offline={}), post=lambda *a, **k: Gone())
     assert json.loads((tmp_path / "probe.json").read_text())["stage"] == "phase16_probe"
     assert {"sec_daily_index", "alpaca_news", "fred_release_calendar_page", "bls_release_schedule_page"} <= set(res["sources"])
     assert "skipped" in res["sources"]["alpaca_news"]
-    assert res["llm"]["github_models"] == {"ok": False, "status": 410, "body": Gone.text,
-                                           "seconds": res["llm"]["github_models"]["seconds"]}
+    assert res["llm"]["github_models"]["ok"] is False and res["llm"]["github_models"]["status"] == 200
     assert res["llm"]["local_llama_cpp_labels"] == {"ok": False, "note": "no news to label",
                                                     "seconds": res["llm"]["local_llama_cpp_labels"]["seconds"]}
 

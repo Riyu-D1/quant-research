@@ -178,7 +178,8 @@ def cmd_probe(mcfg: dict, out_dir: Path = OUT, fx: W.Fetcher | None = None, post
                  headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
                  json={"model": "openai/gpt-4o-mini", "messages": [{"role": "user", "content": "Say OK."}],
                        "max_tokens": 5})
-        return {"ok": r.ok, "status": r.status_code, "body": r.text[:200]}
+        return {"ok": r.ok and '"choices"' in r.text, "status": r.status_code,
+                "content_type": r.headers.get("content-type", ""), "body": r.text[:200]}
 
     def items():
         news = ctx.get("news", pd.DataFrame())
@@ -189,9 +190,9 @@ def cmd_probe(mcfg: dict, out_dir: Path = OUT, fx: W.Fetcher | None = None, post
         return pd.DataFrame({"item_id": "alpaca:" + it["id"] + ":" + it["symbol"], "symbol": it["symbol"],
                              "available_at": it["created_at"], "text": it["headline"], "url": it["url"]})
 
-    def label(llm: dict, token: str):
+    def label(llm: dict, token: str, n: int = 40):
         def f():
-            it = items()
+            it = items().head(n)
             if it.empty:
                 return {"ok": False, "note": "no news to label"}
             c = {**ev_cfg, "llm": {**ev_cfg["llm"], **llm, "max_items_per_run": len(it)}}
@@ -211,9 +212,8 @@ def cmd_probe(mcfg: dict, out_dir: Path = OUT, fx: W.Fetcher | None = None, post
     rec("llm", "github_models", github_models)
     rec("llm", "github_models_labels", label({"base_url": "https://models.github.ai/inference",
                                               "model": "openai/gpt-4o-mini", "min_interval_s": 4.5},
-                                             os.environ.get("GITHUB_TOKEN", "")))
-    rec("llm", "local_llama_cpp_labels", label({"base_url": "http://127.0.0.1:8080/v1",
-                                                "model": "qwen2.5-1.5b-instruct-q4_k_m", "min_interval_s": 0.0}, ""))
+                                             os.environ.get("GITHUB_TOKEN", ""), n=5))
+    rec("llm", "local_llama_cpp_labels", label({k: ev_cfg["llm"][k] for k in ("base_url", "model", "min_interval_s")}, ""))
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "probe.json").write_text(json.dumps(res, indent=1, default=str))
     return res

@@ -28,15 +28,22 @@ _Results are filled in below once the runs are done._
 
 ## Amendments
 
-- **2026-12-03, after the first probe, before anything was scored.**
-  `configs/meta_events.yaml` `llm:` now points at GitHub Models
-  (gpt-4o-mini through the workflow `GITHUB_TOKEN`), with a daily request
-  budget and pacing. It was the local Qwen2.5-1.5B. New sha256
-  `f44d8a6e1e790fdcb7209b869bb41eb6f6051216540d51c0bf0b354ff2fb36a8`.
-  - **Why.** The probe (run 47196439740) found GitHub Models still
-    answering from the runner, even though its docs page says it was
-    retired. The 1.5B local model called 20 of 20 labelled headlines
-    "bad news, trim" (one example: a B-52 arriving at Boeing for an
-    upgrade).
-  - **No effect on the test.** The backtest does not read `llm:` (the LLM
-    is not backtested), and `mode` stays `"off"`.
+All before anything was scored; the backtest does not read `llm:`, and
+`mode` stays `"off"`.
+
+1. **2026-12-03, after probe run 47196439740.** `llm:` was pointed at
+   GitHub Models (gpt-4o-mini through the workflow `GITHUB_TOKEN`), with
+   a daily budget and pacing. The probe's call had come back `200`, and
+   the local 1.5B model had called 20 of 20 labelled headlines "bad news,
+   trim".
+2. **2026-12-03, after probe run 47197805176. This corrects amendment 1.**
+   - **What was wrong.** That `200` was a false positive. The GitHub
+     Models endpoint answers *every* request, any model, with or without
+     a token, with a plain-text `OK` and no completion. All 40 labelling
+     requests failed, which matches the docs page saying the service was
+     retired.
+   - **What changed.** The probe now counts a route as working only if it
+     returns a real completion. `llm:` is back on the runner-local route,
+     now with Qwen2.5-7B-Instruct (Apache-2.0, pinned, sha256-checked).
+     It labels a few items per run, held names first.
+   - New sha256 `87013512fa5861476edc847c52e1c52d5a3e4f2abb32a25b62220515122ebde7`.

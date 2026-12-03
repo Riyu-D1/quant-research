@@ -41,7 +41,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.job == 'probe')
       || (github.event_name == 'push' && contains(github.event.head_commit.message, '[p16:probe]'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     environment: ALPACA_API_KEY      # the existing paper keys, used for the news probe only
     permissions:
       contents: write
@@ -64,7 +64,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/qr-llm
-          key: qr-llm-b12287-6a1a2eb6
+          key: qr-llm-b12287-qwen7b-bb5d59e0
       - name: Local LLM (llama.cpp, CPU)
         run: scripts/llm_server.sh || echo "::warning::local LLM did not start — the probe records it"
       - name: Probe
