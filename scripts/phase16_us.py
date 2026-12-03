@@ -180,29 +180,40 @@ def cmd_probe(mcfg: dict, out_dir: Path = OUT, fx: W.Fetcher | None = None, post
                        "max_tokens": 5})
         return {"ok": r.ok, "status": r.status_code, "body": r.text[:200]}
 
-    def local_llm():
-        base = ev_cfg["llm"]["base_url"]
-        r = requests.get(f"{base}/models", timeout=10)
-        r.raise_for_status()
+    def items():
         news = ctx.get("news", pd.DataFrame())
         if news.empty:
-            return {"ok": True, "server": "up", "labelled": 0, "note": "no news to label"}
+            return pd.DataFrame(columns=["item_id", "symbol", "available_at", "text", "url"])
         it = news.assign(symbol=news["symbols"].str.split(" ")).explode("symbol")
-        it = it[it["symbol"].isin(set(MB.universe(mcfg)))].drop_duplicates("id")
-        items = pd.DataFrame({"item_id": "alpaca:" + it["id"] + ":" + it["symbol"], "symbol": it["symbol"],
-                              "available_at": it["created_at"], "text": it["headline"], "url": it["url"]})
-        lf, st = EF.llm_flags(items, ev_cfg, post)
-        rf = EF.rule_flags(items, pd.DataFrame(), pd.DataFrame(), ev_cfg)
-        both = rf.merge(lf, on="item_id", suffixes=("_rule", "_llm"))
-        return {"ok": st["valid"] > 0, **st, "seconds_per_item": round(st["seconds"] / max(st["asked"], 1), 2),
-                "both_labelled": len(both),
-                "same_category": float((both["category_rule"] == both["category_llm"]).mean()) if len(both) else None,
-                "same_direction": float((both["direction_rule"] == both["direction_llm"]).mean()) if len(both) else None,
-                "examples": lf.head(8)[["symbol", "text", "category", "direction", "confidence", "proposal"]]
-                .to_dict("records")}
+        it = it[it["symbol"].isin(set(MB.universe(mcfg)))].drop_duplicates("id").head(40)
+        return pd.DataFrame({"item_id": "alpaca:" + it["id"] + ":" + it["symbol"], "symbol": it["symbol"],
+                             "available_at": it["created_at"], "text": it["headline"], "url": it["url"]})
+
+    def label(llm: dict, token: str):
+        def f():
+            it = items()
+            if it.empty:
+                return {"ok": False, "note": "no news to label"}
+            c = {**ev_cfg, "llm": {**ev_cfg["llm"], **llm, "max_items_per_run": len(it)}}
+            lf, st = EF.llm_flags(it, c, post, token=token)
+            ctx[f"lf:{llm['model']}"] = lf
+            rf = EF.rule_flags(it, pd.DataFrame(), pd.DataFrame(), ev_cfg)
+            both = rf.merge(lf, on="item_id", suffixes=("_rule", "_llm"))
+            return {"ok": st["valid"] > 0, **st, "seconds_per_item": round(st["seconds"] / max(st["asked"], 1), 2),
+                    "rule_flags": len(rf), "both_labelled": len(both),
+                    "llm_direction_counts": lf["direction"].value_counts().to_dict(),
+                    "same_category_as_rule": float((both["category_rule"] == both["category_llm"]).mean()) if len(both) else None,
+                    "same_direction_as_rule": float((both["direction_rule"] == both["direction_llm"]).mean()) if len(both) else None,
+                    "examples": lf.head(10)[["symbol", "text", "category", "direction", "confidence", "proposal"]]
+                    .to_dict("records")}
+        return f
 
     rec("llm", "github_models", github_models)
-    rec("llm", "local_llama_cpp", local_llm)
+    rec("llm", "github_models_labels", label({"base_url": "https://models.github.ai/inference",
+                                              "model": "openai/gpt-4o-mini", "min_interval_s": 4.5},
+                                             os.environ.get("GITHUB_TOKEN", "")))
+    rec("llm", "local_llama_cpp_labels", label({"base_url": "http://127.0.0.1:8080/v1",
+                                                "model": "qwen2.5-1.5b-instruct-q4_k_m", "min_interval_s": 0.0}, ""))
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "probe.json").write_text(json.dumps(res, indent=1, default=str))
     return res

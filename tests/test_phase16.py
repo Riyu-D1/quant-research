@@ -13,6 +13,7 @@ dump (check -> dev -> refuses a second run -> report).
 from __future__ import annotations
 
 import json
+import json as json_mod
 import sys
 from pathlib import Path
 
@@ -92,10 +93,10 @@ def test_llm_output_cannot_set_ticker_url_time_or_size():
                "DDD": json.dumps({"category": "crypto", "direction": -1, "confidence": 0.5, "proposal": "trim"})}
     calls = []
 
-    def post(url, json=None, timeout=None):
+    def post(url, json=None, timeout=None, headers=None):
         calls.append(json)
         return _Resp(answers[json["messages"][1]["content"].split("\n")[0].split(": ")[1]])
-    f, st = EF.llm_flags(news, EV, post)
+    f, st = EF.llm_flags(news, EV, post, token="secret", sleep=lambda s: None)
     assert st == {"asked": 4, "valid": 2, "failed": 0, "seconds": st["seconds"]}
     a = f.set_index("symbol")
     assert set(a.index) == {"AAA", "BBB"}
@@ -104,6 +105,29 @@ def test_llm_output_cannot_set_ticker_url_time_or_size():
     assert a.loc["BBB", "proposal"] == "none"                         # a positive flag never proposes
     assert set(f.columns) == set(EF.FLAG_COLS)                          # nothing else gets through
     assert calls[0]["response_format"]["json_schema"]["schema"]["properties"]["direction"]["enum"] == [-1, 0, 1]
+    assert "secret" not in f.to_json()                                   # the token goes in a header only
+
+
+def test_live_llm_labels_stay_inside_the_daily_budget(tmp_path, world, monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    ctx = _two_days(tmp_path, world, mode="shadow")
+    ctx.cfg["events"]["llm"].update({"enabled": True, "max_requests_per_day": 3, "min_interval_s": 0.0})
+    seen = []
+
+    def post(url, json=None, timeout=None, headers=None):
+        seen.append(headers)
+        return _Resp(json_mod.dumps({"category": "legal", "direction": -1, "confidence": 0.7, "proposal": "veto"}))
+    ctx.llm_post = post
+    syms = MB.universe(ctx.cfg)[:5]
+    for i, now in enumerate(("2026-12-01T15:00:00Z", "2026-12-01T16:00:00Z")):
+        ctx.store.append("alpaca_news", pd.DataFrame([{"id": f"{i}{s}", "created_at": now, "headline": f"{s} sued",
+                                                       "symbols": s, "url": "u", "source": "b"} for s in syms]),
+                         ["id"], pd.Timestamp(now))
+        ctx.now = pd.Timestamp(now) + pd.Timedelta(minutes=5)
+        MB.run_monitor(ctx)
+    assert len(seen) == 3 and seen[0] == {"Authorization": "Bearer tok"}  # 3 a day, across runs
+    f = ctx.memory.get("flags")
+    assert (f["extractor"] == "llm:openai/gpt-4o-mini").sum() == 3 and (f["extractor"] == "rule").sum() == 10
 
 
 # ---------------------------------------------------------------------------
@@ -358,7 +382,6 @@ def test_probe_records_every_source_without_crashing(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     cfg = MB.load_cfg()
-    cfg["events"]["llm"]["base_url"] = "http://127.0.0.1:9/v1"           # nothing listens there
 
     class Gone:
         ok, status_code, text = False, 410, '{"error": "GitHub Models has been retired"}'
@@ -368,7 +391,8 @@ def test_probe_records_every_source_without_crashing(tmp_path, monkeypatch):
     assert "skipped" in res["sources"]["alpaca_news"]
     assert res["llm"]["github_models"] == {"ok": False, "status": 410, "body": Gone.text,
                                            "seconds": res["llm"]["github_models"]["seconds"]}
-    assert res["llm"]["local_llama_cpp"]["ok"] is False
+    assert res["llm"]["local_llama_cpp_labels"] == {"ok": False, "note": "no news to label",
+                                                    "seconds": res["llm"]["local_llama_cpp_labels"]["seconds"]}
 
 
 # ---------------------------------------------------------------------------

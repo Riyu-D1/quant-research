@@ -28,4 +28,15 @@ _Results are filled in below once the runs are done._
 
 ## Amendments
 
-None.
+- **2026-12-03, after the first probe, before anything was scored.**
+  `configs/meta_events.yaml` `llm:` now points at GitHub Models
+  (gpt-4o-mini through the workflow `GITHUB_TOKEN`), with a daily request
+  budget and pacing. It was the local Qwen2.5-1.5B. New sha256
+  `f44d8a6e1e790fdcb7209b869bb41eb6f6051216540d51c0bf0b354ff2fb36a8`.
+  - **Why.** The probe (run 47196439740) found GitHub Models still
+    answering from the runner, even though its docs page says it was
+    retired. The 1.5B local model called 20 of 20 labelled headlines
+    "bad news, trim" (one example: a B-52 arriving at Boeing for an
+    upgrade).
+  - **No effect on the test.** The backtest does not read `llm:` (the LLM
+    is not backtested), and `mode` stays `"off"`.

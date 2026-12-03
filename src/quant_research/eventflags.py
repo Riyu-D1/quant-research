@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 
 import numpy as np
 import pandas as pd
@@ -147,9 +148,10 @@ def rule_flags(news: pd.DataFrame, filings: pd.DataFrame, insider: pd.DataFrame,
 def llm_schema(cats: list[str]) -> dict:
     return {"type": "object", "additionalProperties": False,
             "required": ["category", "direction", "confidence", "proposal"],
-            "properties": {"category": {"enum": cats + ["other"]}, "direction": {"enum": [-1, 0, 1]},
-                           "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-                           "proposal": {"enum": ["none", "veto", "trim"]}}}
+            "properties": {"category": {"type": "string", "enum": cats + ["other"]},
+                           "direction": {"type": "integer", "enum": [-1, 0, 1]},
+                           "confidence": {"type": "number"},
+                           "proposal": {"type": "string", "enum": ["none", "veto", "trim"]}}}
 
 
 def llm_prompt(sym: str, text: str, cats: list[str]) -> list[dict]:
@@ -178,21 +180,29 @@ def validate(raw: str, cats: list[str]) -> dict | None:
             "proposal": pr if dr < 0 else "none"}
 
 
-def llm_flags(news: pd.DataFrame, cfg: dict, post=requests.post) -> tuple[pd.DataFrame, dict]:
-    """Label up to llm.max_items_per_run news rows (newest first) through
-    the chat endpoint. Returns (flags, stats: asked / valid / failed / s)."""
+def llm_flags(news: pd.DataFrame, cfg: dict, post=requests.post, limit: int | None = None,
+              first: set[str] | None = None, token: str = "", sleep=time.sleep) -> tuple[pd.DataFrame, dict]:
+    """Label up to `limit` (default llm.max_items_per_run) news rows through
+    the chat endpoint — symbols in `first` (the held names) first, then
+    newest first — one request every llm.min_interval_s. Returns (flags,
+    stats: asked / valid / failed / seconds)."""
     c, cats = cfg["llm"], cfg["categories"]
     ext = f"llm:{c['model']}"
-    todo = news.sort_values("available_at", ascending=False).head(c["max_items_per_run"])
+    n = c["max_items_per_run"] if limit is None else min(limit, c["max_items_per_run"])
+    todo = news.assign(_later=~news["symbol"].isin(first or set())) \
+        .sort_values(["_later", "available_at"], ascending=[True, False]).head(max(n, 0))
+    hdr = {"Authorization": f"Bearer {token}"} if token else {}
     rows, st, t0 = [], {"asked": 0, "valid": 0, "failed": 0}, pd.Timestamp.now()
     for r in todo.itertuples():
+        if st["asked"]:
+            sleep(c.get("min_interval_s", 0.0))
         st["asked"] += 1
         try:
-            resp = post(f"{c['base_url']}/chat/completions", timeout=c["timeout_s"], json={
+            resp = post(f"{c['base_url']}/chat/completions", timeout=c["timeout_s"], headers=hdr, json={
                 "model": c["model"], "temperature": 0, "max_tokens": 80,
                 "messages": llm_prompt(r.symbol, r.text, cats),
                 "response_format": {"type": "json_schema",
-                                    "json_schema": {"name": "flag", "schema": llm_schema(cats)}}})
+                                    "json_schema": {"name": "flag", "strict": True, "schema": llm_schema(cats)}}})
             resp.raise_for_status()
             v = validate(resp.json()["choices"][0]["message"]["content"], cats)
         except (requests.RequestException, KeyError, IndexError, ValueError):

@@ -783,7 +783,12 @@ def ingest_events(ctx: Ctx, st: dict) -> dict:
     out = {"news": len(news), "filings": len(filings), "form4": int(insider["item_id"].nunique()),
            "rule_flags": ctx.memory.add("flags", EF.rule_flags(news, filings, insider, ev), now)}
     if ev["llm"]["enabled"] and len(news):
-        lf, out["llm"] = EF.llm_flags(news, ev, ctx.llm_post)
+        day = f"{et(now):%Y-%m-%d}"
+        used = es.get("llm_used", {}).get(day, 0)
+        held = {x for b in st.get("books", {}).values() for x in b["held"]}
+        lf, out["llm"] = EF.llm_flags(news, ev, ctx.llm_post, limit=ev["llm"]["max_requests_per_day"] - used,
+                                      first=held, token=os.environ.get(ev["llm"]["token_env"] or "-", ""))
+        es["llm_used"] = {day: used + out["llm"]["asked"]}
         out["llm_flags"] = ctx.memory.add("flags", lf, now)
     es["cursor"] = f"{now:%Y-%m-%dT%H:%M:%SZ}"
     return out
