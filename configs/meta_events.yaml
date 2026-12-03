@@ -1,0 +1,112 @@
+# Phase 16 — event flags and the event-aware intraday monitor of the META
+# paper bot (docs/PHASE16_EVENT_MONITOR.md has the plain-English story).
+# PREDECLARED: committed before the phase-16 backtest; its sha256 is in the
+# doc. The phase-16 backtest (scripts/phase16_us.py) reads the extractor,
+# outcome, trust and policy rules below, so live and backtest run one rule.
+#
+# The brain:
+#   * the numeric algorithm (configs/meta_bot.yaml) does all the trading;
+#   * items (8-K filings, Form 4 insider trades, press releases, Alpaca
+#     news) become small structured FLAGS: ticker, category, direction,
+#     confidence, the URL and the exact time the item became available;
+#   * memory (results/meta/memory/, on the meta-state branch) keeps every
+#     flag, every action and each flag's realised forward return vs SPY
+#     after 1h, 1d and 5d, after costs;
+#   * TRUST per flag category comes only from those realised, after-cost
+#     returns. A category without a proven edge has trust 0 and does
+#     nothing. Flags can only ever trim or veto a held stock, never buy.
+#
+# mode: off     nothing new runs (no news pull, no flags, no LLM); the
+#               phase-15 bot behaves exactly as before. THE DEFAULT.
+#       shadow  pull items, write flags, track forward returns and trust;
+#               never trades.
+#       act     shadow + the monitor applies trusted negative flags to held
+#               stocks (trim / veto) inside the hard limits below.
+mode: "off"
+
+# Free sources only. SEC 8-K / Form 4 and PR Newswire rows come from the
+# phase-15 web collection (data/web). Alpaca news uses the market-data keys
+# the META tick already has (no extra secret).
+sources:
+  alpaca_news: {url: "https://data.alpaca.markets/v1beta1/news", lookback_hours: 26, page_limit: 50,
+                max_pages: 40}
+
+# Which extractor's flags the policy acts on. The other one is shadow only
+# (logged and scored, never acted on), which is the LLM-on vs LLM-off test.
+extractor: rule                  # rule | llm
+
+# Optional LLM labeller of news headlines (8-K items and Form 4 codes are
+# structured; the rules read them exactly). Off by default; the bot trades
+# the same without it. Route (phase-16 probe, results/phase16/probe.json):
+# GitHub Models is retired — its endpoint answers every request, with or
+# without a token, with a plain-text "OK" (no completion) — so the free route
+# is an open model on the Actions runner itself: scripts/llm_server.sh
+# starts llama.cpp with Qwen2.5-7B-Instruct (Apache-2.0, pinned, sha256-
+# checked) on CPU. It is slow (seconds per headline), so each run labels a
+# few items, held names first; every failure is a logged skip.
+llm:
+  enabled: false
+  base_url: "http://127.0.0.1:8080/v1"
+  model: qwen2.5-7b-instruct-q4_k_m
+  token_env: ""                    # a hosted route would name its token variable here
+  max_items_per_run: 8
+  max_requests_per_day: 150
+  min_interval_s: 0.0
+  timeout_s: 120
+
+# Flag categories (fixed taxonomy; trust is learned per category and
+# extractor). Rule extractor: news headlines by keyword (first match wins,
+# in this order), direction from the phase-15 finance word list (analyst
+# up/downgrades and distress words override); 8-K items via ITEM_SIGN /
+# item_category below; Form 4: open-market buys -> insider_buy, open-market
+# sales >= insider_sell_usd by an officer or director -> insider_sell.
+categories: [distress, legal, analyst, guidance, earnings, deal, management, capital, product,
+             insider_buy, insider_sell]
+rule:
+  insider_sell_usd: 1000000
+  trim_confidence: 0.5           # a negative flag with confidence >= this proposes a trim, else a veto
+item_category: {"1.01": deal, "1.02": deal, "1.03": distress, "1.05": legal, "2.01": deal,
+                "2.02": earnings, "2.04": distress, "2.05": distress, "2.06": distress,
+                "3.01": distress, "3.03": capital, "4.01": legal, "4.02": distress,
+                "5.02": management}
+
+# Forward returns of every flag vs SPY, after costs. Entry = the first
+# official open after the flag became available (1h: the first monitor
+# price after it, then the first one >= 60 minutes later, same session).
+# gain = direction x (r_stock - r_SPY) - cost, cost = a round trip in the
+# stock and in SPY at the liquidity-bucket rates (configs/meta_bot.yaml
+# costs). Direction-0 flags are logged but never scored or acted on.
+outcomes: {horizons: [1h, 1d, 5d]}
+
+# Trust per (extractor, category), from NEGATIVE flags only (the side that
+# can act): weekly mean gains (week of the exit day), discounted with a
+# 52-week half-life; t = discounted mean / its standard error;
+# trust = clip((t - t_min) / (t_full - t_min), 0, 1), and 0 before
+# min_weeks weeks. So trust stays 0 until acting on the category has beaten
+# doing nothing after costs at t > 2, and reaches 1 at t = 3. Live starts
+# cold: no backtest warm start.
+trust: {horizon: 5d, halflife_weeks: 52, min_weeks: 26, t_min: 2.0, t_full: 3.0}
+
+# What code does with a negative flag on a held stock (the LLM, like the
+# rules, only proposes; nothing here can buy):
+#   trust 0                         -> nothing (logged as untrusted)
+#   proposal trim and max_trim_frac x trust >= min_trim_frac
+#                                   -> sell that fraction of the name in
+#                                      every expert sub-book; proceeds go to
+#                                      the SPY core (shadow), and the real
+#                                      account follows at the next open via
+#                                      the normal net-weight rebalance
+#   otherwise                       -> veto: no buy-back above the current
+#                                      weight for cooloff_sessions
+# A flag older than max_age_hours is never acted on (72h: Friday-evening news
+# is still acted on at Monday's first in-session tick).
+policy: {max_age_hours: 72, max_trim_frac: 0.5, min_trim_frac: 0.05, cooloff_sessions: 10}
+
+# Hard limits, plain code (quant_research.eventflags.limit), on top of the
+# phase-15 rules (stop -30% from cost, max 20% a name inside every expert,
+# long only, cash account, no shorting, no leverage, no CFDs or derivatives
+# — Alpaca US stocks/ETFs only). Event trims never exceed the held quantity.
+hard_limits:
+  max_daily_turnover: 0.05       # event-driven sells a day, as a fraction of META equity
+  max_name_weight: 0.10          # a stock above this net META weight is trimmed to it (act mode)
+  # actions a day are shared with the phase-15 monitor: monitor.max_actions_per_day

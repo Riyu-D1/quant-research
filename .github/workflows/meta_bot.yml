@@ -55,7 +55,9 @@ on:
       - scripts/paper_trade.py
       - src/quant_research/**
       - configs/meta_bot.yaml
+      - configs/meta_events.yaml
       - tests/test_meta_bot.py
+      - tests/test_phase16.py
       - tests/fixtures/meta/**
       - .github/workflows/meta_bot.yml
 
@@ -87,7 +89,7 @@ jobs:
           uv sync --frozen --no-install-package torch --no-install-package xgboost
           --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
       - name: META tests (synthetic, offline) + the paper-bot tests it must not change
-        run: uv run --no-sync python -m pytest tests/test_meta_bot.py tests/test_paper_trade.py tests/test_workflows.py -q
+        run: uv run --no-sync python -m pytest tests/test_meta_bot.py tests/test_phase16.py tests/test_paper_trade.py tests/test_workflows.py -q
       - name: dry-run ticks (fake market, broker, journal) + scorecard
         run: |
           for t in 2026-11-27T22:30:00Z 2026-11-30T15:30:00Z 2026-11-30T22:30:00Z 2026-12-01T22:30:00Z; do
@@ -168,6 +170,18 @@ jobs:
           git checkout origin/meta-state -- data/web 2>/dev/null || echo "note: no data/web on the state branch yet — collect rebuilds it"
           test -f results/meta/state.json
           echo "restored META state: $(find results/meta -type f | wc -l | tr -d ' ') ledger files, $(find data/web -type f 2>/dev/null | wc -l | tr -d ' ') web files"
+      - name: Event-flag LLM switch (configs/meta_events.yaml)
+        id: llm
+        run: |
+          echo "on=$(uv run --no-sync python -c "import yaml; c = yaml.safe_load(open('configs/meta_events.yaml')); print(int(c['mode'] != 'off' and c['llm']['enabled'] and c['llm']['base_url'].startswith('http://127.0.0.1')))")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        if: steps.llm.outputs.on == '1'
+        with:
+          path: ~/.cache/qr-llm
+          key: qr-llm-b12287-qwen7b-bb5d59e0
+      - name: Local LLM for event flags (only when configured; the bot trades the same without it)
+        if: steps.llm.outputs.on == '1'
+        run: scripts/llm_server.sh || echo "::warning::local LLM unavailable — rule flags only this run"
       - name: META ${{ env.CMD }}
         run: uv run --no-sync python scripts/meta_bot.py "$CMD"
       - name: Scorecard
