@@ -1,0 +1,104 @@
+{
+ "stage": "phase16_check",
+ "git_sha": "0c003a4",
+ "spec_sha256": "c5ff358144b34c34a1b15975fb4bbb841452b07cfdf5521659b6af0c1c98df46",
+ "events_sha256": "87013512fa5861476edc847c52e1c52d5a3e4f2abb32a25b62220515122ebde7",
+ "coverage": {
+  "items": {
+   "news": 693898,
+   "filings": 67856,
+   "insider": 619285
+  },
+  "item_span": {
+   "news": [
+    "2017-02-15T16:13:23Z",
+    "2026-11-09T23:45:50Z"
+   ],
+   "filings": [
+    "2016-12-01T11:59:52Z",
+    "2026-11-23T20:31:18Z"
+   ],
+   "insider": [
+    "2016-12-01T04:59:00Z",
+    "2026-10-01T03:59:00Z"
+   ]
+  },
+  "flags": 369726,
+  "flags_by_category_direction": {
+   "analyst -1": 12823,
+   "analyst +0": 29727,
+   "analyst +1": 86502,
+   "capital -1": 582,
+   "capital +0": 4384,
+   "capital +1": 6525,
+   "deal -1": 1270,
+   "deal +0": 11026,
+   "deal +1": 7144,
+   "distress -1": 1394,
+   "earnings -1": 4804,
+   "earnings +0": 66303,
+   "earnings +1": 17243,
+   "guidance -1": 1381,
+   "guidance +0": 13928,
+   "guidance +1": 5788,
+   "insider_buy +1": 6784,
+   "insider_sell -1": 32230,
+   "legal -1": 4671,
+   "legal +0": 4818,
+   "legal +1": 674,
+   "management -1": 13404,
+   "management +0": 12866,
+   "management +1": 1812,
+   "product -1": 807,
+   "product +0": 12704,
+   "product +1": 8132
+  },
+  "flags_by_source_year": {
+   "form4 2016": 293,
+   "form4 2017": 4174,
+   "form4 2018": 3907,
+   "form4 2019": 3897,
+   "form4 2020": 4276,
+   "form4 2021": 4945,
+   "form4 2022": 3224,
+   "form4 2023": 3362,
+   "form4 2024": 3862,
+   "form4 2025": 3790,
+   "form4 2026": 3284,
+   "news 2017": 2,
+   "news 2019": 1,
+   "news 2020": 10391,
+   "news 2021": 37421,
+   "news 2022": 42830,
+   "news 2023": 47066,
+   "news 2024": 48672,
+   "news 2025": 49986,
+   "news 2026": 53759,
+   "sec_8k 2016": 227,
+   "sec_8k 2017": 4077,
+   "sec_8k 2018": 4127,
+   "sec_8k 2019": 4111,
+   "sec_8k 2020": 4354,
+   "sec_8k 2021": 4192,
+   "sec_8k 2022": 3915,
+   "sec_8k 2023": 3882,
+   "sec_8k 2024": 3894,
+   "sec_8k 2025": 4036,
+   "sec_8k 2026": 3769
+  },
+  "targets": {
+   "QV50p": {
+    "days": 2739,
+    "mean_names": 20.0
+   },
+   "B50p": {
+    "days": 2739,
+    "mean_names": 5.447973713033954
+   },
+   "STR_LT": {
+    "days": 2739,
+    "mean_names": 18.049653158086894
+   }
+  }
+ }
+}
