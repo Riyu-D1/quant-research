@@ -73,7 +73,73 @@ def read(p: Path) -> pd.DataFrame:
     return pd.read_csv(p) if p.exists() and p.stat().st_size else pd.DataFrame()
 
 
-def build(state: Path, out: Path, replay_dir: Path) -> Path:
+def events_section(state: Path, p16: Path) -> list[str]:
+    """Event flags (configs/meta_events.yaml): what was seen, what was acted
+    on, the forward-return scoreboard, rule vs LLM, and the backtest."""
+    mem = state / "memory"
+    fl, act, oc = read(mem / "flags.csv"), read(mem / "actions.csv"), read(mem / "outcomes.csv")
+    trust = read(state / "event_trust.csv")
+    parts = ["<h2>Event flags (filings, insider trades, news)</h2>",
+             "<p class=warn>UNVALIDATED. Flags can only trim or veto a stock the bot already holds — never buy. "
+             "A kind of flag earns trust only from its own realised, after-cost record (t &gt; 2 vs doing "
+             "nothing); until then it changes nothing.</p>"]
+    if fl.empty:
+        parts.append("<p>Event flags are <b>off</b> (configs/meta_events.yaml <code>mode: off</code>) or have "
+                     "seen nothing yet.</p>")
+    else:
+        fl = fl.drop_duplicates("flag_id", keep="last")
+        fl["day"] = pd.to_datetime(fl["available_at"], utc=True).dt.strftime("%Y-%m-%d")
+        recent = fl[fl["day"] >= sorted(fl["day"].unique())[-min(5, fl["day"].nunique())]]
+        parts += ["<h3>Flags seen (last 5 days)</h3>",
+                  table(recent.groupby(["extractor", "source", "category"]).size().rename("flags").reset_index())]
+        if not act.empty:
+            a = act.drop_duplicates("flag_id", keep="last")
+            done = a[a["applied"].astype(str) == "True"]
+            parts += [f"<h3>Acted on</h3><p>{len(done)} of {len(a)} decided flags were applied "
+                      f"({(a['action'] == 'none').sum()} untrusted or not negative).</p>",
+                      table(done.tail(20).iloc[::-1][["time", "symbol", "category", "action", "frac", "trust", "reason"]],
+                            {"frac": "{:.0%}", "trust": "{:.2f}"})]
+        if not oc.empty:
+            o = oc.drop_duplicates(["flag_id", "horizon"], keep="last").merge(
+                fl[["flag_id", "extractor", "category", "direction"]], on="flag_id")
+            o["gain"] = pd.to_numeric(o["gain"])
+            o["side"] = np.where(o["direction"].astype(int) < 0, "negative", "positive")
+            sb = o.pivot_table(index=["extractor", "category", "side"], columns="horizon", values="gain",
+                               aggfunc=["count", "mean"])
+            sb.columns = [f"{a_} {h}" for a_, h in sb.columns]
+            sb = sb.reset_index()
+            if not trust.empty:
+                sb = sb.merge(trust[["extractor", "category", "t", "trust"]].assign(side="negative"),
+                              on=["extractor", "category", "side"], how="left")
+            parts += ["<h3>Scoreboard: what acting would have earned, after costs, vs SPY</h3>",
+                      "<p>gain = direction × (stock − SPY) − a round-trip cost; for a negative flag that is what "
+                      "trimming into SPY at the next open would have earned. Trust uses negative flags, 5 days.</p>",
+                      table(sb, {c: "{:+.2%}" for c in sb.columns if c.startswith("mean")}
+                            | {"t": "{:+.2f}", "trust": "{:.2f}"})]
+            llm = sorted(x for x in fl["extractor"].unique() if x.startswith("llm"))
+            if llm:
+                both = fl[fl["extractor"] == "rule"].merge(fl[fl["extractor"] == llm[0]], on="item_id",
+                                                           suffixes=("_rule", "_llm"))
+                five = o[(o["horizon"] == "5d") & (o["side"] == "negative")].groupby("extractor")["gain"]
+                cmp_ = pd.DataFrame({"negative flags scored (5d)": five.count(), "mean gain if acted": five.mean()})
+                parts += ["<h3>LLM on vs LLM off (shadow comparison)</h3>",
+                          f"<p>Items labelled by both: {len(both)}; same category {(both['category_rule'] == both['category_llm']).mean():.0%}, "
+                          f"same direction {(both['direction_rule'].astype(int) == both['direction_llm'].astype(int)).mean():.0%}. "
+                          "Only the acting extractor (configs/meta_events.yaml <code>extractor</code>) can trade.</p>"
+                          if len(both) else "<p>No item labelled by both extractors yet.</p>",
+                          table(cmp_.reset_index(), {"mean gain if acted": "{:+.2%}"})]
+    dev = p16 / "dev.json"
+    if dev.exists():
+        d = json.loads(dev.read_text())
+        parts += ["<h3>The phase-16 backtest (run once, 2021-2026)</h3>",
+                  table(pd.DataFrame([{"book": k, "CAGR": v["ar"], "Sharpe": v["sharpe"], "max drawdown": v["mdd"]}
+                                      for k, v in d["window_metrics"].items()]),
+                        {"CAGR": "{:+.1%}", "Sharpe": "{:.2f}", "max drawdown": "{:+.1%}"}),
+                  f"<p>{html.escape(d.get('verdict', ''))}</p>"]
+    return parts
+
+
+def build(state: Path, out: Path, replay_dir: Path, p16: Path = REPO / "results" / "phase16") -> Path:
     md = read(state / "meta_daily.csv")
     wide = read(state / "expert_returns_wide.csv")
     pos = read(state / "positions.csv")
@@ -201,6 +267,7 @@ def build(state: Path, out: Path, replay_dir: Path) -> Path:
     if not mon.empty:
         parts += ["<h2>Intraday watch (gap-downs, halts, filings, stops)</h2>",
                   table(mon.tail(25).iloc[::-1][["time", "sym", "rule", "action", "reason"]])]
+    parts += events_section(state, p16)
     rp = replay_dir / "replay.json"
     if rp.exists():
         r = json.loads(rp.read_text())

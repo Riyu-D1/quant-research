@@ -53,6 +53,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 import paper_trade as PT
 
 from quant_research import alpaca_bot as AB
+from quant_research import eventflags as EF
 from quant_research import experts as EX
 from quant_research import live as LV
 from quant_research import meta as MT
@@ -64,6 +65,7 @@ from quant_research import pit
 from quant_research import webdata as W
 
 CFG_PATH = REPO / "configs" / "meta_bot.yaml"
+EVENTS_PATH = REPO / "configs" / "meta_events.yaml"
 STATE_DIR = REPO / "results" / "meta"
 WEB_DIR = REPO / "data" / "web"
 P15 = REPO / "results" / "phase15"
@@ -80,6 +82,9 @@ def load_cfg(path: Path = CFG_PATH) -> dict:
     cfg = yaml.safe_load(raw)
     cfg["_sha256"] = hashlib.sha256(raw).hexdigest()
     assert cfg["validated"] is False and cfg["live_trading"] is False, "META is paper only"
+    ev = EVENTS_PATH.read_bytes()
+    cfg["events"] = {**yaml.safe_load(ev), "_sha256": hashlib.sha256(ev).hexdigest()}
+    assert cfg["events"]["mode"] in ("off", "shadow", "act"), "configs/meta_events.yaml mode: off | shadow | act"
     return cfg
 
 
@@ -546,6 +551,8 @@ class Ctx:
     def __init__(self, cfg, ledger, store, bars, quotes, broker, journal, now, state_dir):
         self.cfg, self.ledger, self.store, self.bars, self.quotes = cfg, ledger, store, bars, quotes
         self.broker, self.journal, self.now, self.state_dir = broker, journal, now, state_dir
+        self.memory = EF.Memory(W.Store(ledger.root / "memory"))
+        self.llm_post = requests.post
         self.paper_cfgs = {e["name"]: yaml.safe_load((REPO / e["config"]).read_text())
                            for e in cfg["experts"] if e["kind"] == "paper_book"}
 
@@ -663,6 +670,9 @@ def run_daily(ctx: Ctx) -> dict:
     adv = advance(ctx, st, mkt)
     rec = {"now": str(now), "config_sha256": cfg["_sha256"], "closed_through": f"{C:%Y-%m-%d}",
            "fills": len(adv["fills"]), "marked": sorted({m["date"] for m in adv["marks"]})}
+    if events_on(cfg):
+        rec["event_flags"] = {"mode": cfg["events"]["mode"], "config_sha256": cfg["events"]["_sha256"],
+                              **ingest_events(ctx, st), **event_outcomes(ctx, st, mkt, C)}
 
     # -- the meta book over every realised day (deterministic recomputation) --
     R, _ = ledger.returns()
@@ -716,6 +726,8 @@ def run_daily(ctx: Ctx) -> dict:
     rec["meta_equity"] = round(eq, 2)
     journal_daily(ctx, st, C, adv, res, eq)
     sync_account(ctx)
+    if events_on(cfg):
+        st["events"]["rows"] = ctx.memory.counts()
     ledger.save(st)
     ledger.add("runs", [{"kind": "daily", **{k: json.dumps(v, default=str) if isinstance(v, (dict, list)) else v
                                            for k, v in rec.items()}}])
@@ -747,7 +759,160 @@ def journal_daily(ctx: Ctx, st: dict, C: pd.Timestamp, adv: dict, res: dict, eq:
 
 
 # ---------------------------------------------------------------------------
+# event flags (configs/meta_events.yaml). Nothing here runs while mode is off.
+
+
+def events_on(cfg: dict) -> bool:
+    return cfg["events"]["mode"] != "off"
+
+
+def acting_extractor(ev: dict) -> str:
+    return f"llm:{ev['llm']['model']}" if ev["extractor"] == "llm" else "rule"
+
+
+def ingest_events(ctx: Ctx, st: dict) -> dict:
+    """Items first seen since the last run -> flags in memory (the rule
+    extractor always; the LLM labeller as well when llm.enabled). First
+    checks that memory still holds every row the state recorded."""
+    ev, now = ctx.cfg["events"], pd.Timestamp(ctx.now).tz_convert("UTC")
+    es = st.setdefault("events", {})
+    ctx.memory.verify(es.get("rows", {}))
+    since = pd.Timestamp(es["cursor"]) if es.get("cursor") else \
+        now - pd.Timedelta(hours=ev["sources"]["alpaca_news"]["lookback_hours"])
+    news, filings, insider = EF.live_items(ctx.store, since, now, set(universe(ctx.cfg)))
+    out = {"news": len(news), "filings": len(filings), "form4": int(insider["item_id"].nunique()),
+           "rule_flags": ctx.memory.add("flags", EF.rule_flags(news, filings, insider, ev), now)}
+    if ev["llm"]["enabled"] and len(news):
+        lf, out["llm"] = EF.llm_flags(news, ev, ctx.llm_post)
+        out["llm_flags"] = ctx.memory.add("flags", lf, now)
+    es["cursor"] = f"{now:%Y-%m-%dT%H:%M:%SZ}"
+    return out
+
+
+def event_outcomes(ctx: Ctx, st: dict, mkt: EX.Market, C: pd.Timestamp) -> dict:
+    """1d / 5d outcomes of every flag whose exit open is in the bars, then
+    trust per (extractor, category) from completed weeks."""
+    ev = ctx.cfg["events"]
+    fl = ctx.memory.get("flags")
+    hz = {h: int(h[:-1]) for h in ev["outcomes"]["horizons"] if h.endswith("d")}
+    n = 0
+    if len(fl):
+        cost = EF.cost_panel(mkt.close, mkt.volume, ctx.cfg["costs"]["flat_bps"])
+        n = ctx.memory.add("outcomes", EF.forward(fl, mkt.open, cost, ctx.cfg["core_symbol"], hz, last=C), ctx.now)
+    tr = EF.trust_now(ctx.memory, ev, ctx.now)
+    st["events"]["trust"] = tr.round(6).to_dict("records")
+    ctx.ledger.write("event_trust", tr.set_index(["extractor", "category"]))
+    return {"new_outcomes": n, "trusted": int((tr["trust"] > 0).sum())}
+
+
+def event_marks(ctx: Ctx, D: pd.Timestamp, cost: dict) -> int:
+    """1h outcomes from monitor prices: a same-session flag is marked at the
+    first tick after it is available and scored at the first tick at least
+    60 minutes later, inside that session. Returns the outcomes written."""
+    if ctx.quotes is None:
+        return 0
+    now, core, mem = pd.Timestamp(ctx.now).tz_convert("UTC"), ctx.cfg["core_symbol"], ctx.memory
+    t0 = pd.Timestamp(f"{D:%Y-%m-%d} 09:30").tz_localize(ET).tz_convert("UTC")
+    fl, mk, oc = mem.get("flags"), mem.get("marks"), mem.get("outcomes")
+    if fl.empty:
+        return 0
+    fl = fl[fl["direction"].astype(int) != 0]
+    av = pd.to_datetime(fl["available_at"], utc=True)
+    new = fl[(av >= t0) & (av <= now) & ~fl["flag_id"].isin(set(mk.get("flag_id", [])))]
+    done = set(oc.loc[oc["horizon"] == "1h", "flag_id"]) if len(oc) else set()
+    if len(mk):
+        tm = pd.to_datetime(mk["t0"], utc=True)
+        due = mk[(tm >= t0) & (tm <= now - pd.Timedelta(minutes=60)) & ~mk["flag_id"].isin(done)]
+        due = due.merge(fl[["flag_id", "symbol", "direction"]], on="flag_id")
+    else:
+        due = pd.DataFrame(columns=["flag_id", "symbol", "direction", "p0", "s0"])
+    if new.empty and due.empty:
+        return 0
+    q = ctx.quotes(sorted(set(new["symbol"]) | set(due["symbol"]) | {core}))
+    if core not in q:
+        return 0
+    s1 = q[core]["last"]
+    mem.add("marks", pd.DataFrame([{"flag_id": r.flag_id, "t0": f"{now:%Y-%m-%dT%H:%M:%SZ}", "p0": q[r.symbol]["last"],
+                                    "s0": s1} for r in new.itertuples() if r.symbol in q],
+                                  columns=["flag_id", "t0", "p0", "s0"]), now)
+    flat = ctx.cfg["costs"]["flat_bps"] / 1e4
+    rows = []
+    for r in due.itertuples():
+        if r.symbol not in q:
+            continue
+        rs, rc = q[r.symbol]["last"] / float(r.p0) - 1, s1 / float(r.s0) - 1
+        c = 2 * (cost.get(r.symbol, flat) + cost.get(core, flat))
+        rows.append({"flag_id": r.flag_id, "horizon": "1h", "entry": r.t0, "exit": f"{now:%Y-%m-%dT%H:%M:%SZ}",
+                     "r_sym": rs, "r_spy": rc, "excess": rs - rc, "cost": c, "gain": int(r.direction) * (rs - rc) - c})
+    return mem.add("outcomes", pd.DataFrame(rows), now)
+
+
+def event_acts(ctx: Ctx, st: dict, pos: pd.DataFrame, D: pd.Timestamp, taken: list[dict],
+               n_act: int, done: set) -> tuple[list[dict], list[dict]]:
+    """act mode: negative flags of the acting extractor on held stocks ->
+    trims (to the SPY core) and vetoes (cool-off), plus the net name-weight
+    cap; the hard limits decide what is kept. Every flag is decided once
+    (memory `actions`). Returns (trims for the monitor's sell path, notes)."""
+    cfg, ev, now = ctx.cfg, ctx.cfg["events"], pd.Timestamp(ctx.now).tz_convert("UTC")
+    protected = set(cfg["etf_universe"]) | {cfg["cash_symbol"]} | set(cfg["monitor"]["exempt"])
+    w = {s: float(x) for s, x in pos["weight"].items() if s not in protected and np.isfinite(x) and x > 0}
+    busy = {a["sym"] for a in taken if a["action"] != "flag"}
+    trust = {(t["extractor"], t["category"]): float(t["trust"]) for t in st["events"].get("trust", [])}
+    fl, seen = ctx.memory.get("flags"), set(ctx.memory.get("actions").get("flag_id", []))
+    if len(fl):
+        av = pd.to_datetime(fl["available_at"], utc=True)
+        fl = fl[(fl["extractor"] == acting_extractor(ev)) & fl["symbol"].isin(w) & (av <= now)
+                & (av > now - pd.Timedelta(hours=ev["policy"]["max_age_hours"])) & ~fl["flag_id"].isin(seen)]
+    decisions, trims, notes = [], {}, []
+    cool = st.setdefault("cooloff", {})
+    until = f"{D + pd.offsets.BDay(ev['policy']['cooloff_sessions']):%Y-%m-%d}"
+    for f in fl.sort_values("available_at").to_dict("records") if len(fl) else []:
+        tr = trust.get((f["extractor"], f["category"]), 0.0)
+        action, frac, why = EF.decide(f, tr, ev)
+        decisions.append({"flag_id": f["flag_id"], "session": f"{D:%Y-%m-%d}", "time": str(now), "symbol": f["symbol"],
+                          "category": f["category"], "extractor": f["extractor"], "trust": tr, "action": action,
+                          "frac": frac, "applied": False, "reason": why})
+        why = f"{why}: {f['text'][:80]} ({f['url']})"
+        if action == "veto":
+            cool[f["symbol"]] = max(cool.get(f["symbol"], until), until)
+            decisions[-1]["applied"] = True
+            notes.append({"sym": f["symbol"], "rule": "event", "action": "flag", "frac": 0.0, "reason": "veto — " + why})
+        elif action == "trim" and f["symbol"] not in busy and (f["symbol"], "event") not in done \
+                and frac > trims.get(f["symbol"], {}).get("frac", 0.0):
+            trims[f["symbol"]] = {"sym": f["symbol"], "rule": "event", "action": "trim", "frac": frac,
+                                  "reason": why, "flag_id": f["flag_id"], "to_core": True}
+    caps = [{**c, "action": "trim", "to_core": True}
+            for c in EF.name_caps(w, protected, ev) if c["sym"] not in busy and (c["sym"], "cap") not in done]
+    room = max(0, cfg["monitor"]["max_actions_per_day"] - n_act - len(busy))
+    turn = st["events"].get("turnover", {})
+    used = turn.get("used", 0.0) if turn.get("session") == f"{D:%Y-%m-%d}" else 0.0
+    kept, refused = EF.limit(caps + list(trims.values()), w, ev, room, used)
+    st["events"]["turnover"] = {"session": f"{D:%Y-%m-%d}",
+                                "used": used + sum(a["frac"] * w[a["sym"]] for a in kept)}
+    applied = {a.get("flag_id") for a in kept}
+    for d in decisions:
+        d["applied"] = d["applied"] or d["flag_id"] in applied
+    notes += [{"sym": a["sym"], "rule": a["rule"], "action": "flag", "frac": 0.0,
+               "reason": f"refused by hard limit ({a['why']}) — {a['reason']}"} for a in refused]
+    ctx.memory.add("actions", pd.DataFrame(decisions), now)
+    return kept, notes
+
+
+# ---------------------------------------------------------------------------
 # intraday monitor
+
+
+def buy_core(b: dict, name: str, usd: float, px: float, rate: float, core: str, D: pd.Timestamp, a: dict) -> dict:
+    """Shadow sub-book buys the core with `usd` at the monitor price + cost."""
+    q = usd / (px * (1 + rate))
+    q0 = b["held"].get(core, 0.0)
+    b["basis"][core] = (q0 * b["basis"].get(core, px) + q * px) / (q0 + q)
+    b["held"][core] = q0 + q
+    b["cash"] -= usd
+    b["day_cost"] = b.get("day_cost", 0.0) + q * px * rate
+    return {"session": f"{D:%Y-%m-%d}", "expert": name, "sym": core, "side": "buy", "qty": q, "price": px * (1 + rate),
+            "open": px, "notional": usd, "cost_usd": q * px * rate, "book_eq": b["equity"],
+            "reason": f"monitor {a['rule']}: proceeds of the {a['sym']} trim to the core"}
 
 
 def run_monitor(ctx: Ctx) -> dict:
@@ -755,6 +920,7 @@ def run_monitor(ctx: Ctx) -> dict:
     st = ledger.state
     if "books" not in st:
         return {"note": "no META book yet"}
+    evr = {"ingest": ingest_events(ctx, st)} if events_on(cfg) else {}
     D = et(now).tz_localize(None).normalize()
     syms = sorted({s for b in st["books"].values() for s in b["held"]}
                   | {s for b in st["books"].values() if b["pending"] for s in b["pending"]["targets"]}
@@ -796,7 +962,13 @@ def run_monitor(ctx: Ctx) -> dict:
     acts = MON.evaluate(pos[["qty", "cost"]], quotes, news, cur if seen is not None else None, etfs, now,
                         bool(ctx.broker is None or (ctx.broker.clock() or {}).get("is_open", True)), cfg["monitor"],
                         done, n_act)
+    if events_on(cfg):
+        evr["marks_1h"] = event_marks(ctx, D, cost)
+    if cfg["events"]["mode"] == "act":
+        ev_trims, ev_notes = event_acts(ctx, st, pos, D, acts, n_act, done)
+        acts += ev_trims + ev_notes
     rows, trades = [], []
+    core = cfg["core_symbol"]
     for a in acts:
         rows.append({"session": f"{D:%Y-%m-%d}", "time": str(now), **a})
         if a["action"] == "flag":
@@ -816,6 +988,9 @@ def run_monitor(ctx: Ctx) -> dict:
             trades.append({"session": f"{D:%Y-%m-%d}", "expert": name, "sym": a["sym"], "side": "sell",
                            "qty": q, "price": px * (1 - rate), "open": px, "notional": q * px * (1 - rate),
                            "cost_usd": q * px * rate, "book_eq": b["equity"], "reason": f"monitor {a['rule']}: {a['reason']}"})
+            if a.get("to_core"):                   # event trims stay invested: the proceeds buy the SPY core
+                trades.append(buy_core(b, name, q * px * (1 - rate), quotes[core]["last"],
+                                       cost.get(core, cfg["costs"]["flat_bps"] / 1e4), core, D, a))
         st.setdefault("cooloff", {})[a["sym"]] = f"{D + pd.offsets.BDay(cfg['monitor']['cooloff_sessions']):%Y-%m-%d}"
         if ctx.broker is not None and not halted() and PT.order_window(ctx.broker, now, cfg["account"])[0]:
             held = ctx.broker.positions().get(a["sym"], {}).get("qty", 0.0)
@@ -829,6 +1004,8 @@ def run_monitor(ctx: Ctx) -> dict:
     ledger.add("trades", trades)
     ledger.add("net_trades", net_fills(st, trades))
     ledger.add("monitor", rows)
+    if events_on(cfg):
+        st["events"]["rows"] = ctx.memory.counts()
     if ctx.journal is not None:
         for r in rows:
             txt = f"META monitor {r['rule']} -> {r['action']}: {r['reason']}"
@@ -837,8 +1014,9 @@ def run_monitor(ctx: Ctx) -> dict:
     sync_account(ctx)
     ledger.save(st)
     ledger.add("runs", [{"kind": "monitor", "now": str(now), "open_fills": len(fills), "flags": len(rows),
-                         "actions": sum(r["action"] != "flag" for r in rows)}])
-    return {"open_fills": len(fills), "events": rows}
+                         "actions": sum(r["action"] != "flag" for r in rows),
+                         **({"event_flags": json.dumps(evr, default=str)} if evr else {})}])
+    return {"open_fills": len(fills), "events": rows, **({"event_flags": evr} if evr else {})}
 
 
 # ---------------------------------------------------------------------------
@@ -852,6 +1030,21 @@ def run_collect(cfg: dict, store: W.Store, fx: W.Fetcher, now: pd.Timestamp, hel
     ledger.add("collect_log", [{"now": str(now), "full": full, "summary": json.dumps(summ, default=str)}])
     log(f"collect: {json.dumps(summ, default=str)[:1500]}")
     return summ
+
+
+def collect_news(cfg: dict, store: W.Store, key: str, secret: str, now: pd.Timestamp, ledger: Ledger) -> dict:
+    """Alpaca news (market-data keys) for universe names -> data/web/alpaca_news."""
+    try:
+        h = cfg["events"]["sources"]["alpaca_news"]["lookback_hours"]
+        df = EF.fetch_alpaca_news(key, secret, now - pd.Timedelta(hours=h), now, cfg["events"])
+        uni = set(universe(cfg))
+        df = df[df["symbols"].str.split(" ").map(lambda x: bool(set(x) & uni))]
+        out = {"alpaca_news": {"fetched": len(df), "new": store.append("alpaca_news", df, ["id"], now)}}
+    except Exception as e:  # noqa: BLE001 — a news outage is a logged skip; the bot trades the same
+        out = {"alpaca_news": {"error": f"{type(e).__name__}: {e}"[:300]}}
+    ledger.add("collect_log", [{"now": str(now), "full": False, "summary": json.dumps(out, default=str)}])
+    log(f"news: {json.dumps(out, default=str)}")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1011,6 +1204,8 @@ def main() -> None:
         dk, ds = os.environ.get("ALPACA_DATA_KEY", ""), os.environ.get("ALPACA_DATA_SECRET", "")
         if not dk or not ds:
             sys.exit("ALPACA_DATA_KEY / ALPACA_DATA_SECRET missing (market data only)")
+        if events_on(cfg):
+            collect_news(cfg, store, dk, ds, now, ledger)
         ctx = Ctx(cfg, ledger, store, bars_live(dk, ds, cfg), quotes_live(dk, ds),
                   meta_broker(False), journal_for(False), now, REPO / "state" / "live")
         log("real orders: " + ("ON — META paper account" if ctx.broker is not None else
