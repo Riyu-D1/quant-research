@@ -33,3 +33,14 @@ n = 1760 trials.
 
 Verdict: `{"T10_50": {"ff_post_2007_pass": true, "books_pass": [], "adopt_default_off": false}, "T10_100": {"ff_post_2007_pass": false, "books_pass": [], "adopt_default_off": false}, "TWF_50": {"ff_post_2007_pass": false, "books_pass": ["B50p"], "adopt_default_off": false}}`
 
+## Day trading (record only), 2019-01-02 .. 2026-11-23
+
+n = 1784 trials.
+
+| setup | trades | gross / trade | net / trade | net, 5 bp slip | hit | day t (net) | account CAGR | Sharpe | max DD | stressed CAGR | passes |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ORB30 | 21912 | +0.024% | -0.022% | -0.102% | 48% | -8.75 | -3.4% | -0.66 | -29.7% | -13.5% | no |
+| VWAP_RC | 27016 | +0.001% | -0.046% | -0.126% | 11% | -10.75 | -7.5% | -5.98 | -46.1% | -19.4% | no |
+| IMOM | 2241 | -0.003% | -0.046% | -0.126% | 39% | -5.01 | -6.4% | -2.56 | -44.2% | -16.5% | no |
+| SPY (buy and hold) | | | | | | | +16.3% | 0.75 | -33.8% | | |
+
