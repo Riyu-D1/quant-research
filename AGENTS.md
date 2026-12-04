@@ -106,3 +106,9 @@
   `state.json` keeps memory row counts under `memory.rows` (was `events.rows` in phase 16, never written live).
 - The `meta-state` branch tree still carries ~370 MB of master files copied in before the PR #22 fix (the save
   step only rewrites `results/meta` + `data/web`). The memory cap measures `results/meta/memory` only.
+- Push-tag runs can be created ~10 minutes after the push (seen 2026-12-04, GitHub status green). Check
+  `gh api "repos/Riyu-D1/quant-research/actions/runs?head_sha=<sha>"` before re-pushing a tag: a late duplicate in
+  a shared concurrency group replaces any *pending* run, which could cancel a queued once-only stage.
+- Rebuilding a committed book can differ run to run by a marginal trade (phase 17: QV50p 1.25e-4 in one attempt,
+  4.7e-11 on the identical rerun; phase 16's B50p gap may be the same). Keep reproduction gates; when one fires,
+  rerun once before concluding the book changed.
