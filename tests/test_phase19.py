@@ -395,3 +395,15 @@ def test_dev_holdout_once_and_trial_log(staged):
     lb = json.loads((out / "leaderboard.json").read_text())
     assert lb["rows"] and lb["window"] == SPEC["sample"]["bench"]
     assert "Benchmark" in P19.cmd_report(SPEC, out_dir=out)
+
+
+def test_fetch_group_isolates_a_rejected_symbol():
+    class C:
+        def bars(self, symbols, start, end, adjustment, asof=None):
+            if "BAD" in symbols:
+                r = requests.Response()
+                r.status_code = 400
+                raise requests.HTTPError("400 invalid symbol", response=r)
+            return {s: [{"t": "2020-01-02T05:00:00Z", "c": 1.0, "v": 10}] for s in symbols}
+    out = P19.fetch_group(C(), ["AAA", "BAD", "CCC", "DDD"], "2020-01-01", "2020-01-03", None, chunk=4)
+    assert set(out) == {("AAA", None), ("CCC", None), ("DDD", None)}

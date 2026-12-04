@@ -129,3 +129,20 @@
   `results/meta/shadow_book.csv`) and `llm_shadow` (LLM proposals gated by `quant_research.proposer`, never applied ->
   `results/meta/llm_shadow.csv`; only rows dated after `model_release` + `margin_days` can be scored): both
   `enabled: false`, collect job only. `tests/test_phase18.py` (~1.5 min) covers both plus the once-only stages.
+- Phase 19 (`docs/PHASE19_NICHE_EDGES.md`, spec `configs/experiments/phase19_us.yaml`): `phase19.yml` from
+  `phase19/niche-edges` with `[p19:sec]` (DERA Form 3/4/5 sets + data.sec.gov submissions/companyconcept, no
+  secrets -> artifact `phase19-sec`), `[p19:bars]` (Alpaca SIP per issuer spell + ETFs, `ALPACA_API_KEY` environment
+  -> `phase19-bars`), `[p19:text]` (6 shards of 10-K documents at 1.5 req/s -> `phase19-text-<k>`), `[p19:check]` (no
+  returns), `[p19:dev]` and `[p19:holdout]` (once each; holdout also writes the stream-3 benchmark table and
+  `results/phase19/leaderboard.json`, which the API serves). Small caps are SEC issuers (`C<cik>`), joined over
+  their Form 4 symbol spells (`smallcap.fetch_plan`: `asof` bucketed by month, a recycled ticker bounds the earlier
+  issuer). Toolkit: `quant_research.smallcap` (PIT cap, eligibility, ADV-bucket half-spread + slippage +
+  sqrt impact, 1%-of-ADV cap, delisting returns, event frames, slot books, placebos, judge).
+  `leaderboard.simulate` now takes a (days x assets) cost DataFrame and `on_missing="cash"`.
+- EDGAR full-text search (`efts.sec.gov`) answers robots.txt with 403 -> treated as disallowed; the DERA Form 345
+  sets have FILING_DATE but no acceptance time (decide insider events the session after the filing date).
+- `configs/meta_services.yaml` (phase 19): `shadow_book.enabled: true` with `books` SPY10 (inline faber rule) and
+  RO_DIV -> `results/meta/shadow_books.csv` (one row per book x session, rewritten whole; starts in state.json
+  `shadow_books`, a changed rule restarts its clock); `llm_shadow.enabled: true` but `meta_bot.local_llm` refuses
+  any non-127.0.0.1 route or a token. Both are wrapped so a failure is logged in the collect summary, never fatal.
+  API: `site/api/v1/leaderboard.json` + `shadow-books.json` (no weights/positions; tests in `test_product_api.py`).

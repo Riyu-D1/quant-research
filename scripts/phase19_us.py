@@ -180,14 +180,29 @@ def frame_of(rows: list[dict], raw: list[dict] | None) -> pd.DataFrame:
 
 
 def fetch_group(client, syms: list[str], start: str, end: str, asof: str | None, chunk: int = 80) -> dict:
+    """Adjusted + raw bars for symbols sharing one `asof`. A request the API
+    rejects (e.g. one malformed symbol) is split in halves until the bad
+    symbol is isolated and skipped."""
     out = {}
-    for i in range(0, len(syms), chunk):
-        part = syms[i:i + chunk]
-        adj = client.bars(part, start, end, "all", asof=asof)
-        raw = client.bars(part, start, end, "raw", asof=asof)
+
+    def get(part: list[str]) -> None:
+        try:
+            adj = client.bars(part, start, end, "all", asof=asof)
+            raw = client.bars(part, start, end, "raw", asof=asof)
+        except requests.HTTPError as e:
+            if len(part) == 1:
+                log(f"bars {part[0]} (asof {asof}): skipped — {e}"[:200])
+                return
+            h = len(part) // 2
+            get(part[:h])
+            get(part[h:])
+            return
         for s in part:
             if adj.get(s):
                 out[(s, asof)] = frame_of(adj[s], raw.get(s))
+
+    for i in range(0, len(syms), chunk):
+        get(syms[i:i + chunk])
     return out
 
 
@@ -322,6 +337,8 @@ def cmd_text(spec: dict, shard: int, of: int, ed=None, data: Path = DATA, raw: d
             continue
         stats = {}
         for i, r in sub.iterrows():
+            if not isinstance(r.primary_doc, str) or not r.primary_doc:
+                continue
             url = f"https://www.sec.gov/Archives/edgar/data/{cik}/{r.accession.replace('-', '')}/{r.primary_doc}"
             try:
                 b = ed.get(url).content

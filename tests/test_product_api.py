@@ -213,7 +213,8 @@ def test_leaderboard_and_shadow_books_validate_and_stay_unvalidated(tmp_path):
     for body in (lb, sb):
         assert body["status"] == "UNVALIDATED paper results, not advice" and "not investment advice" in body["disclaimer"]
         assert body["validation"]["validated"] is False and body["validation"]["live_trading"] is False
-    assert lb["rows"] and {"SPY", "QV50p"} <= {r["book"] for r in lb["rows"]} and lb["n_trials"] >= 1866
+    assert lb["rows"] and "SPY" in {r["book"] for r in lb["rows"]} and any("QV50p" in r["book"] for r in lb["rows"])
+    assert lb["n_trials"] >= 1866
     books = {b["id"]: b for b in sb["books"]}
     assert set(books) == {"SPY10", "RO_DIV"} and sb["freshness"]["freshness"] == "fresh"
     s10 = books["SPY10"]

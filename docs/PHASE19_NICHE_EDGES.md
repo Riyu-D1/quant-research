@@ -170,6 +170,48 @@ call and place no order (local llama.cpp only; enforced in code).
 **Trials:** dev 11, holdout 11, benchmark 12 (the 11 books again on the
 benchmark window, a re-view, + GEM). n goes from 1,866 to **1,900**.
 
+## Stream 3: public LLM-trading agents (quoted from their papers, NOT rerun)
+
+These are the authors' own numbers or a third party's re-test, copied from
+the papers (checked 2026-12-04). None is comparable to the leaderboard:
+different windows, a handful of stocks, mostly before the model's
+training cutoff, no common cost model. Running them here would need paid
+LLM calls, which this project does not make.
+
+| agent | claim (source) | window | caveat (source) |
+|---|---|---|---|
+| TradingAgents (Xiao et al., arXiv 2412.20138v7) | AAPL: cumulative return 26.62%, Sharpe 8.21, max DD 0.91%; GOOGL 24.36% / 6.39; AMZN 23.21% / 5.60 | 2024-01-01 .. 2024-03-29, three months, single stocks | Re-run after its model's release, total return decays 50.18% (Profit Mirage, arXiv 2510.07920) |
+| FinMem (Yu et al., arXiv 2311.13743) | TSLA cumulative return 61.78% vs buy-and-hold −18.63% (Sharpe 2.68) | 2022-10-06 .. 2023-04-10 | Profit Mirage: total return decays 71.85% after the cutoff, "the most severe degradation"; FINSABER: advantages "deteriorate significantly" over 2004-2024 |
+| FinAgent, QuantAgent, FinCON | double-digit backtest gains (their papers) | 2021-2023 | Profit Mirage: Sharpe decays 51.48% (QuantAgent) to 62.23% (FinCON) after the cutoff |
+| LLM timing strategies in general (FINSABER, arXiv 2505.07078v6) | — | 2004-2024, 100+ symbols | "overly conservative in bull markets ... overly aggressive in bear markets" |
+
+The only long, real, after-fee record of an "AI" fund that free data
+covers is **AIEQ**, which is rebuilt on the leaderboard from its real ETF
+prices.
+
+## LLM benchmarking: a post-cutoff harness (design only, no paid calls)
+
+Nothing here runs this phase; it is the plan for scoring any LLM layer
+honestly later.
+
+1. **Record first, score later.** Every proposal is written at decision
+   time to an append-only ledger (`results/meta/llm_shadow.csv`, already
+   on): model id, its release date, the prompt sha256, the decision
+   timestamp. Scores use only rows dated after release + 30 days
+   (`eval_ok`), because an open model knows the past (Profit Mirage;
+   Glasserman & Lin 2023).
+2. **Anonymise.** Company names and tickers are replaced by placeholders
+   in the prompt (Glasserman & Lin's de-biasing), so the model reads the
+   text, not its memory of the firm.
+3. **Same harness as everything else.** A proposal turns into a weight
+   change of a shadow sub-book scored by `leaderboard.simulate` with the
+   same costs; arms: no LLM, LLM, LLM with shuffled inputs (placebo).
+4. **Pass rule (fixed now).** ≥ 20 trim / veto events over ≥ 3 months for
+   a first look; ≥ 12 months for any claim; the LLM arm must beat both
+   the no-LLM arm and the placebo after costs, counted as trials.
+5. **Free models only** (llama.cpp + Qwen2.5-7B on the runner). A newer
+   free model may be added only with its release date recorded first.
+
 ## Declaration (committed before any phase-19 return is scored)
 
 - **Spec:** `configs/experiments/phase19_us.yaml`,
