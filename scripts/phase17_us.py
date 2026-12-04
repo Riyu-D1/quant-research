@@ -417,9 +417,16 @@ def cmd_fdev(spec: dict, p: dict | None = None, out_dir: Path = OUT) -> dict:
     res = {"QV50p": P12.run_book(spec14, core, tg["QV50p"], eps)}
     rp = cfg["reproduce"]
     old = pd.read_csv(REPO / rp["file"], index_col=0, parse_dates=True)[rp["col"]]
-    new_y, old_y = yearly(res["QV50p"]["daily"]), yearly(old)
+    new = res["QV50p"]["daily"]
+    new_y, old_y = yearly(new), yearly(old)
     diff = max(abs(new_y[y] - old_y[y]) for y in new_y if y in old_y)
     if diff > rp["tol"]:
+        both = pd.concat([new.rename("new"), old.dropna().rename("old")], axis=1)
+        d = (both["new"] - both["old"]).abs().sort_values(ascending=False)
+        log(f"yearly diffs: { {y: f'{new_y[y] - old_y.get(y, np.nan):+.2e}' for y in new_y} }")
+        log(f"worst days: { {f'{k:%Y-%m-%d}': f'{v:.2e}' for k, v in d.head(8).items()} }")
+        log(f"days only in one: new {list(both.index[both['old'].isna()].strftime('%Y-%m-%d'))[:10]}, "
+            f"old {list(both.index[both['new'].isna()].strftime('%Y-%m-%d'))[:10]}")
         sys.exit(f"QV50p does not reproduce {rp['file']} (max |yearly total diff| {diff:.2e} > {rp['tol']}) — "
                  "stopping before any filing book is scored")
     log(f"QV50p reproduces (max |yearly diff| {diff:.1e})")
