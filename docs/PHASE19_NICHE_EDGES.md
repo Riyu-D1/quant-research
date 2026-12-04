@@ -220,3 +220,18 @@ honestly later.
   `configs/meta_events.yaml` `87013512…` (`mode: "off"`). B50, QV50 and
   META economics, live books and secret names untouched.
 - **Paper only.** `validated: false`, `live_trading: false`.
+
+## Amendments
+
+1. **2026-12-04, after the sec and bars data stages, before any score
+   (spec + code).** A spot check of the bars (no returns) showed SVB
+   Financial's last bar at $106 on 2023-03-09 and its 8-K item 1.03
+   (bankruptcy) eight days *later*: the predeclared delisting rule looked
+   only *before* the last bar, so such a name would have exited at its last
+   price instead of −30%. That flatters any book that holds failing small
+   caps. The window now runs from 365 days before to **90 days after** the
+   last bar (`costs.delist.after_days: 90`); the dev stage also drops every
+   8-K accepted from the holdout start, so dev cannot read a 2024 filing.
+   Chosen from the data mechanics, not from any return; it can only make
+   the books look worse. Spec sha256 after the amendment:
+   `c0a5d032dfc915cb8ea1a6222b3aac755c5f6cc8c3b4fe0053195da55afafbc3`.

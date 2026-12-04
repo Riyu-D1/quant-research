@@ -283,6 +283,8 @@ def prepare(spec: dict, raw: dict, before: str | None = None, with_text: bool = 
     close, rw, advp, sig, cap, elig = (x[keep] for x in (close, rw, advp, sig, cap, elig))
     ek = raw["eightk"].assign(asset=raw["eightk"]["cik"].map(SC.aid))
     ek = ek[ek["asset"].isin(keep)]
+    if before:                                  # the dev slice reads no filing from the holdout either
+        ek = ek[pd.to_datetime(ek["accepted"], utc=True).dt.tz_convert(None) < pd.Timestamp(before)]
     dist = ek[ek["items"].fillna("").str.contains("1.03|3.01", regex=True)]
     distress = {a: pd.to_datetime(g["accepted"], utc=True).dt.tz_convert(None).values.astype("datetime64[D]")
                 for a, g in dist.groupby("asset")}

@@ -407,3 +407,14 @@ def test_fetch_group_isolates_a_rejected_symbol():
             return {s: [{"t": "2020-01-02T05:00:00Z", "c": 1.0, "v": 10}] for s in symbols}
     out = P19.fetch_group(C(), ["AAA", "BAD", "CCC", "DDD"], "2020-01-01", "2020-01-03", None, chunk=4)
     assert set(out) == {("AAA", None), ("CCC", None), ("DDD", None)}
+
+
+def test_delisting_return_reads_distress_filings_up_to_90_days_after_the_last_bar():
+    d = pd.bdate_range("2020-01-01", periods=40)
+    close = pd.DataFrame({"C1": [10.0] * 20 + [np.nan] * 20, "C2": [10.0] * 20 + [np.nan] * 20,
+                          "C3": [2.0] * 20 + [np.nan] * 20, "C4": [10.0] * 40}, index=d)
+    dd = {"C1": np.array([np.datetime64((d[19] + pd.Timedelta(days=30)).date())]),       # bankruptcy after the halt
+          "C2": np.array([np.datetime64((d[19] + pd.Timedelta(days=120)).date())])}      # too late to count
+    R, info = SC.returns_with_delistings(close, close, dd, SPEC["costs"])
+    assert info["C1"][1] == -0.30 and info["C2"][1] == 0.0 and info["C3"][1] == -0.30 and "C4" not in info
+    assert R["C1"].iloc[20] == -0.30 and np.isnan(R["C1"].iloc[21])

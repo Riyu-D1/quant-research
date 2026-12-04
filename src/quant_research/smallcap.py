@@ -287,7 +287,8 @@ def returns_with_delistings(close: pd.DataFrame, raw: pd.DataFrame, distress: di
         i = close.index.get_loc(L)
         px = float(rw[a].iloc[i])
         dd = distress.get(a, np.array([], dtype="datetime64[D]"))
-        recent = bool(((dd <= np.datetime64(L.date())) & (dd > np.datetime64((L - pd.Timedelta(days=d["lookback_days"])).date()))).any())
+        hi = np.datetime64((L + pd.Timedelta(days=d.get("after_days", 0))).date())
+        recent = bool(((dd <= hi) & (dd > np.datetime64((L - pd.Timedelta(days=d["lookback_days"])).date()))).any())
         r = d["ret"] if (np.isfinite(px) and px < d["price_below"]) or recent else 0.0
         R.iat[i + 1, R.columns.get_loc(a)] = r
         info[a] = (L, r)
