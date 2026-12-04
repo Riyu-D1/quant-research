@@ -1,0 +1,97 @@
+name: phase18
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 18 — edge hunt (docs/PHASE18_EDGE_HUNT.md, spec
+# configs/experiments/phase18_us.yaml).
+#
+#   data      free index proxies (Ken French, FRED) -> artifact phase18-inputs;
+#             coverage + proxy-vs-ETF data QA; no strategy returns
+#   dev       era A 2007-2023: leaderboard, trend core, memory ablation,
+#             vol-managed, ONCE
+#   holdout   era A 2024-2026 + era B (real ETFs, committed books), ONCE
+# Every scoring stage refuses a second run once its json exists. No secrets:
+# never given trading keys, data keys or Notion. Push tags on phase18/edge-hunt:
+# [p18:data], [p18:dev], [p18:holdout].
+# ─────────────────────────────────────────────────────────────────────────────
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "data | dev | holdout"
+        type: choice
+        options: [data, dev, holdout]
+        default: data
+  push:
+    branches: [phase18/edge-hunt]
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  JOB: >-
+    ${{ github.event_name == 'workflow_dispatch' && inputs.job
+    || (contains(github.event.head_commit.message, '[p18:data]') && 'data')
+    || (contains(github.event.head_commit.message, '[p18:dev]') && 'dev')
+    || (contains(github.event.head_commit.message, '[p18:holdout]') && 'holdout')
+    || 'none' }}
+
+jobs:
+  run:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || contains(github.event.head_commit.message, '[p18:data]')
+      || contains(github.event.head_commit.message, '[p18:dev]')
+      || contains(github.event.head_commit.message, '[p18:holdout]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    concurrency:                     # stages write holdout_log.jsonl: one at a time
+      group: phase18-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch inputs
+        run: |
+          art() {
+            AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+              -q ".artifacts[] | select(.name==\"$1\" and (.expired|not)) | .id" | sort -n | tail -1)
+            [ -n "$AID" ] || { echo "artifact $1 not found"; return 1; }
+            gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+            unzip -o -q /tmp/a.zip -d "$2"
+          }
+          mkdir -p data/phase18
+          if [ "$JOB" = data ] || [ "$JOB" = holdout ]; then art phase11-inputs data; fi
+          if [ "$JOB" != data ]; then art phase18-inputs data/phase18; fi
+          ls -la data data/phase18
+      - name: Phase-18 ${{ env.JOB }}
+        run: uv run --no-sync python scripts/phase18_us.py "$JOB"
+      - name: Report
+        if: env.JOB != 'data'
+        run: uv run --no-sync python scripts/phase18_us.py report
+      - uses: actions/upload-artifact@v4
+        if: env.JOB == 'data'
+        with:
+          name: phase18-inputs
+          path: data/phase18/proxies.parquet
+          retention-days: 90
+      - name: Commit results to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase18/ results/holdout_log.jsonl
+          git commit -qm "phase18 $JOB — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done
