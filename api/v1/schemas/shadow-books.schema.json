@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://riyu-d1.github.io/quant-research/api/v1/schemas/shadow-books.schema.json",
+  "title": "Record-only forward-paper shadow books (unvalidated)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["api_version", "status", "disclaimer", "last_updated", "validation", "freshness", "books"],
+  "properties": {
+    "api_version": {"type": "string", "const": "v1"},
+    "status": {"type": "string", "const": "UNVALIDATED paper results, not advice"},
+    "disclaimer": {"type": "string", "minLength": 40},
+    "last_updated": {"type": "string", "format": "date-time"},
+    "validation": {"$ref": "leaderboard.schema.json#/$defs/validation"},
+    "freshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["freshness", "last_close_processed", "age_hours_since_close", "freshness_threshold_hours", "source"],
+      "properties": {
+        "freshness": {"type": "string", "enum": ["fresh", "stale", "empty", "future-dated"]},
+        "last_close_processed": {"type": ["string", "null"], "format": "date"},
+        "age_hours_since_close": {"type": ["number", "null"]},
+        "freshness_threshold_hours": {"type": "number"},
+        "source": {"type": "string"}
+      }
+    },
+    "books": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "rule", "status", "validated", "start_date", "sessions", "total_return",
+                     "spy_total_return_same_sessions", "max_drawdown", "gate_months", "earliest_review_date",
+                     "gate_reached", "series"],
+        "properties": {
+          "id": {"type": "string"},
+          "rule": {"type": "string"},
+          "status": {"type": "string", "const": "UNVALIDATED forward paper"},
+          "validated": {"type": "boolean", "const": false},
+          "start_date": {"type": ["string", "null"], "format": "date"},
+          "sessions": {"type": "integer", "minimum": 0},
+          "total_return": {"type": ["number", "null"]},
+          "spy_total_return_same_sessions": {"type": ["number", "null"]},
+          "max_drawdown": {"type": ["number", "null"], "maximum": 0},
+          "gate_months": {"type": "integer", "minimum": 1},
+          "earliest_review_date": {"type": ["string", "null"], "format": "date"},
+          "gate_reached": {"type": "boolean"},
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["date", "growth_of_100", "drawdown"],
+              "properties": {
+                "date": {"type": "string", "format": "date"},
+                "growth_of_100": {"type": ["number", "null"]},
+                "drawdown": {"type": ["number", "null"], "maximum": 0}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

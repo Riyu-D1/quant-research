@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://riyu-d1.github.io/quant-research/api/v1/schemas/leaderboard.schema.json",
+  "title": "After-cost research leaderboard (unvalidated)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["api_version", "status", "disclaimer", "last_updated", "validation", "freshness", "basis", "window",
+               "n_trials", "source", "units", "rows"],
+  "properties": {
+    "api_version": {"type": "string", "const": "v1"},
+    "status": {"type": "string", "const": "UNVALIDATED paper results, not advice"},
+    "disclaimer": {"type": "string", "minLength": 40},
+    "last_updated": {"type": "string", "format": "date-time"},
+    "validation": {"$ref": "#/$defs/validation"},
+    "freshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["freshness", "as_of_window_end"],
+      "properties": {
+        "freshness": {"type": "string", "enum": ["static research result", "empty"]},
+        "as_of_window_end": {"type": ["string", "null"], "format": "date"}
+      }
+    },
+    "basis": {"type": "string"},
+    "window": {"type": ["array", "null"], "items": {"type": "string", "format": "date"}, "minItems": 2, "maxItems": 2},
+    "n_trials": {"type": ["integer", "null"], "minimum": 0},
+    "source": {"type": ["string", "null"]},
+    "units": {"type": "object", "additionalProperties": {"type": "string"}},
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["book", "cagr", "sharpe", "max_drawdown", "ir_vs_spy", "vol", "cost_per_year"],
+        "properties": {
+          "book": {"type": "string"},
+          "cagr": {"type": ["number", "null"]},
+          "sharpe": {"type": ["number", "null"]},
+          "max_drawdown": {"type": ["number", "null"], "maximum": 0},
+          "ir_vs_spy": {"type": ["number", "null"]},
+          "vol": {"type": ["number", "null"], "minimum": 0},
+          "cost_per_year": {"type": ["number", "null"], "minimum": 0}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["validated", "live_trading", "performance_claim"],
+      "properties": {
+        "validated": {"type": "boolean", "const": false},
+        "live_trading": {"type": "boolean", "const": false},
+        "performance_claim": {"type": "string", "const": "none"},
+        "evidence_required": {"type": "string"}
+      }
+    }
+  }
+}

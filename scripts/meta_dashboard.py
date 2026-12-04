@@ -282,6 +282,21 @@ def build(state: Path, out: Path, replay_dir: Path, p16: Path = REPO / "results"
                   table(pd.DataFrame([{"book": k, "CAGR": v["ar"], "Sharpe": v["sharpe"], "max drawdown": v["mdd"]}
                                       for k, v in wm.items()]), {"CAGR": "{:+.1%}", "Sharpe": "{:.2f}",
                                                                   "max drawdown": "{:+.1%}"})]
+    sbooks, sfresh = MA.shadow_books(state, pd.Timestamp.now(tz="UTC"), MA.gate_months())
+    if sbooks:
+        parts += ["<h2>Forward-paper shadow books (UNVALIDATED)</h2>",
+                  "<p class=warn>Record-only rules simulated forward from the day they were switched on, with the same "
+                  "cost model as the research leaderboard. No orders are sent. None is validated: the earliest review "
+                  "is after 12 months of forward record, and only an information ratio above 0.3 vs SPY with a "
+                  "drawdown no worse than SPY's would count.</p>",
+                  table(pd.DataFrame([{"book": b["id"], "rule": b["rule"], "start": b["start_date"],
+                                       "sessions": b["sessions"], "since start": b["total_return"],
+                                       "SPY, same sessions": b["spy_total_return_same_sessions"],
+                                       "max drawdown": b["max_drawdown"], "earliest review": b["earliest_review_date"]}
+                                      for b in sbooks]),
+                        {"since start": "{:+.2%}", "SPY, same sessions": "{:+.2%}", "max drawdown": "{:+.2%}"}),
+                  f"<p class=small>Shadow ledger freshness: {html.escape(str(sfresh['freshness']))} "
+                  f"(last close {html.escape(str(sfresh['last_close_processed']))}).</p>"]
     if not coll.empty:
         last = json.loads(coll["summary"].iloc[-1])
         parts += ["<h2>Data feeds (last collection)</h2>",

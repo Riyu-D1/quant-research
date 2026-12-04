@@ -276,6 +276,7 @@ def test_collect_services_record_day_trades_and_prune(tmp_path):
     cfg = MB.load_cfg()
     cfg["services"] = copy.deepcopy(cfg["services"])
     cfg["services"]["daytrade"]["enabled"] = True
+    cfg["services"]["shadow_book"]["enabled"] = cfg["services"]["llm_shadow"]["enabled"] = False   # phase 19 services
     cfg["events"] = {**cfg["events"], "mode": "shadow"}
     led = MB.Ledger(tmp_path / "meta")
     assert MB.run_services(cfg, led, W.Store(tmp_path / "web"), pd.Timestamp("2026-12-03T10:40:00Z")) == \

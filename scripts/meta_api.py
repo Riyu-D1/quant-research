@@ -171,6 +171,88 @@ def metrics(md: pd.DataFrame, wide: pd.DataFrame, net: pd.DataFrame) -> tuple[di
     return out, rows
 
 
+# ---------------------------------------------------------------------------
+# phase 19: the research leaderboard and the record-only shadow books
+
+
+LEADERBOARD_P19 = REPO / "results" / "phase19" / "leaderboard.json"
+LEADERBOARD_P18 = REPO / "results" / "phase18" / "holdout.json"
+SERVICES = REPO / "configs" / "meta_services.yaml"
+SHADOW_RULES = {"SPY10": "SPY while above its 10-month average, else T-bills (BIL)",
+                "RO_DIV": "SPY while above its 10-month average, else the trending defensives (IEF, TLT, GLD)"}
+VALIDATION = {"validated": False, "live_trading": False, "performance_claim": "none"}
+
+
+def leaderboard_rows(p19: Path = LEADERBOARD_P19, p18: Path = LEADERBOARD_P18) -> tuple[dict, list[dict]]:
+    """The newest after-cost research leaderboard: phase 19's benchmark table
+    if it exists, else phase 18's era-B table. Book-level metrics only."""
+    if p19.exists():
+        d = json.loads(p19.read_text())
+        meta = {"source": "results/phase19/leaderboard.json (phase-19 benchmark table)", "window": d["window"],
+                "n_trials": d.get("n_trials"), "basis": d.get("basis", "after costs")}
+        rows = d["rows"]
+    elif p18.exists():
+        d = json.loads(p18.read_text())
+        eb = d["era_b"]
+        meta = {"source": "results/phase18/holdout.json (phase-18 era B, real ETFs)", "window": eb["window"],
+                "n_trials": d.get("n_trials"), "basis": "after costs, one harness, same dates"}
+        rows = [{"book": k, "cagr": v.get("ar"), "sharpe": v.get("sharpe"), "max_drawdown": v.get("mdd"),
+                 "ir_vs_spy": v.get("ir"), "vol": v.get("vol"), "cost_per_year": v.get("cost_ann")}
+                for k, v in eb["metrics"].items()]
+        rows.sort(key=lambda r: -(r["sharpe"] if r["sharpe"] is not None else -9))
+    else:
+        return {"source": None, "window": None, "n_trials": None, "basis": "after costs"}, []
+    keys = ("cagr", "sharpe", "max_drawdown", "ir_vs_spy", "vol", "cost_per_year")
+    return meta, [{"book": str(r["book"]), **{k: num(r.get(k)) for k in keys}} for r in rows]
+
+
+def gate_months(path: Path = SERVICES) -> int:
+    try:
+        import yaml
+        return int(yaml.safe_load(path.read_text())["shadow_book"].get("gate_months", 12))
+    except Exception:  # noqa: BLE001 — the API never fails on a config read
+        return 12
+
+
+def shadow_books(state: Path, now: pd.Timestamp, months: int) -> tuple[list[dict], dict]:
+    """Per shadow book: start, sessions, growth of 100, drawdown, SPY over the
+    same sessions, the 12-month gate. No weights, no holdings, no orders."""
+    sb = read_csv(state / "shadow_books.csv")
+    st = json.loads((state / "state.json").read_text()) if (state / "state.json").exists() else {}
+    starts = {k: v.get("start") for k, v in st.get("shadow_books", {}).items()}
+    wide = frame_with_date(read_csv(state / "expert_returns_wide.csv"))
+    books, last = [], None
+    for name in sorted(set(starts) | (set(sb["book"]) if "book" in sb else set())):
+        g = frame_with_date(sb[sb["book"] == name]) if "book" in sb else pd.DataFrame()
+        r = pd.to_numeric(g.get("ret", pd.Series(dtype=float)), errors="coerce").dropna()
+        curve, dd = curve_and_drawdown(r)
+        spy = None
+        if len(r) and "SPY" in wide:
+            sr = pd.to_numeric(wide["SPY"], errors="coerce").reindex(r.index)
+            spy = num((1 + sr).prod() - 1) if sr.notna().all() else None
+        start = starts.get(name) or (f"{r.index[0]:%Y-%m-%d}" if len(r) else None)
+        gate = f"{pd.Timestamp(start) + pd.DateOffset(months=months):%Y-%m-%d}" if start else None
+        if len(r):
+            last = max(last, r.index[-1]) if last is not None else r.index[-1]
+        books.append({
+            "id": name, "rule": SHADOW_RULES.get(name, "a record-only phase-18/19 rule (see the repository docs)"),
+            "status": "UNVALIDATED forward paper", "validated": False, "start_date": start, "sessions": len(r),
+            "total_return": None if curve.empty else num(curve.iloc[-1] / 100 - 1),
+            "spy_total_return_same_sessions": spy, "max_drawdown": None if dd.empty else num(dd.min()),
+            "gate_months": months, "earliest_review_date": gate,
+            "gate_reached": bool(gate and utc(now) >= utc(pd.Timestamp(gate))),
+            "series": [{"date": f"{d:%Y-%m-%d}", "growth_of_100": num(c, 6), "drawdown": num(dd[d])}
+                       for d, c in curve.items()]})
+    if last is None:
+        fresh = {"freshness": "empty", "last_close_processed": None, "age_hours_since_close": None}
+    else:
+        age = round((utc(now) - close_utc(last)).total_seconds() / 3600, 2)
+        fresh = {"freshness": "future-dated" if age < 0 else "fresh" if age <= FRESHNESS_THRESHOLD_HOURS else "stale",
+                 "last_close_processed": f"{last:%Y-%m-%d}", "age_hours_since_close": age}
+    return books, {**fresh, "freshness_threshold_hours": FRESHNESS_THRESHOLD_HOURS,
+                   "source": "results/meta/shadow_books.csv (record-only collect service)"}
+
+
 def write_json(path: Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, indent=2, sort_keys=True, allow_nan=False) + "\n")
@@ -260,8 +342,29 @@ def build_api(state: Path, out: Path, now: pd.Timestamp | None = None) -> Path:
             {"path": "bots.json", "description": "list of published paper bots"},
             {"path": "bots/meta-paper.json", "description": "META paper-bot summary, metrics, costs and configuration hash"},
             {"path": "bots/meta-paper/equity.json", "description": "daily META and SPY growth-of-100 curves and drawdowns"},
+            {"path": "leaderboard.json", "description": "after-cost research leaderboard (ours, rivals, baselines; unvalidated)"},
+            {"path": "shadow-books.json", "description": "record-only forward-paper shadow books (unvalidated; no positions)"},
             {"path": "openapi.json", "description": "OpenAPI description of these static JSON files"},
         ],
+    }
+    lmeta, lrows = leaderboard_rows()
+    leader = {
+        "api_version": API_VERSION, "status": STATUS, "disclaimer": DISCLAIMER, "last_updated": updated,
+        "validation": VALIDATION,
+        "freshness": {"freshness": "static research result" if lrows else "empty",
+                      "as_of_window_end": lmeta["window"][1] if lmeta["window"] else None},
+        "basis": lmeta["basis"], "window": lmeta["window"], "n_trials": lmeta["n_trials"], "source": lmeta["source"],
+        "units": {"cagr": "decimal per year", "max_drawdown": "decimal fraction below the high-water mark",
+                  "cost_per_year": "decimal of the book per year", "sharpe": "annualised, excess of T-bills"},
+        "rows": lrows,
+    }
+    months = gate_months()
+    sbooks, sfresh = shadow_books(state, now, months)
+    shadow = {
+        "api_version": API_VERSION, "status": STATUS, "disclaimer": DISCLAIMER, "last_updated": updated,
+        "validation": {**VALIDATION, "evidence_required": f"a {months}-month forward record with an information ratio "
+                                                           "above 0.3 vs SPY and a drawdown no worse than SPY's"},
+        "freshness": sfresh, "books": sbooks,
     }
 
     api_out = out / "api" / "v1"
@@ -269,5 +372,7 @@ def build_api(state: Path, out: Path, now: pd.Timestamp | None = None) -> Path:
     write_json(api_out / "bots.json", bots)
     write_json(api_out / "bots" / "meta-paper.json", summary)
     write_json(api_out / "bots" / "meta-paper" / "equity.json", equity)
+    write_json(api_out / "leaderboard.json", leader)
+    write_json(api_out / "shadow-books.json", shadow)
     copy_static(api_out)
     return api_out

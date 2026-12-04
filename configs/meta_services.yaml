@@ -39,22 +39,31 @@ daytrade:
     IMOM: {entry: "15:30", symbols: [SPY, QQQ]}
   costs: {slip_bps: 1.0, fee_bps: 0.3}
 
-# Phase 18 (docs/PHASE18_EDGE_HUNT.md). Both RECORD ONLY and off by default;
-# both run only in the daily collect job and neither can place, change or
-# size an order.
+# Phase 18 (docs/PHASE18_EDGE_HUNT.md), switched on in phase 19
+# (docs/PHASE19_NICHE_EDGES.md, stream 5: start the forward clock). Both
+# RECORD ONLY; both run only in the daily collect job and neither can place,
+# change or size an order or write to Alpaca.
 #
-# Shadow book: a phase-18 rule (configs/experiments/phase18_us.yaml `rules`,
-# era-B universe of real ETFs) simulated forward from the day it is switched
-# on, with the leaderboard's cost model -> ledger table results/meta/shadow_book.csv
-# (rewritten whole each run from the adjusted daily bars; the start day is
-# kept in state.json). This is the forward-paper record a candidate needs.
+# Shadow books: each book is a phase-18 rule name (configs/experiments/
+# phase18_us.yaml `rules`) or an inline trendcore rule, on the era-B real ETF
+# closes, simulated forward from the day it is switched on (a changed rule
+# restarts its clock) with the leaderboard's cost model -> ledger table
+# results/meta/shadow_books.csv (one row per book and session, rewritten
+# whole each run; start days kept in state.json `shadow_books`). Each book is
+# UNVALIDATED forward paper until it has a 12-month record (gate_months).
 shadow_book:
-  enabled: false
+  enabled: true
   spec: configs/experiments/phase18_us.yaml
-  rule: RGTAA            # the rule recorded when enabled (see the doc's adoption section)
-  lookback_days: 420     # bars fetched before the start (10-month SMA / 12-month lookbacks)
+  books:
+    SPY10: {kind: faber, assets: [eq], months: 10}   # SPY above its 10-month average, else T-bills (BIL)
+    RO_DIV: RO_DIV                                   # SPY above its 10-month average, else trending IEF / TLT / GLD
+  gate_months: 12        # earliest review of a forward record (scorecard + API show the date)
+  lookback_days: 420     # bars fetched before the first start (10-month SMA / 12-month lookbacks)
 
-# LLM proposer (quant_research.proposer): the LLM may only propose hold /
+# LLM proposer (quant_research.proposer), switched on in phase 19 because it
+# cannot cost money or trade: it calls ONLY a local model (scripts/llm_server.sh,
+# llama.cpp + Qwen2.5-7B on the runner's CPU; meta_bot.local_llm refuses any
+# other host or a token) and its output is only logged. The LLM may only propose hold /
 # trim / veto on names the META book holds; deterministic code gates every
 # proposal (held names only, trim <= max_trim of a position, total trimmed
 # weight <= max_total_trim) and NOTHING is applied. Every proposal goes to
@@ -62,7 +71,7 @@ shadow_book:
 # only decisions dated after model_release + margin_days can ever be scored
 # (an open model knows what happened before it was trained).
 llm_shadow:
-  enabled: false
+  enabled: true
   base_url: "http://127.0.0.1:8080/v1"   # scripts/llm_server.sh (local, free)
   model: qwen2.5-7b-instruct-q4_k_m
   model_release: "2024-09-19"            # Qwen2.5 release (qwenlm.github.io/blog/qwen2.5), an upper bound for its cutoff
