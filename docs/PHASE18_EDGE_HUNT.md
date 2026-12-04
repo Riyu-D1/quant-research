@@ -192,7 +192,17 @@ every IR vs SPY is negative (−0.17 to −0.44) and no DSR reaches 0.95.
 **The memory never acted:** MA_B made exactly MA_A's trades (0 months
 with an active rule; see amendment 2).
 
-*Amendment-2 memory and holdout: pending.*
+### Amendment 2: memory with a count support (run [47360213239](https://github.com/Riyu-D1/quant-research/actions/runs/47360213239), once)
+
+Rebuilt SPY and RGTAA exactly as in dev, then scored MA_B2 / MA_C2 on era-A
+dev (n = 1,828). The memory now acts (an active rule in 206 of 348 months,
+18 rules superseded or expired) and **fails its predeclared test**: Sharpe
+0.50 beats the static mix (0.49) but not the one-line trend rule MA_D
+(0.53) or the 95th percentile of its 200 shuffles (0.55). Its rules are
+also *worse* calibrated than the base rate (Brier 0.254 vs 0.239 on 205
+used decisions).
+
+*Holdout: pending.*
 
 ## Declaration (committed before any phase-18 return is scored)
 
