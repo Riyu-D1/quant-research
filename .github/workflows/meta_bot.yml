@@ -172,10 +172,10 @@ jobs:
           git checkout origin/meta-state -- data/web 2>/dev/null || echo "note: no data/web on the state branch yet — collect rebuilds it"
           test -f results/meta/state.json
           echo "restored META state: $(find results/meta -type f | wc -l | tr -d ' ') ledger files, $(find data/web -type f 2>/dev/null | wc -l | tr -d ' ') web files"
-      - name: Event-flag LLM switch (configs/meta_events.yaml)
+      - name: Local-LLM switch (configs/meta_events.yaml; meta_services.yaml llm_shadow, collect only)
         id: llm
         run: |
-          echo "on=$(uv run --no-sync python -c "import yaml; c = yaml.safe_load(open('configs/meta_events.yaml')); print(int(c['mode'] != 'off' and c['llm']['enabled'] and c['llm']['base_url'].startswith('http://127.0.0.1')))")" >> "$GITHUB_OUTPUT"
+          echo "on=$(uv run --no-sync python -c "import yaml; c = yaml.safe_load(open('configs/meta_events.yaml')); s = yaml.safe_load(open('configs/meta_services.yaml')).get('llm_shadow', {}); print(int((c['mode'] != 'off' and c['llm']['enabled'] and c['llm']['base_url'].startswith('http://127.0.0.1')) or ('$CMD' == 'collect' and bool(s.get('enabled')) and str(s.get('base_url', '')).startswith('http://127.0.0.1'))))")" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         if: steps.llm.outputs.on == '1'
         with:

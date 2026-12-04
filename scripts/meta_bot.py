@@ -64,6 +64,8 @@ from quant_research import monitor as MON
 from quant_research import multiasset as MA
 from quant_research import notion_journal as NJ
 from quant_research import pit
+from quant_research import proposer as PR
+from quant_research import trendcore as TC
 from quant_research import webdata as W
 
 CFG_PATH = REPO / "configs" / "meta_bot.yaml"
@@ -1092,9 +1094,53 @@ def record_daytrade(cfg: dict, st: dict, mem: MEM.Memory, store: W.Store, daily_
     return {"picks": picks, "sessions": sorted({r["session"] for r in rows}), "new_trades": n}
 
 
+def record_shadow_book(cfg: dict, st: dict, ledger: Ledger, daily_fetch, now: pd.Timestamp) -> dict:
+    """RECORD ONLY (phase 18): the configured rule on real ETF closes from the
+    day it was switched on -> ledger table shadow_book (rewritten whole)."""
+    sb = cfg["services"]["shadow_book"]
+    spec = yaml.safe_load((REPO / sb["spec"]).read_text())
+    s = st.setdefault("shadow_book", {})
+    if s.get("rule") != sb["rule"]:
+        s.update(rule=sb["rule"], start=str(et(now).date()))
+    start = pd.Timestamp(s["start"])
+    syms = sorted({a for a in spec["assets_b"] if a != "CASH"} | {"BIL"})
+    bars = daily_fetch(syms, start - pd.Timedelta(days=sb["lookback_days"]), now)
+    close = bars["close"].reindex(columns=syms)
+    close = close[close.index < et(now).tz_localize(None).normalize()].dropna(how="all")
+    df = TC.shadow_book(spec["rules"][sb["rule"]], spec["universe"]["b"], close, spec["assets_b"], spec["costs"], start)
+    ledger.root.mkdir(parents=True, exist_ok=True)
+    df.to_csv(ledger.root / "shadow_book.csv", index=False)
+    return {"rule": sb["rule"], "start": s["start"], "days": len(df),
+            "nav": float(df["nav"].iloc[-1]) if len(df) else 1.0}
+
+
+def record_llm_shadow(cfg: dict, st: dict, ledger: Ledger, mem: MEM.Memory, now: pd.Timestamp,
+                      post=requests.post) -> dict:
+    """RECORD ONLY (phase 18): one LLM proposal round on the names the META
+    books hold, gated by code, never applied -> ledger table llm_shadow."""
+    c = cfg["services"]["llm_shadow"]
+    tot, val = 0.0, {}
+    for b in st.get("books", {}).values():
+        tot += float(b.get("equity") or 0.0)
+        for sym, q in b["held"].items():
+            val[sym] = val.get(sym, 0.0) + q * float(b["basis"].get(sym, 0.0))
+    held = {sym: v / tot for sym, v in val.items() if tot > 0 and v > 0 and sym != cfg["core_symbol"]}
+    if not held:
+        return {"skipped": "no held names"}
+    lt = MEM.lesson_table(mem)
+    rules = [] if lt.empty else lt.sort_values("n", ascending=False).head(5)[
+        ["source", "extractor", "category", "horizon", "n", "mean", "hit"]].round(4).to_dict("records")
+    rows = PR.shadow_run(c, held, {}, rules, now, post, os.environ.get(c["token_env"], "") if c["token_env"] else "",
+                         kill_switch=bool(st.get("kill_switch")))
+    ledger.add("llm_shadow", [{k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in r.items()}
+                              for r in rows])
+    return {"rows": len(rows), "status": sorted({r["status"] for r in rows})}
+
+
 def run_services(cfg: dict, ledger: Ledger, store: W.Store, now: pd.Timestamp, daily_fetch=None,
-                 minute_fetch=None) -> dict:
-    """The day-trade recorder (if enabled), then memory pruning. Fails loudly
+                 minute_fetch=None, post=requests.post) -> dict:
+    """The record-only recorders (day trades, the phase-18 shadow book and
+    LLM proposals; each only if enabled), then memory pruning. Fails loudly
     if memory lost rows, and after a size emergency (lessons deleted)."""
     st, sv = ledger.state, cfg["services"]
     if not st:
@@ -1108,6 +1154,12 @@ def run_services(cfg: dict, ledger: Ledger, store: W.Store, now: pd.Timestamp, d
             daily_fetch = bars_live(dk, ds, cfg)
             minute_fetch = lambda s, a, b: LV.alpaca_minutes(dk, ds, s, a, b, feed=cfg["bars"]["feed"])  # noqa: E731
         out["daytrade"] = record_daytrade(cfg, st, mem, store, daily_fetch, minute_fetch, now)
+    if sv.get("shadow_book", {}).get("enabled"):
+        if daily_fetch is None:
+            daily_fetch = bars_live(os.environ["ALPACA_DATA_KEY"], os.environ["ALPACA_DATA_SECRET"], cfg)
+        out["shadow_book"] = record_shadow_book(cfg, st, ledger, daily_fetch, now)
+    if sv.get("llm_shadow", {}).get("enabled"):
+        out["llm_shadow"] = record_llm_shadow(cfg, st, ledger, mem, now, post)
     if (ledger.root / "memory").exists():
         out["prune"] = mem.prune(now, sv["memory"])
         if events_on(cfg):

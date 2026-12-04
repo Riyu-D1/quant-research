@@ -1,0 +1,200 @@
+# Phase 18 — edge hunt: find a real edge, honestly (docs/PHASE18_EDGE_HUNT.md)
+# PREDECLARED. Committed before any phase-18 return is scored; its sha256 is
+# written into docs/PHASE18_EDGE_HUNT.md in the same commit. Later changes
+# are amendments, listed in the doc with a date and a reason. Each scoring
+# stage (dev, holdout) runs ONCE on Actions and refuses a second run once
+# its json exists. Nothing is tuned on a score: every parameter below is a
+# published default or fixed here before any run. Every scored variant x
+# window counts toward n_trials in results/holdout_log.jsonl (SPY and the
+# committed book records B50p / QV50p / META are benchmarks, not trials).
+#
+# Streams: 1 fair leaderboard (harness + rebuilt rivals), 2 multi-asset trend
+# core with cash, 3 memory that adapts (brain tiers, four-way ablation),
+# 4 LLM proposer (shadow only, post-cutoff plan; no trial), 5 two literature
+# paths (volatility-managed equity; risk-factor similarity on FUTURE filings
+# only, which cannot be scored yet: 0 trials).
+
+prior_trials: 1809                     # max n_trials after phase 17
+
+# ---------------------------------------------------------------------------
+# data — free, keyless, robots.txt-allowed only (checked 2026-12-04 with
+# webdata.robots_allows semantics). Yahoo (query1/query2), Stooq and the
+# Nasdaq API answer `Disallow: /`; iShares product pages and LBMA prices
+# answer 403. So there is NO allowed free daily total-return source for
+# ETFs, gold, REITs or commodities before 2016 (Alpaca SIP starts 2016-01).
+# Era A therefore uses index proxies with ETF-like costs and fees; era B
+# uses the real ETFs (Alpaca SIP, adjustment=all) of the phase-11 dump.
+data:
+  ff_us: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_daily_CSV.zip
+  ff_intl: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/Developed_ex_US_3_Factors_Daily_CSV.zip
+  ff_ind49: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/49_Industry_Portfolios_daily_CSV.zip
+  fred: https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}
+  # par-bond total return from a constant-maturity yield: hold a par bond
+  # (semi-annual coupon = yesterday's yield) one session, reprice at today's
+  # yield with maturity shortened by 1/252, plus accrued coupon.
+  bonds: {UST10: {series: DGS10, maturity: 10}, UST20: {series: DGS20, maturity: 20}}
+  rates_series: DGS10                  # regime "rates" feature (both eras)
+
+# ---------------------------------------------------------------------------
+# windows
+sample:
+  a_sim_start: "1995-01-03"            # era A books start (flat, all cash) here; 1995-2006 is warm-up, never scored
+  dev: ["2007-01-02", "2023-12-29"]    # era A, post-publication of Faber (2007); the PASS window
+  holdout: ["2024-01-02", "2026-11-30"]  # era A, used ONCE (holdout stage); ends at the last day every series covers
+  b_sim_start: "2017-01-03"            # era B (real ETFs; books flat here)
+  era_b: ["2019-01-02", "2026-11-23"]  # era B scored window = META's first day .. the books' last day (holdout stage)
+# The dev stage slices every input to days < holdout[0] before any signal is
+# built, so nothing in dev can read the holdout.
+
+# ---------------------------------------------------------------------------
+# costs — one model for every rebuilt book (stream 1). Per side: half-spread
+# (bps, by fund liquidity) + slip_bps; sells also pay sell_fee_bps (SEC/TAF).
+# A rebalance trades a leg only if |target - actual| >= band or the target is
+# 0 (the repo's 2% band); the residual sits in CASH. A decision made at close
+# t trades at close t+1 (lag 1 session). Era A index proxies also pay the
+# ETF's expense ratio daily (`er`, per year); era B prices are already net.
+costs: {slip_bps: 5.0, sell_fee_bps: 0.3, band: 0.02, lag: 1}
+assets_a:
+  US: {src: ff_us, hs_bps: 1, er: 0.000945, etf: SPY}       # FF US total market (Mkt-RF + RF)
+  INTL: {src: ff_intl, hs_bps: 1, er: 0.0035, etf: EFA}     # FF developed ex-US market, USD
+  UST10: {src: UST10, hs_bps: 1, er: 0.0015, etf: IEF}
+  UST20: {src: UST20, hs_bps: 1, er: 0.0015, etf: TLT}
+  GOLDM: {src: ff_ind49_Gold, hs_bps: 2, er: 0.0051, etf: GDX}   # FF49 precious-metal miners (no free daily gold)
+  CASH: {src: ff_rf, hs_bps: 1, er: 0.001354, etf: BIL}     # T-bills
+assets_b:                              # Alpaca SIP closes, adjustment=all (phase-11 dump)
+  SPY: {hs_bps: 1}
+  EFA: {hs_bps: 1}
+  EEM: {hs_bps: 2}
+  IEF: {hs_bps: 1}
+  TLT: {hs_bps: 1}
+  AGG: {hs_bps: 1}
+  GLD: {hs_bps: 1}
+  DBC: {hs_bps: 2}
+  VNQ: {hs_bps: 2}
+  CASH: {hs_bps: 1, etf: BIL}
+sleeve_cost_bps: {equity_book: 7.0, etf: 6.0}   # switching between sleeves (stream 3), per side
+
+# ---------------------------------------------------------------------------
+# rules (quant_research.trendcore). Monthly rules decide at the last close of
+# each month from closes <= that day; `sma_daily` decides every day.
+# Signals compare an asset's trailing total return with CASH's over the same
+# days ("beats cash"). Era-specific asset lists are filled in from `universe`.
+universe:
+  a: {eq: US, five: [US, INTL, UST10, UST20, GOLDM], all: [US, INTL, UST10, UST20, GOLDM],
+      bond: UST10, defensive: [UST10, UST20, GOLDM], momtop_k: 2}
+  b: {eq: SPY, five: [SPY, EFA, IEF, DBC, VNQ], all: [SPY, EFA, EEM, TLT, IEF, GLD, DBC, VNQ],
+      bond: AGG, defensive: [IEF, TLT, GLD], momtop_k: 3}
+rules:
+  SPY: {kind: hold, w: {eq: 1.0}, trial: false}                     # benchmark
+  # stream 1: rebuilt rivals
+  R6040: {kind: hold, w: {eq: 0.6, bond: 0.4}}                      # Vanguard-Balanced-style 60/40
+  R200: {kind: sma_daily, asset: eq, days: 200}                     # SPY 200-day trend rule (to cash)
+  RGTAA: {kind: faber, assets: five, months: 10}                    # Faber (2007) GTAA-5, 10-month SMA (= stream-2 F10)
+  REW: {kind: hold, w: equal_all}                                   # equal weight
+  RMOM: {kind: momtop, assets: all, days: 252}                      # naive relative momentum, top k by 12m return
+  RTIDX: {kind: trendidx, assets: all, days: 252, vol_days: 63}     # multi-asset trend index proxy: inverse-vol, 12m long/flat
+  # stream 2: multi-asset trend core with cash (long only, unlevered)
+  TSM: {kind: tsmom, assets: all, days: 252, skip: 21}              # Moskowitz-Ooi-Pedersen 12-1, equal weight
+  VOTE: {kind: vote, assets: all, horizons: [21, 63, 252]}          # 1/3/12-month vote (Hurst-Ooi-Pedersen blend)
+  VOTE_VT: {kind: vote_vt, assets: all, horizons: [21, 63, 252], vol_days: 63, cov_days: 252, target: 0.10}
+  RO_DIV: {kind: ro_div, equity: eq, defensive: defensive, months: 10}   # equity, or trending defensives below the 10m SMA
+  WF: {kind: wf, pool: [RGTAA, TSM, VOTE, VOTE_VT, RO_DIV], default: RGTAA, min_years: 3}
+  # stream 5, path A: volatility-managed equity, real time, unlevered
+  VM_MM: {kind: volman_mm, asset: eq, min_months: 120}              # Moreira-Muir c/RV, c from past months only (Cederburg et al.)
+  VM_VT: {kind: volman_vt, asset: eq, days: 21, target: 0.12}       # vol target 12%, cap 1
+# WF: each December's last close, the pool member with the best Sharpe (excess
+# of CASH, after costs) from its sim start to that day; held for the next
+# calendar year (default until min_years of history). Switching is traded.
+# VM_MM: w_t = min(1, c_t / RV_t), RV_t = sum of squared daily returns of the
+# month ending t; c_t = std(r_m) / std(r_m / RV_{m-1}) over all months <= t.
+
+# ---------------------------------------------------------------------------
+# stream 3: memory that adapts (quant_research.brain) — no LLM.
+# Sleeves are after-cost books; the memory picks a monthly mix of them from
+# remembered outcomes in matching regimes, point-in-time only.
+memory:
+  sleeves:
+    a: {equity: [US], tc: RGTAA, cash: CASH}
+    b: {equity: [SPY, QV50p, B50p], tc: RGTAA, cash: null}
+  regime:
+    trend_months: 10                   # equity sleeve proxy above its 10-month SMA of month-end closes
+    vol_days: 21
+    vol_buckets: [0.12, 0.20]          # annualised realised vol: low / mid / high
+    rates_days: 126                    # DGS10 change over 126 sessions: up (> 0) / down
+  episodes:                            # L1 episodic: one per monthly decision, outcome = sleeve returns to the next decision
+    stub_strength: 0.5                 # a stub unless |surprise z| > 2 or the base mix lost money (then 1.0)
+    surprise_z: 2.0
+    min_hist: 12                       # surprise needs 12 past episodes
+    risk_loss: -0.05                   # base month <= -5%: risk-tagged (half-life x2; x1.5 recall weight in the high-vol bucket)
+    half_life_days: 730
+    confirm_mult: 2.0                  # each confirmed use of a rule doubles its evidence's half-life
+    half_life_cap_days: 2920
+    prune_strength: 0.1                # forgotten below this
+  rules:                               # L2 semantic: "sleeve s beats the base mix next month in scope g"
+    scopes: [fine, coarse]             # fine = (trend, vol, rates); coarse = (trend)
+    min_support: 8.0                   # strength-weighted episodes
+    promote_conf: 0.60                 # posterior mean of Beta(1 + wins, 1 + losses) on the training part
+    holdout_frac: 0.25                 # newest 25% of the scope's episodes (>= 2) held out: hit rate must be >= 0.5
+    supersede_after: 3                 # consecutive contradictions of a used rule -> superseded (archived)
+    expire_days: 1095                  # an active rule with no episode in its scope for 3 years expires
+  decide:                              # L3 procedural (frozen here, changed only by a reviewed PR)
+    tilt: 0.5                          # move half the book to the most confident active rule's sleeve (most specific scope)
+    cash_cap: 0.5
+  shuffles: 200                        # control C: each episode stored under a label drawn from the labels seen so far
+  seed: 18
+# Arms (both eras): A = algorithm alone (static base mix: equal weight of the
+# equity sleeves and TC); B = A + memory; C = A + shuffled memory (200 seeds);
+# D = simplest regime rule (equity sleeves equally while the equity proxy is
+# above its 10-month SMA, else 100% TC). Sleep (decay, distil, prune) runs
+# before every monthly decision in the backtest (weekly in live service code).
+# PREDECLARED METRIC: after-cost Sharpe (excess of CASH) of the arm's book.
+# Memory COUNTS only if B > A, B > D and B > the 95th percentile of C on
+# era-A dev, AND B > A on era-A holdout. Rule calibration (Brier vs the base
+# rate on decisions that used a rule) is reported, not a pass condition.
+
+# ---------------------------------------------------------------------------
+# PASS rules (judged per variant; frozen)
+bar:
+  edge:                                # "we found an edge" — all of:
+    dev_ir: 0.30                       # era-A dev: IR vs SPY (after costs) > 0.30
+    mdd_cap: -0.20                     # max DD no worse than SPY's AND above -20% (dev and holdout)
+    dsr: 0.95                          # era-A dev deflated Sharpe (Bailey & Lopez de Prado), n = running n_trials,
+                                       # sigma = std of the annualised Sharpes of the phase-18 dev variants
+    holdout_ir: 0.0                    # era-A holdout IR vs SPY > 0
+    era_b_beats: [SPY, R6040, R200, B50p, QV50p, META]   # era-B Sharpe above each
+  shadow:                              # "a smaller-drawdown record near market return" — NOT an edge; may earn
+    sharpe_gain: 0.10                  # a default-off record-only shadow book: era-A dev Sharpe >= SPY + 0.10,
+    mdd_frac: 0.60                     # |max DD| <= 0.6 x SPY's, CAGR >= SPY - 2 points, Sharpe above R6040 and
+    cagr_gap: 0.02                     # R200, and era-A holdout max DD no worse than SPY's
+  haircut: 0.58                        # McLean & Pontiff (2016): published gains read 58% lower post-publication
+
+# ---------------------------------------------------------------------------
+# stream 4: LLM proposer — shadow only (configs/meta_services.yaml llm_shadow,
+# enabled: false). Scored only on decisions dated after the model's release
+# date (an upper bound for its training cutoff) + margin; needs >= 20
+# proposals and >= 3 months. Zero history exists today: no trial, no claim.
+# stream 5, path B: risk-factor-section similarity (phase-17 sim_rf, IC t
+# 3.15 in-sample) — only on 10-K/10-Q filings accepted after 2026-12-04;
+# needs >= 12 months of new filings; 0 trials now.
+llm_eval: {horizon_days: 5, min_events: 20, min_months: 3, margin_days: 30}
+sim_rf_forward: {first_filing_after: "2026-12-04", min_months: 12}
+
+# ---------------------------------------------------------------------------
+# AMENDMENT 2 (2026-12-04, after the dev run, before the holdout; see the doc).
+# The dev run showed the memory never promoted a rule: with the weighted
+# support above, the largest scope's training support peaks at 7.7 < 8
+# (a diagnostic that printed rule statistics only), so MA_B was MA_A by
+# construction. The research input's rule is a minimum episode COUNT
+# (n_support). MA_B2 / MA_C2 = MA_B / MA_C with the support counted in
+# training episodes; everything else (confidence weights, hold-out, decay,
+# tilt, metric, pass rule vs MA_A, MA_D and the 95th percentile of MA_C2)
+# unchanged. Scored once on era-A dev (stage mem2), then in the holdout.
+memory2:
+  rules: {support: count}
+
+# ---------------------------------------------------------------------------
+# trial accounting
+trials:
+  dev: 17          # era A dev: 6 rivals + 5 trend-core + 4 memory arms (C = 1) + 2 vol-managed
+  mem2: 2          # amendment 2: MA_B2, MA_C2 on era-A dev
+  holdout: 38      # era A holdout: the same 19; era B: the same 19 on real ETFs / books
