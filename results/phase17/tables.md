@@ -33,6 +33,39 @@ n = 1760 trials.
 
 Verdict: `{"T10_50": {"ff_post_2007_pass": true, "books_pass": [], "adopt_default_off": false}, "T10_100": {"ff_post_2007_pass": false, "books_pass": [], "adopt_default_off": false}, "TWF_50": {"ff_post_2007_pass": false, "books_pass": ["B50p"], "adopt_default_off": false}}`
 
+## Filing reader (Lazy Prices) on the QV50p sleeve, 2017-2026, after costs
+
+n = 1809 trials. QV50p reproduces phase 13 (max |yearly diff| 4.7e-11).
+
+| book | CAGR | Sharpe | max DD | vs SPY (excess / IR) |
+|---|---|---|---|---|
+| QV50p | +14.1% | 0.68 | -34.8% | -0.1% / -0.02 |
+| QV50p_LP | +13.0% | 0.62 | -35.2% | -1.1% / -0.18 |
+| LP50 | +11.8% | 0.56 | -40.8% | -2.1% / -0.42 |
+
+| year | QV50p | QV50p_LP | LP50 |
+|---|---|---|---|
+| 2017 | +23.8% | +21.4% | +16.9% |
+| 2018 | -6.5% | -1.2% | -9.1% |
+| 2019 | +34.0% | +31.4% | +32.5% |
+| 2020 | +13.3% | +9.5% | +3.8% |
+| 2021 | +35.2% | +33.2% | +35.3% |
+| 2022 | -16.5% | -17.6% | -19.7% |
+| 2023 | +24.6% | +21.5% | +14.8% |
+| 2024 | +19.5% | +15.4% | +27.7% |
+| 2025 | +13.6% | +16.0% | +19.5% |
+| 2026 | +8.6% | +7.4% | +7.3% |
+
+| feature | months | mean IC | t |
+|---|---|---|---|
+| sim_doc | 117 | +0.0029 | +0.43 |
+| sim_rf | 117 | +0.0224 | +3.15 |
+| d_neg | 117 | -0.0024 | -0.31 |
+| d_unc | 117 | -0.0033 | -0.66 |
+| size_chg | 117 | -0.0084 | -1.44 |
+
+Verdict: `{"cagr": false, "sharpe": false, "mdd": true, "years_won": ["2018", "2025"], "ic_t": 0.4279501068728452, "pass": false}`
+
 ## Day trading (record only), 2019-01-02 .. 2026-11-23
 
 n = 1784 trials.
