@@ -56,8 +56,10 @@ on:
       - src/quant_research/**
       - configs/meta_bot.yaml
       - configs/meta_events.yaml
+      - configs/meta_services.yaml
       - tests/test_meta_bot.py
       - tests/test_phase16.py
+      - tests/test_phase17.py
       - tests/fixtures/meta/**
       - .github/workflows/meta_bot.yml
 
@@ -89,7 +91,7 @@ jobs:
           uv sync --frozen --no-install-package torch --no-install-package xgboost
           --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
       - name: META tests (synthetic, offline) + the paper-bot tests it must not change
-        run: uv run --no-sync python -m pytest tests/test_meta_bot.py tests/test_phase16.py tests/test_paper_trade.py tests/test_workflows.py -q
+        run: uv run --no-sync python -m pytest tests/test_meta_bot.py tests/test_phase16.py tests/test_phase17.py tests/test_paper_trade.py tests/test_workflows.py -q
       - name: dry-run ticks (fake market, broker, journal) + scorecard
         run: |
           for t in 2026-11-27T22:30:00Z 2026-11-30T15:30:00Z 2026-11-30T22:30:00Z 2026-12-01T22:30:00Z; do

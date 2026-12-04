@@ -1,0 +1,40 @@
+# Phase 17 — background services of the META paper bot
+# (docs/PHASE17_SLOW_EDGES.md). A separate file, so the hashes of
+# configs/meta_bot.yaml and configs/meta_events.yaml do not change.
+# Both services run only in the daily `collect` job of meta_bot.yml
+# (10:40 UTC, before the open), never inside a trading tick, and neither
+# can place, change or size an order.
+
+# Memory that forgets (quant_research.memory). It acts only on
+# results/meta/memory/, which exists only once event flags (meta_events.yaml
+# mode) or the day-trade recorder below are switched on.
+#   short-term  raw flags, actions, outcomes, marks, day-trade records:
+#               expire once older than raw_ttl_days (by the week); while
+#               the memory is over max_mb the ttl halves, never below
+#               min_ttl_days
+#   long-term   lessons (counts, sums, hits, dates per week and category),
+#               trust changes, the prune log: kept; deleted only in a size
+#               emergency (still over max_mb at min_ttl_days), which fails
+#               the run so a human looks
+# Pruning never changes a trust value or a trade: trust reads both tiers.
+memory:
+  raw_ttl_days: 180
+  min_ttl_days: 30
+  max_mb: 50
+  vault_dir: ""          # e.g. results/meta/vault: also write the lessons as a Markdown note
+                         # for a VAULT (Engram) vault; "" = off. The bot never reads it.
+
+# Paper day-trading shadow (quant_research.daytrade). RECORD ONLY: it reads
+# Alpaca 1-minute bars (the market-data keys the META tick already has),
+# simulates the setups below with costs and writes the trades to memory
+# table `daytrade`. It never sends an order. The phase-17 backtest reads
+# these same rules (configs/experiments/phase17_us.yaml).
+daytrade:
+  enabled: false
+  lookback_days: 7       # record every complete session of the last 7 calendar days not yet recorded
+  universe: {fixed: [SPY, QQQ], n_stocks: 18, lookback: 63}
+  setups:
+    ORB30: {range_min: 30, last_entry: "15:00"}
+    VWAP_RC: {below_min: 15, last_entry: "15:00"}
+    IMOM: {entry: "15:30", symbols: [SPY, QQQ]}
+  costs: {slip_bps: 1.0, fee_bps: 0.3}

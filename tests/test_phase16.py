@@ -34,6 +34,7 @@ import phase16_us as P16  # noqa: E402
 import test_meta_bot as TM  # noqa: E402
 
 from quant_research import eventflags as EF  # noqa: E402
+from quant_research import memory as MEM  # noqa: E402
 from quant_research import meta as MT  # noqa: E402
 from quant_research import webdata as W  # noqa: E402
 
@@ -194,14 +195,14 @@ def test_hard_limits_cap_actions_turnover_and_never_short():
 
 
 def test_memory_fails_loudly_when_rows_go_missing(tmp_path):
-    mem = EF.Memory(W.Store(tmp_path / "memory"))
+    mem = MEM.Memory(W.Store(tmp_path / "memory"))
     now = pd.Timestamp("2026-12-01T15:00:00Z")
     fl = pd.DataFrame([{c: "x" for c in EF.FLAG_COLS} | {"flag_id": "f1"}])
     assert mem.add("flags", fl, now) == 1 and mem.add("flags", fl, now) == 0     # idempotent
     rows = mem.counts()
     mem.verify(rows)
     (tmp_path / "memory" / "flags.csv").unlink()
-    with pytest.raises(RuntimeError, match="event memory is missing rows"):
+    with pytest.raises(RuntimeError, match="memory is missing rows"):
         mem.verify(rows)
 
 
@@ -271,10 +272,10 @@ def test_shadow_records_flags_outcomes_and_trust_but_never_trades(tmp_path, worl
     assert rec["event_flags"]["mode"] == "shadow" and (ctx.ledger.root / "event_trust.csv").exists()
     assert not mem.get("actions").shape[0]                                # shadow never decides or trades
     assert not ctx.ledger.table("trades")["reason"].str.startswith("monitor").any()
-    assert ctx.ledger.state["events"]["rows"]["flags"] == 1
+    assert ctx.ledger.state["memory"]["rows"]["flags"] == 1
     (ctx.ledger.root / "memory" / "outcomes.csv").unlink()                # a lost memory table ...
     ctx.now = pd.Timestamp("2026-12-03T22:30:00Z")
-    with pytest.raises(RuntimeError, match="event memory is missing rows"):   # ... stops the next run
+    with pytest.raises(RuntimeError, match="memory is missing rows"):   # ... stops the next run
         MB.run_daily(ctx)
 
 
@@ -336,7 +337,7 @@ def test_act_respects_the_turnover_cap(tmp_path, world):
 
 
 def test_scorecard_shows_the_event_section(tmp_path):
-    mem = EF.Memory(W.Store(tmp_path / "meta" / "memory"))
+    mem = MEM.Memory(W.Store(tmp_path / "meta" / "memory"))
     now = pd.Timestamp("2026-12-01T22:00:00Z")
     fl = pd.DataFrame([{"flag_id": f"f{i}", "item_id": f"alpaca:{i // 2}:AAA", "source": "news", "symbol": "AAA",
                         "available_at": "2026-12-01T14:00:00Z", "category": "legal", "direction": -1,

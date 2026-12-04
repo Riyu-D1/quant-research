@@ -95,3 +95,20 @@
 - FRED's ICE high-yield OAS (BAMLH0A0HYM2) now serves only ~3 years; use BAA10Y for a credit spread with
   history. GDELT DOC answers bursts (and some shared IPs) with a plain-text "limit requests" note.
 
+- Phase 17 (`docs/PHASE17_SLOW_EDGES.md`, spec `configs/experiments/phase17_us.yaml`): `phase17.yml` from
+  `phase17/slow-edges` with `[p17:trend]` (once), `[p17:filings]` (3 SEC shards, ~9 req/s total -> artifact
+  `phase17-filings`), `[p17:minute]` (Alpaca 1-min bars, paper data keys -> artifact `phase17-minute`),
+  `[p17:check]` (no returns), `[p17:fdev]` (once) and `[p17:daytrade]` (once). Data stages run in parallel;
+  scoring stages share one concurrency group (they all write `holdout_log.jsonl`).
+- `configs/meta_services.yaml` (phase 17): `memory` (two tiers, `quant_research.memory`) and `daytrade`
+  (record-only recorder, `enabled: false`). Both run only in the daily `collect` job (`meta_bot.run_services`),
+  never in a tick. Trust reads both memory tiers (`Memory.weekly_sums`), so pruning never changes a trust value;
+  `state.json` keeps memory row counts under `memory.rows` (was `events.rows` in phase 16, never written live).
+- The `meta-state` branch tree still carries ~370 MB of master files copied in before the PR #22 fix (the save
+  step only rewrites `results/meta` + `data/web`). The memory cap measures `results/meta/memory` only.
+- Push-tag runs can be created ~10 minutes after the push (seen 2026-12-04, GitHub status green). Check
+  `gh api "repos/Riyu-D1/quant-research/actions/runs?head_sha=<sha>"` before re-pushing a tag: a late duplicate in
+  a shared concurrency group replaces any *pending* run, which could cancel a queued once-only stage.
+- Rebuilding a committed book can differ run to run by a marginal trade (phase 17: QV50p 1.25e-4 in one attempt,
+  4.7e-11 on the identical rerun; phase 16's B50p gap may be the same). Keep reproduction gates; when one fires,
+  rerun once before concluding the book changed.

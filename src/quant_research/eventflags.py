@@ -9,9 +9,8 @@ live bot (scripts/meta_bot.py) and the backtest (scripts/phase16_us.py):
             llama.cpp server). LLM output is validated field by field; the
             ticker, URL and timestamp always come from the item, never from
             the model.
-  memory    append-only tables (flags, actions, outcomes, marks) on a
-            webdata.Store; anything with the same append/asof/load methods
-            (e.g. a VAULT backend) can replace it.
+  memory    quant_research.memory (phase 17): raw tables (flags, actions,
+            outcomes, marks) that expire, and distilled lessons that stay.
   outcomes  direction x (stock - SPY) forward return from the first open
             after the flag was available, minus a round-trip cost.
   trust     per (extractor, category), from realised weekly gains of the
@@ -297,35 +296,6 @@ def fetch_alpaca_news(key: str, secret: str, start: pd.Timestamp, end: pd.Timest
 # memory
 
 
-class Memory:
-    """The bot's event memory: flags, actions, outcomes, 1h price marks.
-    Append-only (webdata.Store semantics: every row keeps first_seen and is
-    never revised in place). `verify` fails loudly if a table has fewer
-    rows than the state recorded — memory lost in a save/restore."""
-    KEYS = {"flags": ["flag_id"], "actions": ["flag_id"], "outcomes": ["flag_id", "horizon"],
-            "marks": ["flag_id"]}
-
-    def __init__(self, store):
-        self.store = store
-
-    def add(self, table: str, df: pd.DataFrame, now: pd.Timestamp) -> int:
-        return self.store.append(table, df, self.KEYS[table], now)
-
-    def get(self, table: str) -> pd.DataFrame:
-        df = self.store.load(table)
-        return df.drop_duplicates(self.KEYS[table], keep="last") if len(df) else df
-
-    def counts(self) -> dict[str, int]:
-        return {t: len(self.store.load(t)) for t in self.KEYS}
-
-    def verify(self, expected: dict[str, int]) -> None:
-        have = self.counts()
-        short = {t: (have.get(t, 0), n) for t, n in expected.items() if have.get(t, 0) < n}
-        if short:
-            raise RuntimeError(f"event memory is missing rows (have, recorded): {short} — the state "
-                               "branch lost results/meta/memory. Restore it from a meta-tick artifact.")
-
-
 # ---------------------------------------------------------------------------
 # outcomes
 
@@ -385,18 +355,36 @@ def forward(flags: pd.DataFrame, open_: pd.DataFrame, cost: pd.DataFrame, core: 
 # trust
 
 
-def weekly_gains(outcomes: pd.DataFrame, flags: pd.DataFrame, horizon: str) -> pd.DataFrame:
-    """weeks (Monday of the exit week) x (extractor, category): mean gain of
-    the NEGATIVE flags whose `horizon` label exited that week."""
+def weekly_sums(outcomes: pd.DataFrame, flags: pd.DataFrame, horizon: str) -> pd.DataFrame:
+    """(week = Monday of the exit week, extractor, category) -> n and sum of
+    the gains of the NEGATIVE flags whose `horizon` label exited that week."""
+    cols = ["week", "extractor", "category", "n", "sum"]
+    if outcomes.empty or flags.empty:
+        return pd.DataFrame(columns=cols)
     o = outcomes[outcomes["horizon"] == horizon].merge(
         flags[["flag_id", "extractor", "category", "direction"]], on="flag_id")
     o = o[o["direction"].astype(int) < 0]
     if o.empty:
-        return pd.DataFrame()
-    ex = pd.to_datetime(o["exit"])
+        return pd.DataFrame(columns=cols)
+    ex = pd.to_datetime(o["exit"], utc=True).dt.tz_localize(None)
     wk = (ex - pd.to_timedelta(ex.dt.weekday, unit="D")).dt.normalize()
-    return o.assign(week=wk.values, gain=o["gain"].astype(float)).pivot_table(
-        index="week", columns=["extractor", "category"], values="gain", aggfunc="mean").sort_index()
+    g = o.assign(week=wk.values, gain=o["gain"].astype(float)).groupby(["week", "extractor", "category"])["gain"]
+    return g.agg(n="count", sum="sum").reset_index()[cols]
+
+
+def weekly_pivot(sums: pd.DataFrame) -> pd.DataFrame:
+    """weekly_sums rows -> weeks x (extractor, category) mean gain."""
+    if sums.empty:
+        return pd.DataFrame()
+    s = sums.groupby(["week", "extractor", "category"])[["n", "sum"]].sum().reset_index()
+    return s.assign(g=s["sum"] / s["n"]).pivot_table(
+        index="week", columns=["extractor", "category"], values="g", aggfunc="sum").sort_index()
+
+
+def weekly_gains(outcomes: pd.DataFrame, flags: pd.DataFrame, horizon: str) -> pd.DataFrame:
+    """weeks (Monday of the exit week) x (extractor, category): mean gain of
+    the NEGATIVE flags whose `horizon` label exited that week."""
+    return weekly_pivot(weekly_sums(outcomes, flags, horizon))
 
 
 def trust_from_weekly(G: pd.DataFrame, cfg: dict) -> pd.DataFrame:
@@ -422,14 +410,14 @@ def trust_from_weekly(G: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["extractor", "category", "weeks", "mean_gain", "t", "trust"])
 
 
-def trust_now(memory: Memory, cfg: dict, now: pd.Timestamp) -> pd.DataFrame:
-    """Trust from completed weeks only (exit week before now's week)."""
-    o, f = memory.get("outcomes"), memory.get("flags")
-    if o.empty or f.empty:
+def trust_now(memory, cfg: dict, now: pd.Timestamp) -> pd.DataFrame:
+    """Trust from completed weeks only (exit week before now's week), over
+    both memory tiers (memory.weekly_sums: distilled lessons + raw rows)."""
+    G = weekly_pivot(memory.weekly_sums(cfg["trust"]["horizon"]))
+    if G.empty:
         return pd.DataFrame(columns=["extractor", "category", "weeks", "mean_gain", "t", "trust"])
-    G = weekly_gains(o, f, cfg["trust"]["horizon"])
     n = pd.Timestamp(now).tz_convert(ETZ).tz_localize(None).normalize()
-    G = G[G.index < n - pd.Timedelta(days=n.weekday())] if len(G) else G
+    G = G[G.index < n - pd.Timedelta(days=n.weekday())]
     return trust_from_weekly(G, cfg) if len(G) else trust_from_weekly(pd.DataFrame(), cfg)
 
 

@@ -1,0 +1,114 @@
+# Phase 17 — slow edges: can anything here beat the market after costs?
+# PREDECLARED. Committed before any phase-17 return is scored; its sha256 is
+# written into docs/PHASE17_SLOW_EDGES.md in the same commit. Later changes
+# are amendments, listed in the doc with a date and a reason. Each scoring
+# stage runs ONCE on Actions and refuses a second run once its json exists.
+#
+# Three tests (the memory service, stream 4, is code, not an experiment):
+#   trend     a risk-off switch: part of the book to T-bills while the market
+#             is below its 10-month average (Faber 2007)
+#   filings   "Lazy Prices": 10-K / 10-Q year-over-year text change as a tilt
+#             of the quality/value sleeve (QV50p), rules only
+#   daytrade  three common intraday setups on liquid names, record only
+# A null result is a result. Nothing is tuned on a score; every scored book x
+# window counts toward n_trials in results/holdout_log.jsonl.
+
+spec14: configs/experiments/phase14.yaml        # PIT S&P 500 core, simulator, costs, QV50p recipe
+services: configs/meta_services.yaml            # the day-trade rules under test (one rule, live = backtest)
+prior_trials: 1742                              # max n_trials after phase 16
+
+# ---------------------------------------------------------------------------
+# 1. TREND / RISK-OFF SWITCH
+# Signal (multiasset.month_end_trend_off): risk-off from a month-end close of
+# the market's total-return index below the mean of the last L month-end
+# closes, until the next month-end. A state known at close t is traded at
+# close t+1 (one full session late; conservative), so the book's exposure on
+# return day t is 1 - frac x off(t-2). Cost of a switch: |change in exposure|
+# x (cost of the book side + cost of the cash side), per side = half-spread
+# bucket + 5 bps flat (the repo standard): SPY / BIL / the FF market 6 bps;
+# stock books and META 7 bps.
+trend:
+  ff_url: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_daily_CSV.zip
+  ff_windows: {pre_publication: ["1928-01-01", "2006-12-31"], post_publication: ["2007-01-01", "2026-11-23"]}
+  books:                       # committed after-cost daily records (yearly episodes, phase 13 / 15 simulators)
+    SPY: {file: results/phase13/dev_daily.csv, col: A_spy, cost_bps: 6.0}
+    B50p: {file: results/phase13/dev_daily.csv, col: B50p, cost_bps: 7.0}
+    QV50p: {file: results/phase13/dev_daily.csv, col: QV50p, cost_bps: 7.0}
+    META: {file: results/phase15/replay_daily.csv, col: META, cost_bps: 7.0}
+  book_window: ["2017-01-03", "2026-11-23"]      # META exists from 2019-01-02
+  signal_px: SPY               # books: SPY's adjusted close from the phase-11 dump (2016-01 on); FF: its own index
+  cash: BIL                    # books: BIL from the phase-11 ETF bars; FF: RF
+  cash_cost_bps: 6.0
+  variants:
+    T10_50: {months: 10, frac: 0.5}      # PRIMARY: half the book to T-bills
+    T10_100: {months: 10, frac: 1.0}
+    TWF_50: {months: walk_forward, frac: 0.5}
+  # TWF: each 1 January, L in `grid` with the best Calmar (CAGR / |max DD|) of
+  # the frac-0.5 overlay on the FF market from 1928-01-01 to the day before
+  # (ties -> 10; L = 10 until 5 years of history exist); applied to that
+  # calendar year, for the FF market and the books.
+  grid: [6, 8, 10, 12]
+  # PASS (per series): max drawdown at least 5 points shallower AND CAGR at
+  # most 1.0 point a year lower than the same series without the switch.
+  # Verdict for T10_50: adopt as a default-OFF META option only if it passes
+  # on the FF market 2007-2026 AND on at least 3 of the 4 books.
+  pass: {mdd_gain: 0.05, cagr_loss: 0.01, min_books: 3}
+  trials: 18                   # 3 variants x (2 FF windows + 4 books)
+
+# ---------------------------------------------------------------------------
+# 2. FILING READER ("Lazy Prices", Cohen, Malloy & Nguyen 2020)
+# Data (stage filings, no returns): every 10-K and 10-Q (no amendments, no
+# 10-KT) filed from `since` by a CIK of results/phase14/ciks.csv universe
+# sp500; the primary document from EDGAR; features by quant_research.filings
+# (sim_doc, sim_rf, d_neg, d_unc, size_chg vs the same form 330-400 days of
+# report date earlier). Known from the first 16:00 ET decision close strictly
+# after the EDGAR acceptance time (submissions acceptanceDateTime, UTC); a
+# symbol carries its latest filing's value for at most valid_days.
+# Not used on history: an LLM (no free bulk route, and an open model trained
+# on later text would know the outcome — look-ahead).
+filings:
+  since: "2014-06-01"
+  forms: ["10-K", "10-Q"]
+  shards: 3
+  rps_per_shard: 3.0           # 9 requests / s in total, under the SEC's 10 / s
+  max_doc_mb: 40
+  valid_days: 200
+  episodes_from: 2017          # yearly episodes 2017 .. 2026-11-23, phase-14 core
+  books:
+    QV50p: {comp: qvp, n: 20, core: 0.5}                         # base, rebuilt; must reproduce phase 13
+    QV50p_LP: {comp: qvp, n: 20, core: 0.5, veto: sim_doc, q: 0.20}   # QV50p minus the 20% most-changed filers
+    LP50: {comp: sim_doc, n: 20, core: 0.5}                      # 50% SPY + the 20 least-changed filers
+  # veto: on each day, among members with a sim_doc value, the bottom q by
+  # sim_doc are removed from the QV composite (names without a value stay).
+  reproduce: {file: results/phase13/dev_daily.csv, col: QV50p, tol: 1.0e-6}   # stop before any new book if not
+  ic:                          # monthly cross-sectional Spearman IC, last session of each month,
+    signs: {sim_doc: 1, sim_rf: 1, d_neg: -1, d_unc: -1, size_chg: -1}   # vs the next 21 sessions'
+    horizon: 21                # open-to-open return (entry the next open), S&P 500 members with a value
+    min_names: 20              # a month counts only with at least 20 such members
+  # PASS: QV50p_LP beats QV50p after costs on CAGR and Sharpe, max DD no worse
+  # by more than 1 point, at least 6 of the 10 years, AND the sim_doc IC has
+  # t > 2. Otherwise the stream stops: no live feature is built.
+  pass: {mdd_tol: 0.01, min_years: 6, ic_t: 2.0}
+  trials: 25                   # 2 books x 10 years + 5 feature ICs
+
+# ---------------------------------------------------------------------------
+# 3. PAPER DAY TRADING (record only)
+# Data (stage minute, no returns): Alpaca 1-minute SIP bars, regular hours,
+# for the symbols each year's rule picks (services daytrade.universe: SPY,
+# QQQ + the 18 S&P 500 PIT members with the largest mean daily dollar volume
+# over the last 63 sessions of the year before, from the phase-11 dump).
+# Setups, fills and costs: quant_research.daytrade with the live rules of
+# configs/meta_services.yaml (slip 1 bp + half-spread bucket on the prior
+# session's regular-hours dollar volume; sells + 0.3 bp fees). Stress: slip
+# 5 bps (the repo standard), reported, not a trial.
+# Account per setup: equal slots, one per symbol the setup may trade that
+# year; idle cash earns 0. Compared with SPY and BIL (phase-15 replay
+# streams) over the same days.
+daytrade:
+  window: ["2019-01-02", "2026-11-23"]
+  stress_slip_bps: 5.0
+  # PASS (per setup): mean net return per trade > 0 with a day-clustered
+  # t > 2, net mean positive in at least 6 of the 8 years, AND the account's
+  # CAGR above SPY's. The expected answer is no edge.
+  pass: {t: 2.0, min_years: 6}
+  trials: 24                   # 3 setups x 8 years

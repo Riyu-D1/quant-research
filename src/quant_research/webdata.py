@@ -197,6 +197,14 @@ class Store:
         out.to_csv(self.path(table), index=False)
         return len(new)
 
+    def replace(self, table: str, df: pd.DataFrame) -> None:
+        """Rewrite a table (memory pruning only; everything else appends)."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        df.to_csv(self.path(table), index=False)
+
+    def nbytes(self) -> int:
+        return sum(p.stat().st_size for p in self.root.glob("*.csv")) if self.root.exists() else 0
+
     def asof(self, table: str, t: pd.Timestamp, key: list[str] | None = None) -> pd.DataFrame:
         """Rows first seen at or before t (UTC); with `key`, the latest
         version per key as known at t."""

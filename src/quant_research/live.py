@@ -128,6 +128,17 @@ def alpaca_ohlcv(key: str, secret: str, symbols: list[str],
             for f in ("open", "close", "volume")}
 
 
+def alpaca_minutes(key: str, secret: str, symbols: list[str], start: pd.Timestamp, end: pd.Timestamp,
+                   feed: str = "sip", pause: float = 0.35, batch: int = 20) -> pd.DataFrame:
+    """1-minute bars (all hours) -> long frame symbol, t (UTC), o h l c v."""
+    rows = []
+    for bars in _bar_pages(key, secret, symbols, pd.Timestamp(start).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                           pd.Timestamp(end).strftime("%Y-%m-%dT%H:%M:%SZ"), "1Min", feed, pause, batch):
+        rows += [{"symbol": s.replace(".", "-"), "t": b["t"], "o": b["o"], "h": b["h"], "l": b["l"],
+                  "c": b["c"], "v": b["v"]} for s, bl in bars.items() for b in bl]
+    return pd.DataFrame(rows, columns=["symbol", "t", "o", "h", "l", "c", "v"])
+
+
 def spy_closes(key: str, secret: str, end: pd.Timestamp,
                days: int = SPY_LOOKBACK_D) -> pd.Series:
     wide = alpaca_bars(key, secret, ["SPY"],
