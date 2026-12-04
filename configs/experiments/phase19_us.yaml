@@ -1,0 +1,236 @@
+# Phase 19 — niche edges: where big money cannot go (docs/PHASE19_NICHE_EDGES.md)
+# PREDECLARED. Committed before any phase-19 return is scored; its sha256 is
+# written into docs/PHASE19_NICHE_EDGES.md in the same commit. Later changes
+# are amendments, listed in the doc with a date and a reason. Each scoring
+# stage (dev, holdout) runs ONCE on Actions and refuses a second run once its
+# json exists. Nothing is tuned on a score: every number below is a published
+# default, a liquidity rule or fixed here before any run. Every scored
+# variant x window counts toward n_trials in results/holdout_log.jsonl
+# (SPY, IWM, IJR, 60/40, the 200-day rule, ETF holds and the committed books
+# B50p / QV50p / META are benchmarks, not trials; placebos are controls).
+#
+# Streams: 1 under-covered small / micro-cap text and filing events (insider
+# buys, going-concern language dropped, 10-K "non-changers", PEAD control),
+# 2 structural flows (S&P 500 deletions, December tax-loss -> January,
+# turn of the month), 3 benchmark the field (one table, same dates and costs),
+# 4 at most two ideas from recent papers (one qualified: insider buys far
+# below the 52-week high), 5 forward clock (record-only shadow books; config,
+# not a trial), 6 read-only API (no trial).
+
+prior_trials: 1866                     # max n_trials after phase 18
+spec14: configs/experiments/phase14.yaml
+spec18: configs/experiments/phase18_us.yaml
+
+# ---------------------------------------------------------------------------
+# data — free only; robots.txt checked 2026-12-04 with webdata.robots_allows
+# semantics. www.sec.gov allows /Archives/edgar/data and /files; data.sec.gov
+# (submissions, XBRL companyconcept) has no robots.txt (404 = allowed).
+# efts.sec.gov (EDGAR full-text search) answers robots.txt with 403 ->
+# treated as DISALLOWED (as GlobeNewswire), so no full-text search is used;
+# text features come from the 10-K documents themselves. SEC fair access:
+# a declared User-Agent (edgar.SEC_UA), <= 8 requests / s in one job (text
+# shards 6 x 1.5 / s). Alpaca SIP daily bars (paper data keys, market data
+# only; SIP starts 2016-01, delisted names included, `asof` pins the entity).
+data:
+  form345_from: [2015, 1]              # DERA Form 3/4/5 quarterly bulk sets (insider trades + issuer tickers)
+  submissions_since: "2014-06-01"      # data.sec.gov submissions: 8-K items + acceptance (UTC), 10-K list, SIC, name
+  shares_concept: dei/EntityCommonStockSharesOutstanding   # companyconcept, known from its `filed` date
+  sec_rps: 8.0
+  bars_start: "2015-12-01"
+  etfs: [SPY, IWM, IJR, BIL, AGG, EFA, EEM, IEF, TLT, GLD, DBC, VNQ, MTUM, QUAL, VLUE, USMV, ARKK, AIEQ]
+  symbol_re: "^[A-Z]{1,5}([.][A-Z])?$" # issuer trading symbols kept from Form 4 (after upper / strip / "EXCH:" prefix cut / '-'->'.')
+  symbol_drop: [NONE, NA, N.A, NULL, TBD, NAN, "N"]   # placeholders private issuers write in the symbol field
+  spell_pad_days: [400, 120]           # bars kept from spell start - 400d (history) to spell end + 120d (past spells)
+  current_within_days: 120             # a spell whose last Form 4 is within 120d of the data end is current (no asof, no end clamp)
+  text:
+    forms: ["10-K"]                    # annual report only (prior = the 10-K 330-400 days earlier, filings.prior_of)
+    since: "2014-06-01"
+    shards: 6
+    rps_per_shard: 1.5                 # 9 requests / s in total, under the SEC's 10 / s
+    max_doc_mb: 30
+    universe: ever_eligible            # CIKs eligible (below) on at least one session 2016-2026
+
+# ---------------------------------------------------------------------------
+# windows
+sample:
+  sim_start: "2016-12-01"              # books start in cash here; first trades in December 2016; never scored
+  dev: ["2017-01-03", "2023-12-29"]    # the PASS window (post-publication for every literature effect)
+  holdout: ["2024-01-02", "2026-11-30"]  # used ONCE; ends at the last day the bars cover (Form 4 sets end at
+                                         # their last published quarter; events simply stop there)
+  bench: ["2019-01-02", "2026-11-23"]  # stream 3: META's first day .. the committed books' last day (phase-18 era B)
+# The dev stage slices every input (bars, events, filings) to days < holdout[0]
+# before any signal is built, so nothing in dev can read the holdout.
+
+# ---------------------------------------------------------------------------
+# small / micro-cap universe (point in time, decided at close t from data <= t)
+universe:
+  cap_usd: [3.0e+7, 2.0e+9]            # PIT market cap: dei shares (latest filed <= t-1, <= 400 days old)
+                                       # x split-consistent close (shares_f x raw_f x adj_t / adj_f)
+  min_price: 1.0                       # raw close
+  min_adv_usd: 1.0e+5                  # ADV20 = median dollar volume of the last 20 sessions
+  min_history: 126                     # sessions with a bar
+  exclude_sp500: true                  # not an S&P 500 member on t (results/phase11/sp500_membership.csv)
+  exclude_sic: [6770]                  # blank checks (SPACs)
+  exclude_name_re: "\\b(?:ACQUISITION|BLANK CHECK|SPAC)\\b"
+
+# ---------------------------------------------------------------------------
+# costs — realistic small-cap model (stream 1/2 books). Per side, by name and
+# day: half-spread by ADV20 bucket + slippage + square-root impact; sells also
+# pay the fee. A decision at close t trades at close t+1; a leg trades only
+# beyond the 2% band (leaderboard.simulate, time-varying costs). ETFs and SPY
+# use phase 18's costs (half-spread 1-2 bps + 5 bps). Half-spread buckets are
+# conservative vs Corwin-Schultz spreads in microcaps (median 1.33% full
+# spread, Zhao 2026, arXiv 2602.06198v2).
+costs:
+  capital_usd: 25000                   # fixed notional for sizing and impact (the user's edge is being small)
+  slots: 20                            # equal slots of 1/20 = 5% of the book; empty slots hold SPY
+  hold_days: 63                        # ~3 months, exit decided at entry + 63 sessions
+  hs_buckets: [[5.0e+7, 3], [1.0e+7, 8], [2.0e+6, 20], [5.0e+5, 45], [1.0e+5, 90]]   # ADV20 >= x -> half-spread bps
+  hs_floor_bps: 150                    # below the last bucket (no new buys there; exits pay this)
+  slip_bps: 10                         # stocks; ETFs: etf_slip_bps
+  etf_slip_bps: 5
+  etf_hs_bps: {SPY: 1, IWM: 1, IJR: 1, BIL: 1, AGG: 1, EFA: 1, IEF: 1, TLT: 1, GLD: 1, EEM: 2, DBC: 2, VNQ: 2,
+               MTUM: 2, QUAL: 2, VLUE: 2, USMV: 2, ARKK: 2, AIEQ: 10}
+  impact_coef: 1.0                     # impact = coef x sigma63 (daily) x sqrt(position $ / ADV20)
+  max_adv_frac: 0.01                   # position $ <= 1% of ADV20 at entry; a capped weight below the 2% band is skipped
+  sell_fee_bps: 0.3
+  band: 0.02
+  lag: 1
+  delist: {ret: -0.30, price_below: 3.0, items: ["1.03", "3.01"], merger_items: ["2.01", "5.01"],
+           lookback_days: 365, after_days: 90}
+  # a held name whose bars end exits at its last close x (1 + ret) when its last
+  # raw close < $3 or it filed 8-K item 1.03 / 3.01 from 365 days before to
+  # 90 days after its last bar (after_days: amendment 1, see the doc); an 8-K
+  # whose items include 2.01 or 5.01 is a completed merger, not distress
+  # (merger_items: amendment 2 — merger 8-Ks carry item 3.01 too)
+  # (Shumway 1997: performance delistings average about -30%); else at 0.
+  # Proceeds go to cash, then SPY at the next rebalance.
+
+# ---------------------------------------------------------------------------
+# events -> books. Each event qualifies on its decision day d (a close), for an
+# eligible name not already held; it opens one slot at close d+1 (lag 1) and
+# exits 63 sessions later. Full slots: later events that day are skipped
+# (same-day ties: larger ADV20 first, then CIK). Rule-based only; the LLM is
+# shadow / record-only and is not used in any book.
+events:
+  INS_BUY:                             # stream 1; Lakonishok & Lee 2001; Jeng, Metrick & Zeckhauser 2003
+    kind: insider
+    min_value_usd: 25000               # Form 4 code P, acquired, price > 0, by a director or officer, summed per issuer x filing date
+    decision: next_session_after_filing_date   # the bulk set has no acceptance time: the session AFTER the filing date
+  INS_52L:                             # stream 4 idea N1 (Zhao 2026, arXiv 2602.06198v2): INS_BUY far below the 52-week high
+    kind: insider_52l
+    base: INS_BUY
+    quantile: 0.20                     # distance to the 252-session high of adjusted closes in the farthest 20% of the
+    breakpoint_days: 365               # INS_BUY events of the trailing 365 days (>= 50 events), point in time
+  PEAD_S:                              # stream 1 literature control; Brandt et al. 2008 EAR; Martineau 2022
+    kind: ear
+    quantile: 0.90                     # EAR (stock - SPY, close d0-1 -> d0+1) >= the 90th pct of the trailing 365 days'
+    breakpoint_days: 365               # universe EARs (>= 100); d0 = xsfeat.announcement_day(8-K 2.02); decided at d0+1
+  GC_GONE:                             # stream 1; going-concern language dropped vs the prior 10-K (text rule below)
+    kind: going_concern_gone
+  LAZY_S:                              # stream 1; Cohen, Malloy & Nguyen 2020 ("non-changers"), small caps
+    kind: lazy
+    feature: sim_doc                   # quant_research.filings cosine similarity vs the prior 10-K
+    quantile: 0.80                     # >= the 80th pct of the trailing 365 days' universe 10-K sim_doc (>= 100)
+    breakpoint_days: 365
+  IDX_DEL:                             # stream 2; Chen, Noronha & Singal 2004 (deletion declines partly reverse)
+    kind: sp500_deletion               # the first session after an S&P 500 exit, if the name still trades; no cap bounds
+going_concern:                         # a 10-K "has GC" if a sentence matches and does not say "alleviated"
+  patterns:
+    - "(?<!could )(?<!may )(?<!might )(?<!would )raises? substantial doubt about (the company'?s|its|our) ability to continue as a going concern"
+    - "there is substantial doubt about (the company'?s|its|our) ability to continue as a going concern"
+  not: "alleviat"
+  decision: filings.decision_days      # first close at or after the EDGAR acceptance time
+
+books:
+  # stream 1 + 4 (event books, 20 slots, hold 63, SPY in empty slots)
+  INS_BUY: {kind: event, events: [INS_BUY], literature: true}
+  INS_52L: {kind: event, events: [INS_52L], literature: true}
+  PEAD_S: {kind: event, events: [PEAD_S], literature: true}
+  GC_GONE: {kind: event, events: [GC_GONE], literature: true}
+  LAZY_S: {kind: event, events: [LAZY_S], literature: true}
+  EV_ALL: {kind: event, events: [INS_BUY, PEAD_S, GC_GONE, LAZY_S], literature: true}
+  WF_EV: {kind: wf_event, pool: [INS_BUY, PEAD_S, GC_GONE, LAZY_S], min_years: 2, t_min: 2.0, literature: true}
+  # WF_EV: at the first decision of each year, the pool types whose event-study
+  # mean net 63-session return vs SPY (all their events since 2017 with a full
+  # window before that day, net of each event's round-trip cost) is > 0 with
+  # t > 2 (monthly-mean t); none -> all SPY that year; < 2 years -> EV_ALL.
+  # stream 2 (structural flows)
+  IDX_DEL: {kind: event, events: [IDX_DEL], literature: true}
+  TAXLOSS: {kind: taxloss, n: 20, lookback: 252, literature: true}
+  # TAXLOSS: decided at the first session on/after 15 December: the 20 eligible
+  # names with the lowest 252-session total return (each 5%, ADV cap, rest SPY);
+  # exit decided at the last session of January. Reinganum 1983; Roll 1983.
+  JAN_ROT: {kind: rotate, risk: IWM, base: SPY, window: dec15_jan, literature: true}
+  # JAN_ROT: IWM from the first session on/after 15 December to the last session
+  # of January (decisions at those closes), else SPY. Keim 1983.
+  TOM_ROT: {kind: rotate, risk: IWM, base: SPY, window: tom, literature: true}
+  # TOM_ROT: IWM over the turn of the month (returns of day -1 .. +3): decide at
+  # the close of day -3 (trade at -2), back to SPY decided at day +2 (trade at
+  # +3); the trading calendar is known in advance. Lakonishok & Smidt 1988.
+placebo:                               # controls, not trials: each event (and TAXLOSS pick) replaced by a random
+  seeds: 50                            # eligible name on the same day, same slots / hold / costs; median and 95th pct
+  seed: 19
+
+# ---------------------------------------------------------------------------
+# PASS rules (frozen). "Edge" = every dev part AND every holdout part.
+bar:
+  dev:
+    ir: 0.30                           # after-cost IR vs SPY > 0.30
+    mdd_vs_spy: true                   # max DD no worse than SPY's
+    deflated: positive                 # Sharpe (excess of BIL) above the expected max of n_trials null Sharpes
+                                       # (DSR > 0.5; n = running n_trials, sigma = std of the phase-19 dev Sharpes);
+                                       # DSR >= 0.95 (phase 18's line) is reported too
+    haircut: 0.58                      # literature effects: 0.42 x gross active return vs SPY - cost per year > 0
+                                       # (McLean & Pontiff 2016: -58% after publication)
+    placebo_pct: 95                    # event books / TAXLOSS: Sharpe above the 95th pct of their placebo
+    cost2x_ir: 0.0                     # IR vs SPY still > 0 with every stock cost doubled
+  holdout:
+    ir: 0.0                            # after-cost IR vs SPY > 0
+    mdd_vs_spy: true
+# Adoption: an edge earns ONLY a record-only shadow book plus a 12-month
+# forward-paper plan (validated: false, live_trading: false). A book that
+# clears the dev bar but not the holdout is reported, not wired.
+
+# ---------------------------------------------------------------------------
+# stream 3: benchmark the field (holdout stage, after the phase-19 holdout).
+# One harness (leaderboard.simulate), one cost model, window sample.bench.
+# Rebuilt: ETF holds (SPY, IWM, IJR, MTUM, QUAL, VLUE, USMV, ARKK, AIEQ),
+# GEM (Antonacci dual momentum, new rule `dualmom`, trial), and the phase-18
+# era-B books (R6040, R200, RGTAA, RTIDX, VM_VT, RO_DIV, ...) and B50p / QV50p
+# / META read from their committed after-cost records. Public LLM agents are
+# quoted from their papers (not rerun) in the doc.
+bench:
+  gem: {kind: dualmom, risky: [SPY, EFA], safe: AGG, days: 252}
+  holds: [SPY, IWM, IJR, MTUM, QUAL, VLUE, USMV, ARKK, AIEQ]
+  records18: results/phase18/era_b_daily.csv
+  from18: [R6040, R200, RGTAA, RMOM, RTIDX, TSM, VOTE, RO_DIV, VM_VT, B50p, QV50p, META]
+
+# ---------------------------------------------------------------------------
+# AMENDMENT 3 (2026-12-04, after the dev run, before the holdout; see the doc).
+# The dev run's TAXLOSS (+88% in 2019 and 2021) led to a price-data audit:
+# Alpaca `asof` bar series carry adjustment factors that jump by 10^3-10^6
+# after some corporate actions (2,544 one-day "returns" above +100%, some of
+# +10^6), plus one-day bad ticks and multi-year gaps across which a name
+# reappears after an unrecorded reverse split. The dev books bought these
+# artefacts (12-month "losers" that then "rebounded"). Every stage from here
+# uses quant_research.smallcap.clean_close (rules below) and a segment-aware
+# fill (a run of more than gap_sessions without a bar ends a segment, with
+# the delisting rule applied at its end). Stage dev2 rescores the same 11
+# books, unchanged, on the repaired prices: 11 more trials. The holdout is
+# judged on dev2. dev.json stays as run (and counted).
+clean:
+  tol_log: 0.25          # |log r_adj - log r_raw| above this: a split or an adjustment-factor break
+  max_log: 0.405         # then the smaller of the two if |log r| <= log 1.5, else 0
+  max_up_log: 2.25       # any one-day rise above x9.5 is set to 0 (1:10 reverse splits left unadjusted; conservative)
+  gap_sessions: 20       # matches smallcap.GAP
+  # zero-volume bars are not trades; a one-day spike (x3 away and back within
+  # x1.5 the next day) is replaced by the previous price
+
+# ---------------------------------------------------------------------------
+# trial accounting
+trials:
+  dev: 11          # INS_BUY INS_52L PEAD_S GC_GONE LAZY_S EV_ALL WF_EV IDX_DEL TAXLOSS JAN_ROT TOM_ROT
+  holdout: 11      # the same 11 on the holdout
+  bench: 12        # the same 11 on the bench window (a re-view) + GEM
+  dev2: 11         # amendment 3: the same 11 on dev, repaired prices

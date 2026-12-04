@@ -163,7 +163,7 @@ def test_openapi_describes_the_static_endpoints_and_its_example_is_valid():
     assert openapi["openapi"] == "3.1.0"
     assert openapi["x-status"] == "UNVALIDATED paper results, not advice"
     assert set(openapi["paths"]) == {"/index.json", "/bots.json", "/bots/meta-paper.json",
-                                     "/bots/meta-paper/equity.json"}
+                                     "/bots/meta-paper/equity.json", "/leaderboard.json", "/shadow-books.json"}
     reg = registry()
     seen_refs = []
     for path in openapi["paths"].values():
@@ -173,7 +173,7 @@ def test_openapi_describes_the_static_endpoints_and_its_example_is_valid():
         assert (REPO / "api" / "v1" / ref).exists(), ref
     example = openapi["paths"]["/bots.json"]["get"]["responses"]["200"]["content"]["application/json"]["example"]
     validate(example, "bots.schema.json", reg)
-    assert len(set(seen_refs)) == 4
+    assert len(set(seen_refs)) == 6
 
 
 def test_dashboard_build_writes_the_api_next_to_the_html(tmp_path):
@@ -182,3 +182,76 @@ def test_dashboard_build_writes_the_api_next_to_the_html(tmp_path):
     assert "api/v1/index.json" in page.read_text()
     assert (tmp_path / "site" / "api" / "v1" / "index.json").exists()
     assert (tmp_path / "site" / "api" / "v1" / "bots" / "meta-paper" / "equity.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# phase 19: leaderboard + shadow-book endpoints
+
+
+def write_shadow(state: Path) -> None:
+    rows = ["book,date,ret,cost,nav,weights"]
+    for b, r in (("SPY10", [0.01, -0.02, 0.005]), ("RO_DIV", [0.0, 0.001, -0.001])):
+        nav = 1.0
+        for d, x in zip(("2026-11-27", "2026-11-30", "2026-12-01"), r):
+            nav *= 1 + x
+            rows.append(f'{b},{d},{x},0.0001,{nav},"{{""SPY"": 0.9876, ""CASH"": 0.0124}}"')
+    (state / "shadow_books.csv").write_text("\n".join(rows) + "\n")
+    st = json.loads((state / "state.json").read_text())
+    st["shadow_books"] = {"SPY10": {"rule_sha": "x", "start": "2026-11-27"},
+                          "RO_DIV": {"rule_sha": "y", "start": "2026-11-27"}}
+    (state / "state.json").write_text(json.dumps(st))
+
+
+def test_leaderboard_and_shadow_books_validate_and_stay_unvalidated(tmp_path):
+    state = write_scorecard_state(tmp_path)
+    write_shadow(state)
+    out = MA.build_api(state, tmp_path / "site", "2026-12-02T12:00:00Z")
+    reg = registry()
+    lb, sb = load_json(out / "leaderboard.json"), load_json(out / "shadow-books.json")
+    validate(lb, "leaderboard.schema.json", reg)
+    validate(sb, "shadow-books.schema.json", reg)
+    for body in (lb, sb):
+        assert body["status"] == "UNVALIDATED paper results, not advice" and "not investment advice" in body["disclaimer"]
+        assert body["validation"]["validated"] is False and body["validation"]["live_trading"] is False
+    assert lb["rows"] and "SPY" in {r["book"] for r in lb["rows"]} and any("QV50p" in r["book"] for r in lb["rows"])
+    assert lb["n_trials"] >= 1866
+    books = {b["id"]: b for b in sb["books"]}
+    assert set(books) == {"SPY10", "RO_DIV"} and sb["freshness"]["freshness"] == "fresh"
+    s10 = books["SPY10"]
+    assert s10["status"] == "UNVALIDATED forward paper" and s10["start_date"] == "2026-11-27"
+    assert s10["earliest_review_date"] == "2027-11-27" and s10["gate_reached"] is False and s10["sessions"] == 3
+    assert s10["total_return"] == pytest.approx(1.01 * 0.98 * 1.005 - 1)
+    assert s10["spy_total_return_same_sessions"] == pytest.approx(1.008 * 0.99 * 1.002 - 1)
+    assert s10["max_drawdown"] == pytest.approx(-0.02)
+    idx = load_json(out / "index.json")
+    assert {"leaderboard.json", "shadow-books.json"} <= {e["path"] for e in idx["endpoints"]}
+    stale = MA.build_api(state, tmp_path / "stale", "2026-12-09T12:00:00Z")
+    assert load_json(stale / "shadow-books.json")["freshness"]["freshness"] == "stale"
+    empty = MA.build_api(tmp_path / "no-state", tmp_path / "empty", "2026-12-02T12:00:00Z")
+    e = load_json(empty / "shadow-books.json")
+    assert e["books"] == [] and e["freshness"]["freshness"] == "empty"
+    validate(e, "shadow-books.schema.json", reg)
+
+
+def test_new_endpoints_leak_no_positions_signals_orders_or_secrets(tmp_path, monkeypatch):
+    state = write_scorecard_state(tmp_path)
+    write_shadow(state)
+    st = json.loads((state / "state.json").read_text())
+    st["broker"] = {"account_id": "acct_secret_123", "api_key": "STATE_SECRET_VALUE"}
+    (state / "state.json").write_text(json.dumps(st))
+    (state / "order_status.csv").write_text("client_order_id,sym,filled_qty\nord_secret_123,AAPL,10\n")
+    (state / "llm_shadow.csv").write_text("now,symbol,action,frac\n2026-12-01,AAPL,trim,0.5\n")
+    monkeypatch.setenv("ALPACA_META_KEY", "FAKE_META_KEY")
+    out = MA.build_api(state, tmp_path / "site", "2026-12-02T12:00:00Z")
+    text = (out / "leaderboard.json").read_text() + (out / "shadow-books.json").read_text()
+    for needle in ("acct_secret_123", "ord_secret_123", "STATE_SECRET_VALUE", "FAKE_META_KEY", "client_order_id",
+                   "weights", "0.9876", "CASH", "\"qty\"", "trim", "AAPL", "buy", "sell", "signal\":", "rule_sha"):
+        assert needle not in text, needle
+
+
+def test_scorecard_shows_shadow_books_as_unvalidated_forward_paper(tmp_path):
+    state = write_scorecard_state(tmp_path)
+    write_shadow(state)
+    page = MD.build(state, tmp_path / "site", tmp_path / "noreplay", tmp_path / "p16").read_text()
+    assert "Forward-paper shadow books (UNVALIDATED)" in page and "SPY10" in page and "2027-11-27" in page
+    assert "0.9876" not in page                                    # weights never shown

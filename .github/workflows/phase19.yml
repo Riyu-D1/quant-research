@@ -1,0 +1,241 @@
+name: phase19
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 19 — niche edges (docs/PHASE19_NICHE_EDGES.md, spec
+# configs/experiments/phase19_us.yaml).
+#
+#   sec      SEC Form 4 bulk sets, submissions (8-K items, 10-K list, SIC) and
+#            dei shares -> artifact phase19-sec; no secrets, no returns
+#   bars     Alpaca SIP daily bars per issuer spell + ETFs (paper data keys,
+#            market data only) -> artifact phase19-bars; no returns
+#   text     10-K documents of ever-eligible issuers, 6 shards at 1.5 req/s
+#            -> artifacts phase19-text-<k>; no returns
+#   check    universe, events, costs, PIT checks — no returns, not a trial
+#   dev      2017-2023, every book, ONCE (refuses once results/phase19/dev.json exists)
+#   dev2     amendment 3: the same books on repaired prices, ONCE (refuses once dev2.json exists)
+#   holdout  2024-2026 + the stream-3 benchmark table, ONCE (needs dev.json)
+# Never given trading keys or Notion. Push tags on phase19/niche-edges:
+# [p19:sec], [p19:bars], [p19:text], [p19:check], [p19:dev], [p19:dev2], [p19:holdout].
+# ─────────────────────────────────────────────────────────────────────────────
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "sec | bars | text | check | dev | dev2 | holdout"
+        type: choice
+        options: [sec, bars, text, check, dev, dev2, holdout]
+        default: sec
+  push:
+    branches: [phase19/niche-edges]
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  JOB: >-
+    ${{ github.event_name == 'workflow_dispatch' && inputs.job
+    || (contains(github.event.head_commit.message, '[p19:sec]') && 'sec')
+    || (contains(github.event.head_commit.message, '[p19:bars]') && 'bars')
+    || (contains(github.event.head_commit.message, '[p19:text]') && 'text')
+    || (contains(github.event.head_commit.message, '[p19:check]') && 'check')
+    || (contains(github.event.head_commit.message, '[p19:dev]') && 'dev')
+    || (contains(github.event.head_commit.message, '[p19:dev2]') && 'dev2')
+    || (contains(github.event.head_commit.message, '[p19:holdout]') && 'holdout')
+    || 'none' }}
+
+jobs:
+  sec:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.job == 'sec')
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[p19:sec]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: SEC pull (8 req/s, declared User-Agent; no returns)
+        run: uv run --no-sync python scripts/phase19_us.py sec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase19-sec
+          path: |
+            data/phase19/spells.parquet
+            data/phase19/buys.parquet
+            data/phase19/issuers.parquet
+            data/phase19/eightk.parquet
+            data/phase19/tenk.parquet
+            data/phase19/shares.parquet
+          retention-days: 90
+      - name: Commit coverage to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase19/sec_coverage.json
+          git commit -qm "phase19 sec — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done
+
+  bars:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.job == 'bars')
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[p19:bars]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    environment: ALPACA_API_KEY      # the existing paper keys, used for market data only
+    permissions:
+      contents: write
+      actions: read
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch phase19-sec
+        run: |
+          AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+            -q '.artifacts[] | select(.name=="phase19-sec" and (.expired|not)) | .id' | sort -n | tail -1)
+          [ -n "$AID" ] || { echo "artifact phase19-sec not found"; exit 1; }
+          gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+          mkdir -p data/phase19 && unzip -o -q /tmp/a.zip -d data/phase19
+      - name: Daily bars (no returns computed)
+        run: uv run --no-sync python scripts/phase19_us.py bars
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase19-bars
+          path: |
+            data/phase19/close.parquet
+            data/phase19/raw.parquet
+            data/phase19/dv.parquet
+            data/phase19/etf_close.parquet
+          retention-days: 90
+      - name: Commit coverage to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase19/bars_coverage.json
+          git commit -qm "phase19 bars — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done
+
+  text:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.job == 'text')
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[p19:text]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch phase19-sec + phase19-bars
+        run: |
+          art() {
+            AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+              -q ".artifacts[] | select(.name==\"$1\" and (.expired|not)) | .id" | sort -n | tail -1)
+            [ -n "$AID" ] || { echo "artifact $1 not found"; return 1; }
+            gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+            unzip -o -q /tmp/a.zip -d "$2"
+          }
+          mkdir -p data/phase19
+          art phase19-sec data/phase19
+          art phase19-bars data/phase19
+      - name: 10-K text shard ${{ matrix.shard }} (no returns)
+        run: uv run --no-sync python scripts/phase19_us.py text --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase19-text-${{ matrix.shard }}
+          path: data/phase19/text_${{ matrix.shard }}.parquet
+          retention-days: 90
+
+  score:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && contains(fromJSON('["check","dev","dev2","holdout"]'), inputs.job))
+      || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[p19:check]')
+          || contains(github.event.head_commit.message, '[p19:dev]')
+          || contains(github.event.head_commit.message, '[p19:dev2]')
+          || contains(github.event.head_commit.message, '[p19:holdout]')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    concurrency:                     # scoring stages write holdout_log.jsonl: one at a time
+      group: phase19-score-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: >-
+          uv sync --frozen --no-dev --no-install-package torch --no-install-package xgboost
+          --no-install-package mlflow --no-install-package optuna --no-install-package cvxpy
+      - name: Fetch inputs
+        run: |
+          art() {
+            AID=$(gh api repos/${{ github.repository }}/actions/artifacts --paginate \
+              -q ".artifacts[] | select(.name==\"$1\" and (.expired|not)) | .id" | sort -n | tail -1)
+            [ -n "$AID" ] || { echo "artifact $1 not found"; return 1; }
+            gh api repos/${{ github.repository }}/actions/artifacts/$AID/zip > /tmp/a.zip
+            unzip -o -q /tmp/a.zip -d "$2"
+          }
+          mkdir -p data/phase19
+          art phase19-sec data/phase19
+          art phase19-bars data/phase19
+          for k in 0 1 2 3 4 5; do art phase19-text-$k data/phase19; done
+          ls -la data/phase19
+      - name: Phase-19 ${{ env.JOB }}
+        run: uv run --no-sync python scripts/phase19_us.py "$JOB"
+      - name: Report
+        if: env.JOB != 'check'
+        run: uv run --no-sync python scripts/phase19_us.py report
+      - name: Commit results to the running branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase19/ results/holdout_log.jsonl
+          git commit -qm "phase19 $JOB — run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do
+            git push -q origin "HEAD:${{ github.ref_name }}" && break
+            git pull -q --rebase origin "${{ github.ref_name }}"
+          done

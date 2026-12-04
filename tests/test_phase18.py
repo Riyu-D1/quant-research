@@ -290,10 +290,16 @@ def test_proposer_evaluate_needs_post_cutoff_events():
 # collect services
 
 
-def test_new_services_default_off():
-    assert SV["shadow_book"]["enabled"] is False and SV["llm_shadow"]["enabled"] is False
+def test_services_switched_on_in_phase19_are_record_only():
+    assert SV["shadow_book"]["enabled"] is True and SV["llm_shadow"]["enabled"] is True     # phase 19 stream 5
+    assert SV["daytrade"]["enabled"] is False
     assert yaml.safe_load((REPO / "configs/meta_events.yaml").read_text())["mode"] == "off"
-    assert SPEC["rules"][SV["shadow_book"]["rule"]]["kind"] != "wf"
+    rules = MB.shadow_rules(SV["shadow_book"], SPEC)
+    assert set(rules) == {"SPY10", "RO_DIV"} and all(r["kind"] != "wf" for r in rules.values())
+    assert rules["RO_DIV"] == SPEC["rules"]["RO_DIV"] and SV["shadow_book"]["gate_months"] == 12
+    assert MB.local_llm(SV["llm_shadow"]) and not SV["llm_shadow"]["token_env"]
+    assert not MB.local_llm({**SV["llm_shadow"], "base_url": "https://api.openai.com/v1"})
+    assert not MB.local_llm({**SV["llm_shadow"], "token_env": "SOME_KEY"})
 
 
 def test_collect_services_shadow_book_and_llm_record_only(tmp_path):
@@ -304,6 +310,7 @@ def test_collect_services_shadow_book_and_llm_record_only(tmp_path):
                                                                                                   "SPY": 40.0},
                                   "equity": 100.0}}})
     now = pd.Timestamp("2026-12-04T10:40:00Z")
+    cfg["services"]["shadow_book"]["enabled"] = cfg["services"]["llm_shadow"]["enabled"] = False
     out = MB.run_services(cfg, led, W.Store(tmp_path / "web"), now)
     assert "shadow_book" not in out and "llm_shadow" not in out                    # off: nothing runs
     cfg["services"]["shadow_book"]["enabled"] = True
@@ -319,19 +326,30 @@ def test_collect_services_shadow_book_and_llm_record_only(tmp_path):
     asked = []
 
     def post(url, **kw):
-        asked.append(kw["json"]["messages"][1]["content"])
+        asked.append((url, kw["json"]["messages"][1]["content"]))
         raise MB.requests.ConnectionError("no local LLM")
     out = MB.run_services(cfg, led, W.Store(tmp_path / "web"), now, daily_fetch=daily, post=post)
-    assert out["shadow_book"]["start"] == "2026-12-04" and out["shadow_book"]["days"] == 0
-    assert out["llm_shadow"]["status"] == ["route_error"] and '"AAPL": 0.3' in asked[0] and "SPY" not in asked[0]
+    assert set(out["shadow_book"]) == {"SPY10", "RO_DIV"}
+    assert all(v["start"] == "2026-12-04" and v["days"] == 0 for v in out["shadow_book"].values())
+    assert out["llm_shadow"]["status"] == ["route_error"] and '"AAPL": 0.3' in asked[0][1] and "SPY" not in asked[0][1]
+    assert asked[0][0].startswith("http://127.0.0.1")                             # local model only
     st = led.state
-    st["shadow_book"]["start"] = "2026-06-01"                                     # as if switched on in June
+    st["shadow_books"]["SPY10"]["start"] = "2026-06-01"                           # as if switched on in June
     led.save(st)
     out = MB.run_services(cfg, led, W.Store(tmp_path / "web"), now, daily_fetch=daily, post=post)
-    sb = pd.read_csv(tmp_path / "meta" / "shadow_book.csv")
-    assert out["shadow_book"]["days"] == len(sb) > 100 and sb["date"].max() < "2026-12-04"
-    assert sb["weights"].iloc[-1] != "{}" and len(led.table("llm_shadow")) == 2
+    sb = pd.read_csv(tmp_path / "meta" / "shadow_books.csv")
+    spy10 = sb[sb["book"] == "SPY10"]
+    assert out["shadow_book"]["SPY10"]["days"] == len(spy10) > 100 and spy10["date"].max() < "2026-12-04"
+    assert out["shadow_book"]["RO_DIV"]["days"] == (sb["book"] == "RO_DIV").sum() == 0
+    assert set(json.loads(spy10["weights"].iloc[-1])) <= {"SPY", "CASH"} and len(led.table("llm_shadow")) == 2
     assert not (tmp_path / "meta" / "orders.csv").exists()
+    cfg["services"]["shadow_book"]["books"]["SPY10"] = {"kind": "faber", "assets": ["eq"], "months": 12}
+    out = MB.run_services(cfg, led, W.Store(tmp_path / "web"), now, daily_fetch=daily, post=post)
+    assert out["shadow_book"]["SPY10"]["start"] == "2026-12-04"                   # a changed rule restarts its clock
+    n = len(asked)
+    cfg["services"]["llm_shadow"]["base_url"] = "https://api.example.com/v1"      # a paid route is refused
+    out = MB.run_services(cfg, led, W.Store(tmp_path / "web"), now, daily_fetch=daily, post=post)
+    assert "skipped" in out["llm_shadow"] and len(asked) == n
 
 
 # ---------------------------------------------------------------------------

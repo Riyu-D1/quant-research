@@ -3,7 +3,7 @@
   "info": {
     "title": "META paper-bot scorecard API",
     "version": "1.0.0",
-    "description": "Versioned, read-only static JSON generated from the same ledger files as the public META paper-bot scorecard. The bot is unvalidated and paper-only. No endpoint returns account ids, order ids, secrets, credentials or position quantities.",
+    "description": "Versioned, read-only static JSON generated from the same ledger files as the public META paper-bot scorecard. The bot is unvalidated and paper-only. No endpoint returns account ids, order ids, secrets, credentials or position quantities. Also: an after-cost research leaderboard and record-only forward-paper shadow books (unvalidated; no positions, weights or signals).",
     "contact": {
       "name": "quant-research",
       "url": "https://github.com/Riyu-D1/quant-research"
@@ -28,7 +28,9 @@
             "description": "Available endpoints, generation time and data-quality metadata.",
             "content": {
               "application/json": {
-                "schema": {"$ref": "schemas/index.schema.json"}
+                "schema": {
+                  "$ref": "schemas/index.schema.json"
+                }
               }
             }
           }
@@ -45,7 +47,9 @@
             "description": "The bots published by this scorecard API. Currently this is only the META paper shadow book.",
             "content": {
               "application/json": {
-                "schema": {"$ref": "schemas/bots.schema.json"},
+                "schema": {
+                  "$ref": "schemas/bots.schema.json"
+                },
                 "example": {
                   "api_version": "v1",
                   "status": "UNVALIDATED paper results, not advice",
@@ -95,7 +99,9 @@
             "description": "Validation status, configuration hash, trades count, cost summary, total returns and maximum drawdowns.",
             "content": {
               "application/json": {
-                "schema": {"$ref": "schemas/bot-summary.schema.json"}
+                "schema": {
+                  "$ref": "schemas/bot-summary.schema.json"
+                }
               }
             }
           }
@@ -112,7 +118,47 @@
             "description": "Daily growth-of-100 series for the META paper shadow book and SPY, with drawdown as a negative decimal fraction.",
             "content": {
               "application/json": {
-                "schema": {"$ref": "schemas/equity.schema.json"}
+                "schema": {
+                  "$ref": "schemas/equity.schema.json"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/leaderboard.json": {
+      "get": {
+        "summary": "After-cost research leaderboard",
+        "operationId": "getLeaderboard",
+        "x-static-file": true,
+        "responses": {
+          "200": {
+            "description": "Book-level after-cost metrics of our strategies, rebuilt rivals and baselines on one window (research output, unvalidated, validated:false).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "schemas/leaderboard.schema.json"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shadow-books.json": {
+      "get": {
+        "summary": "Record-only forward-paper shadow books",
+        "operationId": "getShadowBooks",
+        "x-static-file": true,
+        "responses": {
+          "200": {
+            "description": "Growth-of-100 and drawdown of each record-only shadow book since its start date, the 12-month review gate and freshness. No positions, weights, orders or signals.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "schemas/shadow-books.schema.json"
+                }
               }
             }
           }

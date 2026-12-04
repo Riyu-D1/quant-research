@@ -8,6 +8,9 @@ simulate   explicit weight targets -> after-cost daily returns. A target
            the residual sits in CASH. Cost per side = half-spread + slippage
            (bps of the traded weight); sells also pay a fee; an optional
            expense ratio (per year) is charged daily on each holding.
+           Phase 19: `side_cost` may be a (days x assets) DataFrame (costs
+           that vary by name and day), and on_missing="cash" moves a held
+           asset whose return is missing (its bars ended) to cash at no cost.
 score      CAGR, Sharpe (excess of CASH), max DD, IR / tracking error vs a
            benchmark (SPY), turnover and cost paid.
 dsr        deflated Sharpe (Bailey & Lopez de Prado 2014) of the excess
@@ -33,8 +36,9 @@ def cost_vectors(cols: list[str], assets: dict, costs: dict) -> tuple[np.ndarray
     return c, er
 
 
-def simulate(R: pd.DataFrame, targets: Targets, side_cost: np.ndarray, er: np.ndarray, sell_fee: float,
-             band: float = 0.02, lag: int = 1, cash: str = "CASH", start: pd.Timestamp | None = None) -> dict:
+def simulate(R: pd.DataFrame, targets: Targets, side_cost: np.ndarray | pd.DataFrame, er: np.ndarray, sell_fee: float,
+             band: float = 0.02, lag: int = 1, cash: str = "CASH", start: pd.Timestamp | None = None,
+             on_missing: str = "raise") -> dict:
     """After-cost daily book returns of `targets` on daily returns `R`
     (columns = assets incl. `cash`). The book starts all in cash at `start`
     (default R's first day). Returns {daily, cost, turnover, weights}."""
@@ -42,6 +46,8 @@ def simulate(R: pd.DataFrame, targets: Targets, side_cost: np.ndarray, er: np.nd
     ci = cols.index(cash)
     days = R.index if start is None else R.index[R.index >= pd.Timestamp(start)]
     Rv = R.reindex(days).to_numpy(dtype=float)
+    SC = side_cost.reindex(index=days, columns=cols).to_numpy(dtype=float) if isinstance(side_cost, pd.DataFrame) \
+        else None
     pos = {d: i for i, d in enumerate(days)}
     execs: dict[int, np.ndarray] = {}
     for d, tw in targets.items():
@@ -63,7 +69,11 @@ def simulate(R: pd.DataFrame, targets: Targets, side_cost: np.ndarray, er: np.nd
         r = np.nan_to_num(Rv[i], nan=0.0)
         held_nan = np.isnan(Rv[i]) & (w > 1e-12)
         if held_nan.any():
-            raise ValueError(f"{days[i].date()}: holding {[cols[j] for j in np.where(held_nan)[0]]} without a return")
+            if on_missing != "cash":
+                raise ValueError(f"{days[i].date()}: holding {[cols[j] for j in np.where(held_nan)[0]]} without a return")
+            w = w.copy()
+            w[ci] += float(w[held_nan].sum())
+            w[held_nan] = 0.0
         g = float(w @ r)
         drag = float(w @ er) / 252.0
         w = w * (1 + r) / (1 + g) if 1 + g > 0 else w
@@ -77,7 +87,8 @@ def simulate(R: pd.DataFrame, targets: Targets, side_cost: np.ndarray, er: np.nd
             new[ci] = max(0.0, 1.0 - (new.sum() - new[ci]))
             new = new / new.sum()
             dw = new - w
-            c = float(np.abs(dw) @ side_cost + np.clip(-dw, 0, None).sum() * sell_fee)
+            sc = side_cost if SC is None else np.nan_to_num(SC[i], nan=0.0)
+            c = float(np.abs(dw) @ sc + np.clip(-dw, 0, None).sum() * sell_fee)
             trn[i] = float(np.abs(np.delete(dw, ci)).sum())
             w = new
         out[i] = (1 + g - drag) * (1 - c) - 1

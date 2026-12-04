@@ -14,6 +14,8 @@ https://riyu-d1.github.io/quant-research/api/v1/
 | `bots.json` | list of published paper bots |
 | `bots/meta-paper.json` | validation status, config hash, trades count, costs, total returns and drawdown summary |
 | `bots/meta-paper/equity.json` | daily META vs SPY growth-of-100 curves and drawdowns |
+| `leaderboard.json` | phase 19: the newest after-cost research leaderboard (ours, rebuilt rivals, ETF baselines; book-level metrics, `validated: false`) |
+| `shadow-books.json` | phase 19: record-only forward-paper shadow books (growth of 100, drawdown, SPY over the same sessions, start date, 12-month review gate, freshness); no weights or positions |
 | `openapi.json` | OpenAPI 3.1 description |
 | `schemas/*.schema.json` | JSON Schemas for the endpoint responses |
 

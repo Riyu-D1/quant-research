@@ -1094,24 +1094,49 @@ def record_daytrade(cfg: dict, st: dict, mem: MEM.Memory, store: W.Store, daily_
     return {"picks": picks, "sessions": sorted({r["session"] for r in rows}), "new_trades": n}
 
 
+def shadow_rules(sb: dict, spec: dict) -> dict[str, dict]:
+    """configs/meta_services.yaml shadow_book -> {book: trendcore rule}. A
+    book is a phase-18 rule name or an inline rule; the phase-18 single
+    `rule:` form still works."""
+    books = sb.get("books") or {sb["rule"]: sb["rule"]}
+    return {n: copy.deepcopy(spec["rules"][r] if isinstance(r, str) else r) for n, r in books.items()}
+
+
 def record_shadow_book(cfg: dict, st: dict, ledger: Ledger, daily_fetch, now: pd.Timestamp) -> dict:
-    """RECORD ONLY (phase 18): the configured rule on real ETF closes from the
-    day it was switched on -> ledger table shadow_book (rewritten whole)."""
+    """RECORD ONLY (phases 18-19): each configured rule on real ETF closes
+    from the day it was switched on (a changed rule restarts its clock) ->
+    ledger table shadow_books (book, date, ret, cost, nav, weights; rewritten
+    whole). Never an order, never an Alpaca write."""
     sb = cfg["services"]["shadow_book"]
     spec = yaml.safe_load((REPO / sb["spec"]).read_text())
-    s = st.setdefault("shadow_book", {})
-    if s.get("rule") != sb["rule"]:
-        s.update(rule=sb["rule"], start=str(et(now).date()))
-    start = pd.Timestamp(s["start"])
+    rules = shadow_rules(sb, spec)
+    ss = st.setdefault("shadow_books", {})
+    today = str(et(now).date())
+    for n, r in rules.items():
+        sha = hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest()[:16]
+        if ss.get(n, {}).get("rule_sha") != sha:
+            ss[n] = {"rule_sha": sha, "start": today}
+    for n in [n for n in ss if n not in rules]:
+        ss.pop(n)
+    first = min(pd.Timestamp(v["start"]) for v in ss.values())
     syms = sorted({a for a in spec["assets_b"] if a != "CASH"} | {"BIL"})
-    bars = daily_fetch(syms, start - pd.Timedelta(days=sb["lookback_days"]), now)
+    bars = daily_fetch(syms, first - pd.Timedelta(days=sb["lookback_days"]), now)
     close = bars["close"].reindex(columns=syms)
     close = close[close.index < et(now).tz_localize(None).normalize()].dropna(how="all")
-    df = TC.shadow_book(spec["rules"][sb["rule"]], spec["universe"]["b"], close, spec["assets_b"], spec["costs"], start)
+    parts, out = [], {}
+    for n, r in rules.items():
+        df = TC.shadow_book(r, spec["universe"]["b"], close, spec["assets_b"], spec["costs"], pd.Timestamp(ss[n]["start"]))
+        parts.append(df.assign(book=n)[["book", "date", "ret", "cost", "nav", "weights"]])
+        out[n] = {"start": ss[n]["start"], "days": len(df), "nav": float(df["nav"].iloc[-1]) if len(df) else 1.0}
     ledger.root.mkdir(parents=True, exist_ok=True)
-    df.to_csv(ledger.root / "shadow_book.csv", index=False)
-    return {"rule": sb["rule"], "start": s["start"], "days": len(df),
-            "nav": float(df["nav"].iloc[-1]) if len(df) else 1.0}
+    pd.concat(parts, ignore_index=True).to_csv(ledger.root / "shadow_books.csv", index=False)
+    return out
+
+
+def local_llm(c: dict) -> bool:
+    """llm_shadow may only call a model on this machine (no paid API, no token)."""
+    from urllib.parse import urlparse
+    return urlparse(str(c.get("base_url", ""))).hostname in ("127.0.0.1", "localhost", "::1") and not c.get("token_env")
 
 
 def record_llm_shadow(cfg: dict, st: dict, ledger: Ledger, mem: MEM.Memory, now: pd.Timestamp,
@@ -1119,6 +1144,8 @@ def record_llm_shadow(cfg: dict, st: dict, ledger: Ledger, mem: MEM.Memory, now:
     """RECORD ONLY (phase 18): one LLM proposal round on the names the META
     books hold, gated by code, never applied -> ledger table llm_shadow."""
     c = cfg["services"]["llm_shadow"]
+    if not local_llm(c):
+        return {"skipped": "llm_shadow runs only against a local model (base_url on 127.0.0.1, no token): no paid calls"}
     tot, val = 0.0, {}
     for b in st.get("books", {}).values():
         tot += float(b.get("equity") or 0.0)
@@ -1130,8 +1157,7 @@ def record_llm_shadow(cfg: dict, st: dict, ledger: Ledger, mem: MEM.Memory, now:
     lt = MEM.lesson_table(mem)
     rules = [] if lt.empty else lt.sort_values("n", ascending=False).head(5)[
         ["source", "extractor", "category", "horizon", "n", "mean", "hit"]].round(4).to_dict("records")
-    rows = PR.shadow_run(c, held, {}, rules, now, post, os.environ.get(c["token_env"], "") if c["token_env"] else "",
-                         kill_switch=bool(st.get("kill_switch")))
+    rows = PR.shadow_run(c, held, {}, rules, now, post, "", kill_switch=bool(st.get("kill_switch")))
     ledger.add("llm_shadow", [{k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in r.items()}
                               for r in rows])
     return {"rows": len(rows), "status": sorted({r["status"] for r in rows})}
@@ -1139,7 +1165,7 @@ def record_llm_shadow(cfg: dict, st: dict, ledger: Ledger, mem: MEM.Memory, now:
 
 def run_services(cfg: dict, ledger: Ledger, store: W.Store, now: pd.Timestamp, daily_fetch=None,
                  minute_fetch=None, post=requests.post) -> dict:
-    """The record-only recorders (day trades, the phase-18 shadow book and
+    """The record-only recorders (day trades, the shadow books and
     LLM proposals; each only if enabled), then memory pruning. Fails loudly
     if memory lost rows, and after a size emergency (lessons deleted)."""
     st, sv = ledger.state, cfg["services"]
@@ -1155,11 +1181,17 @@ def run_services(cfg: dict, ledger: Ledger, store: W.Store, now: pd.Timestamp, d
             minute_fetch = lambda s, a, b: LV.alpaca_minutes(dk, ds, s, a, b, feed=cfg["bars"]["feed"])  # noqa: E731
         out["daytrade"] = record_daytrade(cfg, st, mem, store, daily_fetch, minute_fetch, now)
     if sv.get("shadow_book", {}).get("enabled"):
-        if daily_fetch is None:
-            daily_fetch = bars_live(os.environ["ALPACA_DATA_KEY"], os.environ["ALPACA_DATA_SECRET"], cfg)
-        out["shadow_book"] = record_shadow_book(cfg, st, ledger, daily_fetch, now)
+        try:                       # record-only: a failed recording is logged, never stops the collect
+            if daily_fetch is None:
+                daily_fetch = bars_live(os.environ["ALPACA_DATA_KEY"], os.environ["ALPACA_DATA_SECRET"], cfg)
+            out["shadow_book"] = record_shadow_book(cfg, st, ledger, daily_fetch, now)
+        except Exception as e:  # noqa: BLE001
+            out["shadow_book"] = {"error": f"{type(e).__name__}: {e}"[:300]}
     if sv.get("llm_shadow", {}).get("enabled"):
-        out["llm_shadow"] = record_llm_shadow(cfg, st, ledger, mem, now, post)
+        try:
+            out["llm_shadow"] = record_llm_shadow(cfg, st, ledger, mem, now, post)
+        except Exception as e:  # noqa: BLE001
+            out["llm_shadow"] = {"error": f"{type(e).__name__}: {e}"[:300]}
     if (ledger.root / "memory").exists():
         out["prune"] = mem.prune(now, sv["memory"])
         if events_on(cfg):
