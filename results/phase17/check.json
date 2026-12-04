@@ -1,6 +1,6 @@
 {
  "stage": "phase17_check",
- "git_sha": "b2e0a11",
+ "git_sha": "1426ea8",
  "spec_sha256": "22cf5de7ca53a492ab6d7bcb8aa29843123bc2af48d65f4c446c648b66d37dd6",
  "filings": {
   "member_day_coverage": {
