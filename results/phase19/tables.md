@@ -1,4 +1,4 @@
-## Dev 2017-01-03 .. 2023-12-29 (n = 1877)
+## dev 2017-01-03 .. 2023-12-29 (n = 1877)
 
 | book | CAGR | vol | Sharpe | max DD | IR vs SPY | cost / yr |
 |---|---|---|---|---|---|---|
@@ -23,17 +23,17 @@
 
 | book | ir | mdd | deflated | haircut | cost2x | placebo | pass | dsr_095 |
 |---|---|---|---|---|---|---|---|---|
-| INS_BUY | no | no | yes | no | no | no | no | no |
-| INS_52L | no | no | yes | no | no | no | no | no |
-| PEAD_S | no | no | yes | no | no | no | no | no |
-| GC_GONE | no | no | yes | no | no | no | no | no |
-| LAZY_S | no | no | yes | no | no | no | no | no |
-| EV_ALL | no | no | yes | no | no | no | no | no |
-| WF_EV | no | no | yes | no | no | — | no | no |
-| IDX_DEL | no | no | yes | no | no | no | no | no |
+| INS_BUY | no | no | no | no | no | no | no | no |
+| INS_52L | no | no | no | no | no | no | no | no |
+| PEAD_S | no | no | no | no | no | no | no | no |
+| GC_GONE | no | no | no | no | no | no | no | no |
+| LAZY_S | no | no | no | no | no | no | no | no |
+| EV_ALL | no | no | no | no | no | no | no | no |
+| WF_EV | no | no | no | no | no | — | no | no |
+| IDX_DEL | no | no | no | no | no | no | no | no |
 | TAXLOSS | yes | no | yes | yes | yes | yes | no | no |
-| JAN_ROT | no | no | yes | yes | yes | — | no | no |
-| TOM_ROT | no | no | yes | no | no | — | no | no |
+| JAN_ROT | no | no | no | yes | yes | — | no | no |
+| TOM_ROT | no | no | no | no | no | — | no | no |
 
 | events | n | gross 63d vs SPY | t | net | t | cost (round trip) | hit |
 |---|---|---|---|---|---|---|---|
@@ -45,4 +45,52 @@
 | IDX_DEL | 103 | +0.35% | 0.1 | +0.05% | 0.0 | 0.30% | 41% |
 
 placebo Sharpe (median / 95th): INS_BUY 0.02 / 0.40, INS_52L 0.06 / 0.39, PEAD_S 0.03 / 0.31, GC_GONE 0.41 / 0.59, LAZY_S 0.04 / 0.43, EV_ALL 0.10 / 0.40, IDX_DEL 0.52 / 0.72, TAXLOSS 0.71 / 0.86
+
+## dev2 2017-01-03 .. 2023-12-29 (n = 1888)
+
+| book | CAGR | vol | Sharpe | max DD | IR vs SPY | cost / yr |
+|---|---|---|---|---|---|---|
+| SPY | +13.1% | 18.7% | 0.67 | -33.8% | +0.00 | 0.02% |
+| IWM | +7.2% | 23.8% | 0.34 | -41.3% | -0.37 | 0.02% |
+| IJR | +8.2% | 23.9% | 0.38 | -44.4% | -0.26 | 0.02% |
+| R6040 | +8.7% | 11.6% | 0.64 | -21.5% | -0.67 | 0.03% |
+| R200 | +9.1% | 12.0% | 0.65 | -24.4% | -0.33 | 0.84% |
+| QV50p | +13.9% | 19.9% | 0.68 | -34.8% | +0.17 | — |
+| B50p | +9.4% | 21.0% | 0.46 | -41.6% | -0.31 | — |
+| INS_BUY | +2.6% | 30.6% | 0.19 | -62.9% | -0.30 | 5.16% |
+| INS_52L | -0.6% | 41.1% | 0.15 | -77.6% | -0.19 | 5.68% |
+| PEAD_S | +1.5% | 33.0% | 0.16 | -63.1% | -0.30 | 4.92% |
+| GC_GONE | +5.4% | 26.0% | 0.27 | -43.8% | -0.33 | 1.69% |
+| LAZY_S | +7.6% | 23.0% | 0.37 | -45.1% | -0.31 | 3.77% |
+| EV_ALL | -4.4% | 31.9% | -0.03 | -66.9% | -0.56 | 5.16% |
+| WF_EV | +11.1% | 19.6% | 0.55 | -33.8% | -0.28 | 0.85% |
+| IDX_DEL | +12.2% | 20.4% | 0.59 | -37.8% | -0.09 | 0.32% |
+| TAXLOSS | +23.3% | 26.9% | 0.86 | -43.8% | +0.54 | 1.62% |
+| JAN_ROT | +13.7% | 19.2% | 0.68 | -33.9% | +0.15 | 0.25% |
+| TOM_ROT | +7.5% | 19.6% | 0.39 | -35.8% | -0.90 | 2.96% |
+
+| book | ir | mdd | deflated | haircut | cost2x | placebo | pass | dsr_095 |
+|---|---|---|---|---|---|---|---|---|
+| INS_BUY | no | no | no | no | no | no | no | no |
+| INS_52L | no | no | no | no | no | no | no | no |
+| PEAD_S | no | no | no | no | no | no | no | no |
+| GC_GONE | no | no | no | no | no | no | no | no |
+| LAZY_S | no | no | no | no | no | yes | no | no |
+| EV_ALL | no | no | no | no | no | no | no | no |
+| WF_EV | no | yes | no | no | no | — | no | no |
+| IDX_DEL | no | no | no | no | no | no | no | no |
+| TAXLOSS | yes | no | no | yes | yes | yes | no | no |
+| JAN_ROT | no | no | no | yes | yes | — | no | no |
+| TOM_ROT | no | no | no | no | no | — | no | no |
+
+| events | n | gross 63d vs SPY | t | net | t | cost (round trip) | hit |
+|---|---|---|---|---|---|---|---|
+| INS_BUY | 17020 | -0.33% | -0.3 | -1.66% | -1.4 | 1.29% | 41% |
+| INS_52L | 3538 | +0.14% | 0.0 | -1.19% | -0.4 | 1.25% | 42% |
+| PEAD_S | 4701 | -0.64% | -0.4 | -1.80% | -1.2 | 1.19% | 42% |
+| GC_GONE | 323 | -7.82% | -1.9 | -9.30% | -2.3 | 1.28% | 31% |
+| LAZY_S | 2356 | +0.18% | 0.1 | -1.14% | -0.8 | 1.25% | 35% |
+| IDX_DEL | 103 | +0.35% | 0.1 | +0.05% | 0.0 | 0.30% | 41% |
+
+placebo Sharpe (median / 95th): INS_BUY 0.05 / 0.29, INS_52L 0.05 / 0.29, PEAD_S 0.04 / 0.28, GC_GONE 0.42 / 0.62, LAZY_S 0.12 / 0.34, EV_ALL 0.05 / 0.34, IDX_DEL 0.55 / 0.65, TAXLOSS 0.71 / 0.83
 
