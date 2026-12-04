@@ -146,3 +146,9 @@
   `shadow_books`, a changed rule restarts its clock); `llm_shadow.enabled: true` but `meta_bot.local_llm` refuses
   any non-127.0.0.1 route or a token. Both are wrapped so a failure is logged in the collect summary, never fatal.
   API: `site/api/v1/leaderboard.json` + `shadow-books.json` (no weights/positions; tests in `test_product_api.py`).
+- Phase 19 ran end to end (2026-12-04): no edge, n_trials 1,911. **Alpaca `asof` daily bars carry broken adjustment
+  factors** (one-day adjusted "returns" of +10^3..10^6 % while the raw close is flat), bad ticks and multi-year gaps
+  across unrecorded reverse splits; dev v1's best book (TAXLOSS) bought these artefacts. Any small-cap backtest must
+  go through `smallcap.clean_close` (adj vs raw log-return check, zero-volume bars dropped, spike + gap rules, one-day
+  rises above x9.5 zeroed). A merger 8-K carries item 3.01 with 2.01/5.01 — not a distress delisting
+  (`smallcap.distress_rows`). Stage `[p19:dev2]` is the counted re-run on repaired prices; the holdout is judged on it.

@@ -1,9 +1,10 @@
 # Phase 19: an edge where big money cannot go?
 
-> Status: **predeclared; results pending.** Everything under "Declaration"
-> and "The predeclared tests" is committed before any phase-19 score. The
-> results are filled in after the once-only runs (sec, bars, text, check,
-> dev, holdout).
+> Status: **done. No edge found.** Everything under "Declaration" and "The
+> predeclared tests" was committed before any phase-19 score; the results
+> were filled in after the once-only runs (sec, bars, text, check, dev,
+> dev2 after amendment 3, holdout). Three amendments are listed at the end;
+> the third was triggered by a result and is counted.
 
 ## In plain English
 
@@ -34,6 +35,18 @@ if, after realistic small-cap costs, out of sample:
 and then, on a **held-out 2024-2026 window looked at once**, IR above 0
 with a drawdown no worse than SPY's. A pass earns only a record-only
 shadow book and a 12-month forward-paper plan. Nothing trades real money.
+
+**What the tests found (summary; details below).**
+
+| question | answer (after realistic small-cap costs, out of sample) | verdict |
+|---|---|---|
+| Do filing events on under-covered small caps (insider buys, going-concern language dropped, 10-K "non-changers", earnings drift) beat SPY? | No. Even **before costs** the event books trail SPY (gross CAGR 0.7-11.7% vs SPY 13.1% on 2017-2023); after 1.7-5.7% a year of spreads, slippage and impact they make −4.4% to +7.6% with 45-78% drawdowns. Event studies: 63-day return vs SPY within ±0.7% gross for every type except going-concern-dropped (−7.8%, t −1.9) | **No edge** |
+| Does being small help at all? | It mostly *costs*: random eligible small caps in the same slots (the placebo) have a median Sharpe of 0.04-0.12; IWM made 7.2% vs SPY 13.1% on dev. Small caps were the wrong side of the market for this decade | A headwind, not an edge |
+| Structural flows (S&P 500 deletions, December tax-loss losers into January, turn of the month)? | TAXLOSS was the one book that looked alive on dev (+23.3%/yr, IR +0.54, beat its placebo and the haircut, survived 2x costs) but **failed the drawdown and deflated-Sharpe parts** (−43.8% vs SPY −33.8%; DSR 0.44) and **lost on the holdout** (IR −0.29). Deletions and turn of the month: nothing | **No edge** |
+| The first dev run's best result? | A **data artefact**: broken adjustment factors in the free price feed made "12-month losers" that "rebounded" 10^3-10^6x. Found, repaired, counted (amendment 3) | The honesty harness worked |
+| Who wins the fair benchmark table (2019-2026, same costs)? | Among books with a real record: **SPY** (Sharpe 0.74) ties our JAN_ROT rotation; QV50p 0.71, QUAL 0.71, the multi-asset rules ~0.70 with about 40% less drawdown; AIEQ 0.44, GEM 0.39, ARKK 0.35 (−81%). TAXLOSS tops the Sharpe column (0.85) on a window that includes the dev years it was chosen on, with a −44% fall | Nothing beats holding SPY cheaply |
+| LLM layer? | Not testable on history (look-ahead). `llm_shadow` is now **on**, local model only, record-only, so a post-cutoff record starts | Untestable yet |
+| Forward clock? | **SPY10** and **RO_DIV** shadow books switched on (record-only); scorecard + API show them as UNVALIDATED forward paper with a 12-month gate | Started |
 
 **Expectation, stated before the tests.** Probably nothing passes. The
 published small-cap effects are real in long-short, equal-weighted, gross
@@ -168,7 +181,159 @@ and **RO_DIV**. `llm_shadow` is switched on only if it can make no paid
 call and place no order (local llama.cpp only; enforced in code).
 
 **Trials:** dev 11, holdout 11, benchmark 12 (the 11 books again on the
-benchmark window, a re-view, + GEM). n goes from 1,866 to **1,900**.
+benchmark window, a re-view, + GEM). n goes from 1,866 to **1,900**
+(1,911 after amendment 3's dev2).
+
+## Results
+
+### Data (runs below; no returns)
+
+| stage | what came back |
+|---|---|
+| sec | 47 Form 345 quarters (2015 Q1 .. 2026 Q3; 2026 Q4 not yet published), 339,066 purchase lines, 15,430 issuer-symbol spells, 12,101 issuers, 788,192 8-Ks, 66,261 10-Ks, dei shares for 9,425 issuers; 25,673 SEC requests, 0 errors |
+| bars | 9,797 issuers with bars (2016-01-04 .. 2026-12-03), **4,039 of them stop before the end** (delisted, merged, or gone dark): the universe includes the dead; all 18 ETFs (AIEQ from 2017-10-18) |
+| text | 38,266 10-Ks of the 5,133 ever-eligible issuers (6 shards, 0 errors); 33,222 with a prior-year pair; 4,312 carry the going-concern sentence; 942 drop it |
+| check | ~1,600-1,850 eligible small / micro caps per day; median half-spread 20 bps (90th pct 90 bps); 2,276 segment ends, 936 at −30% after amendment 2; events INS_BUY 23,437, INS_52L 4,667, PEAD_S 7,101, GC_GONE 443, LAZY_S 3,353, IDX_DEL 158; **every event decided strictly after its information** (PIT check); text covers 93% of eligible issuers |
+
+### Dev v1 (as predeclared; contaminated, kept and counted)
+
+n = 1,877. TAXLOSS +25.0%/yr (IR +0.62, Sharpe 0.91, max DD −42.0%);
+every event book negative IR (INS_BUY +5.3%, EV_ALL −2.7%). The audit that
+followed (amendment 3) traced TAXLOSS's +88% years to broken adjustment
+factors. Full table: `results/phase19/tables.md` ("dev").
+
+### Dev v2 (amendment 3: repaired prices), 2017-01-03 .. 2023-12-29, n = 1,888
+
+| book | CAGR | vol | Sharpe | max DD | IR vs SPY | cost / yr | gross CAGR | DSR |
+|---|---|---|---|---|---|---|---|---|
+| **SPY** | **+13.1%** | 18.7% | 0.67 | −33.8% | — | 0.02% | | |
+| IWM | +7.2% | 23.8% | 0.34 | −41.3% | −0.37 | 0.02% | | |
+| IJR | +8.2% | 23.9% | 0.38 | −44.4% | −0.26 | 0.02% | | |
+| R6040 (SPY/AGG) | +8.7% | 11.6% | 0.64 | −21.5% | −0.67 | 0.03% | | |
+| R200 | +9.1% | 12.0% | 0.65 | −24.4% | −0.33 | 0.84% | | |
+| QV50p (record) | +13.9% | 19.9% | 0.68 | −34.8% | +0.17 | — | | |
+| B50p (record) | +9.4% | 21.0% | 0.46 | −41.6% | −0.31 | — | | |
+| INS_BUY | +2.6% | 30.6% | 0.19 | −62.9% | −0.30 | 5.16% | +8.0% | 0.03 |
+| INS_52L (idea N1) | −0.6% | 41.1% | 0.15 | −77.6% | −0.19 | 5.68% | +5.2% | 0.02 |
+| PEAD_S | +1.5% | 33.0% | 0.16 | −63.1% | −0.30 | 4.92% | +6.6% | 0.02 |
+| GC_GONE | +5.4% | 26.0% | 0.27 | −43.8% | −0.33 | 1.69% | +7.2% | 0.05 |
+| LAZY_S | +7.6% | 23.0% | 0.37 | −45.1% | −0.31 | 3.77% | +11.7% | 0.08 |
+| EV_ALL | −4.4% | 31.9% | −0.03 | −66.9% | −0.56 | 5.16% | +0.7% | 0.01 |
+| WF_EV (all SPY from 2018) | +11.1% | 19.6% | 0.55 | −33.8% | −0.28 | 0.85% | +12.0% | 0.17 |
+| IDX_DEL | +12.2% | 20.4% | 0.59 | −37.8% | −0.09 | 0.32% | +12.5% | 0.20 |
+| **TAXLOSS** | **+23.3%** | 26.9% | **0.86** | −43.8% | **+0.54** | 1.62% | +25.4% | 0.44 |
+| JAN_ROT | +13.7% | 19.2% | 0.68 | −33.9% | +0.15 | 0.25% | +13.9% | 0.27 |
+| TOM_ROT | +7.5% | 19.6% | 0.39 | −35.8% | −0.90 | 2.96% | +10.8% | 0.08 |
+
+Pass parts (dev2): **no book passes.** TAXLOSS passes IR, haircut, 2x
+costs and placebo (Sharpe 0.86 vs its placebo's 95th percentile 0.83) but
+fails the drawdown (−43.8% vs −33.8%) and the deflated Sharpe (0.86 vs
+the 0.91 luck would give after 1,888 trials). JAN_ROT passes haircut and
+2x costs only; LAZY_S beats its placebo only. Placebo Sharpe (median / 95th
+percentile): INS_BUY 0.05 / 0.29, INS_52L 0.05 / 0.29, PEAD_S 0.04 / 0.28,
+GC_GONE 0.42 / 0.62, LAZY_S 0.12 / 0.34, EV_ALL 0.05 / 0.34, IDX_DEL 0.55 /
+0.65, TAXLOSS 0.71 / 0.83. The walk-forward pick found no event type with
+a positive net 63-day return at t > 2 in any year from 2018, so WF_EV held
+SPY.
+
+**Event studies (dev2; 63 sessions from the next close, vs SPY):**
+
+| events | n | gross | t | net of round trip | t | round trip | hit (net) |
+|---|---|---|---|---|---|---|---|
+| INS_BUY | 17,020 | −0.33% | −0.3 | −1.66% | −1.4 | 1.29% | 41% |
+| INS_52L | 3,538 | +0.14% | 0.0 | −1.19% | −0.4 | 1.25% | 42% |
+| PEAD_S | 4,701 | −0.64% | −0.4 | −1.80% | −1.2 | 1.19% | 42% |
+| GC_GONE | 323 | −7.82% | −1.9 | −9.30% | −2.3 | 1.28% | 31% |
+| LAZY_S | 2,356 | +0.18% | 0.1 | −1.14% | −0.8 | 1.25% | 35% |
+| IDX_DEL | 103 | +0.35% | 0.1 | +0.05% | 0.0 | 0.30% | 41% |
+
+Over 2017-2026 (holdout stage) the picture is the same: gross within
+±0.5% for every type but GC_GONE (−3.5%) and LAZY_S (+1.5%, t 0.6; net
++0.2%).
+
+### Holdout, 2024-01-02 .. 2026-11-30 (looked at once, judged on dev2), n = 1,899
+
+| book | CAGR | Sharpe | max DD | IR vs SPY |
+|---|---|---|---|---|
+| **SPY** | **+17.4%** | **0.81** | −18.8% | — |
+| IWM | +12.4% | 0.46 | −27.5% | −0.28 |
+| QV50p / B50p (records) | +14.5% / +19.0% | 0.70 / 0.78 | −17.6% / −25.3% | −0.35 / +0.22 |
+| INS_BUY | −8.0% | −0.34 | −34.3% | −1.09 |
+| INS_52L | +16.4% | 0.48 | −28.1% | +0.15 |
+| PEAD_S | −6.3% | −0.19 | −46.2% | −0.80 |
+| GC_GONE | +11.8% | 0.41 | −26.9% | −0.24 |
+| LAZY_S | +20.9% | 0.69 | −32.7% | +0.23 |
+| EV_ALL | +4.5% | 0.16 | −39.1% | −0.32 |
+| IDX_DEL | +16.9% | 0.77 | −20.9% | −0.06 |
+| TAXLOSS | +11.4% | 0.41 | −21.5% | −0.29 |
+| JAN_ROT | +14.8% | 0.65 | −20.0% | −0.58 |
+| TOM_ROT | +8.5% | 0.31 | −22.0% | −1.61 |
+
+**Edge: none** (no book passed dev, so none could pass). LAZY_S and
+INS_52L show a positive holdout IR with a deeper fall than SPY's; both
+failed dev badly, so this is the noise a 3-year window gives.
+
+**What drove TAXLOSS (diagnostic only, `holdout.json` `taxloss_diag`).**
+The December picks' window return (trade close to the February exit),
+mean / median across the 20 names, vs IWM: 2018-19 +15.9% / +9.4% vs
++9.0%; 2019-20 +17.2% / +13.6% vs −1.4%; **2020-21 +49.7% / +21.9%** vs
++8.6% (one name +381%); 2021-22 −20.6% / −25.0% vs −4.6%; **2022-23
++30.0% / +21.3%** vs +11.5%; 2023-24 +10.3% / −1.0% vs −0.5% (most of it in
+late December, given back in January); 2024-25 +0.6% / −10.8%; 2025-26
+−4.8% / −5.8% vs +4.9%. The repaired data show real January rebounds in
+two strong small-cap years (2021, 2023), concentrated in a few names,
+with the median pick much weaker than the mean, and nothing since. That
+is the classic January effect with its documented decay (McLean & Pontiff),
+not a dependable edge, and its −44% fall alone fails the bar.
+
+## Stream 3: the field on one table (2019-01-02 .. 2026-11-23, after costs)
+
+One harness, same dates, same cost model; ETFs and the rebuilt GEM are run
+here, the phase-18 books and B50p / QV50p / META are their committed
+after-cost records. Sorted by Sharpe.
+
+| book | CAGR | Sharpe | max DD | IR vs SPY | note |
+|---|---|---|---|---|---|
+| TAXLOSS | +24.7% | 0.85 | −43.8% | +0.46 | ours; this window contains the dev years it was judged on; failed the holdout |
+| **SPY** | **+16.1%** | **0.74** | −33.8% | — | the bar |
+| JAN_ROT | +16.3% | 0.74 | −33.9% | +0.08 | ours |
+| QV50p (p18 record) | +15.7% | 0.71 | −34.8% | −0.06 | ours |
+| RMOM (p18) | +11.8% | 0.71 | −20.2% | −0.27 | rival rebuilt (Composer-style rotation) |
+| QUAL | +15.5% | 0.71 | −34.1% | −0.10 | factor ETF |
+| META (p18 record) | +14.5% | 0.71 | −31.3% | −0.51 | ours (paper bot replay) |
+| VM_VT (p18) | +11.6% | 0.70 | −21.1% | −0.59 | vol-managed |
+| R6040 | +10.5% | 0.68 | −21.5% | −0.78 | 60/40 |
+| IDX_DEL | +15.0% | 0.65 | −37.8% | −0.11 | ours |
+| VLUE | +15.1% | 0.63 | −39.5% | −0.02 | factor ETF |
+| B50p (p18 record) | +14.5% | 0.61 | −37.6% | −0.10 | ours |
+| R200 | +9.9% | 0.60 | −24.4% | −0.45 | SPY 200-day rule |
+| RO_DIV (p18) | +9.9% | 0.57 | −26.1% | −0.41 | ours (now a shadow book) |
+| VOTE (p18) | +6.1% | 0.57 | −7.3% | −0.64 | trend vote |
+| MTUM | +13.9% | 0.56 | −34.1% | −0.08 | factor ETF |
+| USMV | +10.4% | 0.55 | −33.1% | −0.60 | factor ETF |
+| LAZY_S | +13.6% | 0.52 | −44.5% | −0.04 | ours |
+| RTIDX (p18) | +5.4% | 0.48 | −9.4% | −0.69 | trend-index proxy |
+| RGTAA (p18) | +6.0% | 0.48 | −9.4% | −0.66 | Faber GTAA-5 |
+| TSM (p18) | +6.1% | 0.46 | −17.6% | −0.72 | 12-1 trend |
+| AIEQ | +10.7% | 0.44 | −38.8% | −0.35 | public AI ETF (real fund, after fees) |
+| TOM_ROT | +9.6% | 0.43 | −35.8% | −1.01 | ours |
+| IJR / IWM | +10.5% / +10.4% | 0.42 / 0.42 | −42.6% / −41.2% | −0.28 / −0.30 | small-cap indexes |
+| GEM | +8.2% | 0.39 | −33.8% | −0.78 | Antonacci dual momentum (rebuilt, trial) |
+| ARKK | +8.6% | 0.35 | −80.9% | +0.04 | public thematic fund |
+| GC_GONE | +7.8% | 0.31 | −42.5% | −0.32 | ours |
+| INS_52L | +3.2% | 0.23 | −77.6% | −0.13 | ours |
+| PEAD_S | +1.0% | 0.13 | −61.3% | −0.37 | ours |
+| EV_ALL | −0.3% | 0.09 | −67.5% | −0.41 | ours |
+| INS_BUY | −0.6% | 0.06 | −65.0% | −0.52 | ours |
+
+**Who wins after costs and drawdown?** On return, **SPY** (16.1%); only
+TAXLOSS (in-sample here, failed out of sample) and JAN_ROT (+0.2 pt, IR
++0.08) edge past it. On risk-adjusted return with a smaller fall, the
+multi-asset rules (RMOM, VM_VT, 60/40) keep a Sharpe near SPY's with
+about 40% less drawdown, at 4-6 points a year less return. The public
+"AI" fund AIEQ made 10.7% with a −39% fall: behind SPY, behind 60/40 on
+Sharpe. No published LLM agent has a comparable record to put here (next
+section).
 
 ## Stream 3: public LLM-trading agents (quoted from their papers, NOT rerun)
 
@@ -211,6 +376,134 @@ honestly later.
    the no-LLM arm and the placebo after costs, counted as trials.
 5. **Free models only** (llama.cpp + Qwen2.5-7B on the runner). A newer
    free model may be added only with its release date recorded first.
+
+## Stream 5: the forward clock (switched on, record-only)
+
+`configs/meta_services.yaml`:
+
+| service | state | what it records | can it trade or cost money? |
+|---|---|---|---|
+| `shadow_book` | **enabled**, books **SPY10** (SPY above its 10-month average, else BIL) and **RO_DIV** (phase 18) | one row per book and session in `results/meta/shadow_books.csv` on the `meta-state` branch (rewritten whole from adjusted daily bars each collect; start days in `state.json` `shadow_books`; a changed rule restarts its clock) | No. Collect job only; no order, no Alpaca write; a failure is logged in the collect summary and never stops the collect |
+| `llm_shadow` | **enabled** | one local Qwen2.5-7B proposal round a day on the names META holds, gated by `quant_research.proposer`, never applied -> `results/meta/llm_shadow.csv` with the model's release date | No. `meta_bot.local_llm` refuses any host other than 127.0.0.1 and any token, so no paid call is possible; output is only logged |
+| `daytrade` | off (unchanged) | — | — |
+
+The clocks start at the first master collect after merge. The scorecard
+lists each shadow book as **UNVALIDATED forward paper** with its start
+date, sessions, return vs SPY over the same sessions, worst fall and the
+**earliest review date (start + 12 months)**. Size: ~250 rows per book per
+year (about 25 KB), far inside the memory cap. **No phase-19 candidate
+cleared the dev bar, so none gets a shadow book.** (A small-cap event book
+would also need a live SEC + universe pipeline the collect job does not
+have; that would be built only for a candidate that passed.)
+
+## Stream 6: the read-only API
+
+Two new static endpoints next to the META ones (`site/api/v1/`, schemas in
+`api/v1/schemas`, both in `openapi.json`), both carrying the disclaimer,
+`status: "UNVALIDATED paper results, not advice"` and
+`validation: {validated: false, live_trading: false, performance_claim: "none"}`:
+
+- `leaderboard.json`: the newest after-cost research table (phase 19's
+  benchmark table once committed, else phase 18's era B): book, CAGR,
+  Sharpe, max DD, IR vs SPY, vol, cost per year, window, n_trials.
+- `shadow-books.json`: per shadow book its rule in words, start date,
+  sessions, growth of 100 and drawdown series, SPY over the same sessions,
+  the 12-month gate, and freshness (fresh / stale / empty, from the last
+  processed close, 96 h threshold).
+
+No weights, holdings, quantities, buy / sell signals, order or account ids,
+LLM proposals or payments. `tests/test_product_api.py` validates both
+against their schemas and plants account ids, order ids, secrets, weights
+and LLM trims in the inputs to prove none leaks.
+
+## Adopted, failed, untestable
+
+| item | status |
+|---|---|
+| Small-cap toolkit (`quant_research.smallcap`: PIT issuer universe, ADV-bucket costs + impact + 1%-of-ADV cap, delisting returns, price repair, slot books, placebos) and `leaderboard.simulate`'s time-varying costs | **Adopted as tooling** (no trading effect) |
+| INS_BUY, INS_52L, PEAD_S, GC_GONE, LAZY_S, EV_ALL, WF_EV (stream 1 / 4) | **Failed** dev (negative IR; most trail SPY even before costs) |
+| IDX_DEL, TAXLOSS, JAN_ROT, TOM_ROT (stream 2) | **Failed**; TAXLOSS failed dev on drawdown and deflated Sharpe, then lost the holdout |
+| GEM (stream 3 rebuilt rival) | Benchmarked: Sharpe 0.39, behind SPY |
+| SPY10, RO_DIV shadow books | **Adopted as record-only forward paper** (UNVALIDATED; earliest review 12 months after the first collect) |
+| `llm_shadow` | **Switched on, record-only, local model only**; untestable until ≥ 3 months / ≥ 20 events after its start |
+| API leaderboard + shadow-books endpoints | **Adopted** (read-only) |
+
+## What cannot be tested yet
+
+- **The LLM layer** (Lopez-Lira & Tang's small-stock effect needs an LLM
+  reading news; an open model knows the past). The record starts now.
+- **Guidance-language changes in 8-K press releases**: EDGAR full-text
+  search is robots-blocked (403) and the exhibits are only reachable one
+  by one (100,000+ documents); not run.
+- **Russell reconstitution**: no free point-in-time Russell membership.
+- **Insider acceptance times**: the free bulk sets carry the filing date
+  only; a same-day or next-open version (where Zhao finds the reaction)
+  needs per-filing headers (~300,000 requests) and still would not get
+  the overnight gap.
+- **Pre-2016 small caps** with delisted names: no free source.
+
+## Risks
+
+- **No behaviour change to any book on merge.** `configs/meta_bot.yaml`
+  and `configs/meta_events.yaml` are untouched (`mode: "off"`); the two
+  switched-on services are record-only and wrapped so they cannot fail the
+  collect. The collect job now starts the local LLM server (cached model,
+  CPU) each day, a few minutes of Actions time.
+- **Free price data is dirty.** Amendment 3's repairs are conservative
+  (one-day rises above ×9.5 set to 0, broken days to 0) and can only make
+  long books look worse; 3,247 repaired days at 1,958 issuers. A residual
+  error would most likely flatter, not hide, an edge, and none was found.
+- **Delisting returns** (−30% under $3 or after a distress 8-K, else 0) are
+  a model (Shumway 1997); a takeover under $3 is charged −30%.
+- **The universe is Form 4 filers with SIP bars**: an issuer with no
+  insider filing in 2015-2026 is missing (rare for listed companies).
+- **Costs are a model**: half-spread buckets are conservative vs
+  Corwin-Schultz spreads; capital is fixed at $25,000 for sizing. At 2x
+  costs every event book is far worse; at zero costs they still trail SPY.
+- **Amendment 3 is a second look** prompted by a dev result; it removed a
+  fake result rather than created one, and is counted (+11 trials).
+
+## Did we find an edge?
+
+**No.** Eleven predeclared books on 5,127 point-in-time small and micro
+caps (dead companies included), with realistic costs and a liquidity cap
+that keeps every position under 1% of daily dollar volume, were scored on
+2017-2023, re-scored once on repaired prices, then looked at once on
+2024-2026. None passed. The filing events that the literature and our
+"we are small" thesis pointed to (insider buys, insider buys far below the
+52-week high, going-concern language dropped, 10-K non-changers, earnings
+drift) are flat to negative *before* costs over a 63-day hold, and small
+caps as a class trailed SPY by about 6 points a year in this decade, so a
+book of them starts behind. Being small lets us trade these names; it
+does not make them go up. The one structural flow that looked alive,
+December's tax-loss losers bought into January, came from two strong
+small-cap Januaries (2021, 2023), carried a −44% fall, failed the deflated
+Sharpe after 1,888 trials and lost the holdout. The most useful finding
+was negative and practical: **the first dev run's best number was a data
+artefact** of the free price feed, caught by our own audit. After 19
+phases and 1,911 counted trials the honest position is unchanged: the
+edge here is in costs and discipline, not in prediction.
+
+**Can this beat the benchmark?** Not on this evidence. Over 2019-2026 on
+one harness, SPY (16.1%, Sharpe 0.74) beat every book with an
+out-of-sample record, ours and the public ones: QV50p 15.7%, META 14.5%,
+B50p 14.5%, AIEQ 10.7%, ARKK 8.6%, GEM 8.2%. A smoother ride is available
+(60/40, vol-managed, RMOM: Sharpe ~0.70 with a −20% instead of −34% fall)
+for 4-6 points a year less. For real money, a low-cost index fund remains
+the default; the shadow books now running will say in 12 months whether a
+trend rule's smaller falls are worth its cost going forward.
+
+## What was run (Actions only)
+
+| run | what |
+|---|---|
+| [47371268856](https://github.com/Riyu-D1/quant-research/actions/runs/47371268856) | `[p19:sec]`: Form 345 sets, submissions, dei shares -> artifact `phase19-sec` |
+| [47405548385](https://github.com/Riyu-D1/quant-research/actions/runs/47405548385) | `[p19:bars]`: Alpaca SIP bars per issuer spell + ETFs -> `phase19-bars` |
+| [47412577114](https://github.com/Riyu-D1/quant-research/actions/runs/47412577114) | `[p19:text]`: 6 shards of 10-K documents -> `phase19-text-0..5` |
+| [47430220419](https://github.com/Riyu-D1/quant-research/actions/runs/47430220419), [47430729524](https://github.com/Riyu-D1/quant-research/actions/runs/47430729524), [47434825665](https://github.com/Riyu-D1/quant-research/actions/runs/47434825665) | `[p19:check]` (no returns): first run, after amendment 2, after amendment 3 |
+| [47431082581](https://github.com/Riyu-D1/quant-research/actions/runs/47431082581) | `[p19:dev]`: **the one dev run** (contaminated prices; kept, counted) |
+| [47435329975](https://github.com/Riyu-D1/quant-research/actions/runs/47435329975) | `[p19:dev2]`: **the one amended dev run** (repaired prices) |
+| [47436729163](https://github.com/Riyu-D1/quant-research/actions/runs/47436729163) | `[p19:holdout]`: **the one holdout** + the stream-3 benchmark table |
 
 ## Declaration (committed before any phase-19 return is scored)
 
