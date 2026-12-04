@@ -1,7 +1,7 @@
 {
  "stage": "check",
- "spec_sha256": "c0a5d032dfc915cb8ea1a6222b3aac755c5f6cc8c3b4fe0053195da55afafbc3",
- "git_sha": "2307050",
+ "spec_sha256": "82866c04a9dba8c4669b4ae9b140ad721a4f9b0df5b930383fea40862c68d682",
+ "git_sha": "70ec35a",
  "days": [
   "2016-01-04",
   "2026-12-03"
@@ -30,7 +30,7 @@
  "cap_weight_median_eligible": 0.05,
  "delistings": {
   "n": 2096,
-  "at_minus_30pct": 1924
+  "at_minus_30pct": 791
  },
  "events_per_year": {
   "INS_BUY": {
