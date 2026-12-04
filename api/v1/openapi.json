@@ -1,0 +1,123 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "META paper-bot scorecard API",
+    "version": "1.0.0",
+    "description": "Versioned, read-only static JSON generated from the same ledger files as the public META paper-bot scorecard. The bot is unvalidated and paper-only. No endpoint returns account ids, order ids, secrets, credentials or position quantities.",
+    "contact": {
+      "name": "quant-research",
+      "url": "https://github.com/Riyu-D1/quant-research"
+    }
+  },
+  "x-status": "UNVALIDATED paper results, not advice",
+  "x-disclaimer": "Paper-trading research output only. Not investment advice or a recommendation. Paper performance does not predict future results.",
+  "servers": [
+    {
+      "url": "https://riyu-d1.github.io/quant-research/api/v1",
+      "description": "GitHub Pages static deployment"
+    }
+  ],
+  "paths": {
+    "/index.json": {
+      "get": {
+        "summary": "API discovery index",
+        "operationId": "getIndex",
+        "x-static-file": true,
+        "responses": {
+          "200": {
+            "description": "Available endpoints, generation time and data-quality metadata.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "schemas/index.schema.json"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bots.json": {
+      "get": {
+        "summary": "List published paper bots",
+        "operationId": "listBots",
+        "x-static-file": true,
+        "responses": {
+          "200": {
+            "description": "The bots published by this scorecard API. Currently this is only the META paper shadow book.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "schemas/bots.schema.json"},
+                "example": {
+                  "api_version": "v1",
+                  "status": "UNVALIDATED paper results, not advice",
+                  "disclaimer": "Paper-trading research output only. The bot is unvalidated, results are hypothetical or paper fills, costs may be incomplete, and past or paper performance does not predict future results. This is general information, not investment advice or a recommendation; do not trade real money based on it.",
+                  "last_updated": "2026-12-02T12:00:00Z",
+                  "data_quality": {
+                    "freshness": "fresh",
+                    "freshness_rule": "fresh when the newest processed close is no more than 96 hours old at generation time; a recency check, not a trading-calendar completeness check",
+                    "freshness_threshold_hours": 96,
+                    "age_hours_since_close": 15.0,
+                    "last_close_processed": "2026-12-01",
+                    "inputs": {
+                      "state_json": true,
+                      "meta_daily_csv": true,
+                      "expert_returns_wide_csv": true,
+                      "net_trades_csv": true
+                    },
+                    "warnings": [],
+                    "source": "results/meta ledger files already used by the public scorecard"
+                  },
+                  "bots": [
+                    {
+                      "id": "meta-paper",
+                      "name": "META paper bot — shadow book",
+                      "paper_only": true,
+                      "validation_status": "unvalidated",
+                      "summary_path": "bots/meta-paper.json",
+                      "equity_path": "bots/meta-paper/equity.json",
+                      "config_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                      "last_close_processed": "2026-12-01"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bots/meta-paper.json": {
+      "get": {
+        "summary": "META paper-bot summary and metrics",
+        "operationId": "getMetaPaperSummary",
+        "x-static-file": true,
+        "responses": {
+          "200": {
+            "description": "Validation status, configuration hash, trades count, cost summary, total returns and maximum drawdowns.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "schemas/bot-summary.schema.json"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bots/meta-paper/equity.json": {
+      "get": {
+        "summary": "META and SPY equity curves with drawdown",
+        "operationId": "getMetaPaperEquity",
+        "x-static-file": true,
+        "responses": {
+          "200": {
+            "description": "Daily growth-of-100 series for the META paper shadow book and SPY, with drawdown as a negative decimal fraction.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "schemas/equity.schema.json"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://riyu-d1.github.io/quant-research/api/v1/schemas/data-quality.schema.json",
+  "title": "Scorecard API data quality",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "freshness",
+    "freshness_rule",
+    "freshness_threshold_hours",
+    "age_hours_since_close",
+    "last_close_processed",
+    "inputs",
+    "warnings",
+    "source"
+  ],
+  "properties": {
+    "freshness": {
+      "type": "string",
+      "enum": ["fresh", "stale", "empty", "future-dated"]
+    },
+    "freshness_rule": {
+      "type": "string",
+      "const": "fresh when the newest processed close is no more than 96 hours old at generation time; a recency check, not a trading-calendar completeness check"
+    },
+    "freshness_threshold_hours": {
+      "type": "integer",
+      "const": 96
+    },
+    "age_hours_since_close": {
+      "type": ["number", "null"],
+      "description": "Hours between the newest processed 16:00 New York close and the generation time."
+    },
+    "last_close_processed": {
+      "type": ["string", "null"],
+      "format": "date"
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state_json", "meta_daily_csv", "expert_returns_wide_csv", "net_trades_csv"],
+      "properties": {
+        "state_json": {"type": "boolean"},
+        "meta_daily_csv": {"type": "boolean"},
+        "expert_returns_wide_csv": {"type": "boolean"},
+        "net_trades_csv": {"type": "boolean"}
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "source": {
+      "type": "string",
+      "const": "results/meta ledger files already used by the public scorecard"
+    }
+  }
+}
