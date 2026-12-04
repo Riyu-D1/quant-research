@@ -115,8 +115,11 @@
   rerun once before concluding the book changed.
 - Phase 18 (`docs/PHASE18_EDGE_HUNT.md`, spec `configs/experiments/phase18_us.yaml`): `phase18.yml` from
   `phase18/edge-hunt` with `[p18:data]` (Ken French + FRED index proxies -> artifact `phase18-inputs`; no secrets,
-  no strategy returns), `[p18:dev]` (era A 2007-2023, once; refuses once `results/phase18/dev.json` exists) and
-  `[p18:holdout]` (era A 2024-2026 + era B real ETFs/books, once, needs dev.json). One harness for every book:
+  no strategy returns), `[p18:dev]` (era A 2007-2023, once; refuses once `results/phase18/dev.json` exists),
+  `[p18:mem2]` (amendment 2 memory, once) and `[p18:holdout]` (era A 2024-2026 + era B real ETFs/books, once, needs
+  dev.json + mem2.json). All four have run (2026-12-04): no edge, n_trials 1,866. Ken French daily files lag ~2 months
+  (era A ended 2026-09-30). Memory supports counted by strength saturate near 7 on monthly episodes (stubs 0.5,
+  2-year half-life) — count episodes instead (`memory2.rules.support: count`). One harness for every book:
   `quant_research.leaderboard.simulate` (close t decision -> close t+1 trade, 2% band, half-spread + 5 bps + 0.3 bp
   sell fee, optional expense ratio); rules in `quant_research.trendcore`; memory tiers in `quant_research.brain`.
 - Free daily history before 2016: Yahoo (query1/query2), Stooq and the Nasdaq API robots.txt say `Disallow: /`;

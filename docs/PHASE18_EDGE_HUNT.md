@@ -1,8 +1,8 @@
 # Phase 18: hunting for a real edge, honestly
 
-> Status: **PREDECLARED — no phase-18 return has been scored yet.** The results
-> sections below are filled in after the once-only runs; everything in
-> "Declaration" and "The predeclared tests" is frozen from this commit on.
+> Status: **done. No edge found.** Everything in "Declaration" and "The
+> predeclared tests" was committed before any phase-18 score; the results
+> were filled in after the once-only runs (data, dev, amendment 2, holdout).
 
 ## In plain English
 
@@ -27,6 +27,17 @@ only if, after costs, out of sample:
 A softer bar, "**a smaller-drawdown record near market return**", is also
 predeclared. It is *not* an edge. Passing it only earns a record-only shadow
 book (off by default) and a 6-12 month forward-paper plan.
+
+**What the tests found (summary; details below).**
+
+| question | answer (after costs, out of sample) | verdict |
+|---|---|---|
+| Does anything beat SPY on risk-adjusted terms *and* survive the trial count? | No. Every one of 19 variants has a **negative IR vs SPY** over 2007-2023 (−0.17 to −0.44); no deflated Sharpe reaches 0.95 | **No edge** |
+| Does a diversified trend core fix phase 17's ~3 pts/yr cost? | No. It cuts the worst fall from −55% to −10..−24%, but costs **2.4 to 7.4 points a year** vs SPY over 2007-2026 | A drawdown dial, a dear one |
+| Does memory help (four-way ablation)? | No. As predeclared it never acted (support cap, amendment 2); fixed, it beat the static mix but lost to the one-line trend rule and to its own shuffled control, with worse calibration than the base rate | **Memory does not count** |
+| Does volatility management help? | No. Real-time vol targeting kept a higher Sharpe than SPY's on 2007-2026 (0.61 vs 0.55) at −2 pts/yr, but IR −0.30; Moreira-Muir's version lost 4.6 pts/yr | Matches Cederburg et al. |
+| Can the LLM layer be scored? | **Not yet**: zero post-cutoff proposals exist. Shadow logging is built and off | Untestable |
+| Smaller-drawdown record near market return (the softer bar)? | Nothing qualifies: the closest, 60/40, missed SPY − 2 pts by 0.1 pt on dev and can't beat itself | No shadow book wired |
 
 **Expectation, stated before the tests.** Nothing passes the edge bar. The
 trend core probably lowers drawdowns at a cost in return (phase 17, and
@@ -186,8 +197,8 @@ gold or REIT series to check GDX against.
 ### Dev (run [47358540650](https://github.com/Riyu-D1/quant-research/actions/runs/47358540650), once)
 
 Era A, 2007-01-02 .. 2023-12-29, after costs; n = 1,826 trials. Numbers:
-`results/phase18/dev.json`, daily returns `dev_daily.csv`. *(Tables in
-the results section below.)* **No variant passes the edge bar on dev:**
+`results/phase18/dev.json`, daily returns `dev_daily.csv`. *(Tables in "Results:
+leaderboards" below.)* **No variant passes the edge bar on dev:**
 every IR vs SPY is negative (−0.17 to −0.44) and no DSR reaches 0.95.
 **The memory never acted:** MA_B made exactly MA_A's trades (0 months
 with an active rule; see amendment 2).
@@ -202,7 +213,243 @@ dev (n = 1,828). The memory now acts (an active rule in 206 of 348 months,
 also *worse* calibrated than the base rate (Brier 0.254 vs 0.239 on 205
 used decisions).
 
-*Holdout: pending.*
+### Holdout (run [47361059689](https://github.com/Riyu-D1/quant-research/actions/runs/47361059689), once)
+
+Era A 2024-01-02 .. 2026-09-30 and era B 2019-01-02 .. 2026-11-23; n =
+**1,866** trials. Numbers: `results/phase18/holdout.json`, daily returns
+`holdout_daily.csv`, `era_b_daily.csv`, all tables `tables.md`.
+**Edge passes: none. Shadow-worthy: none. Memory counts: no (either
+version).**
+
+## Results: leaderboards (after costs)
+
+**Era A, dev 2007-01-02 .. 2023-12-29** (index proxies; Sharpe excess of
+T-bills; DSR with n = 1,826, or 1,828 for the amended memory):
+
+| book | CAGR | vol | Sharpe | max DD | IR vs SPY | cost / yr | DSR |
+|---|---|---|---|---|---|---|---|
+| **SPY** | **+9.6%** | 20.5% | 0.50 | −54.6% | — | 0.00% | 0.73 |
+| R6040 (60/40) | +7.5% | 11.3% | **0.60** | −31.4% | −0.34 | 0.01% | 0.85 |
+| R200 (SPY 200-day) | +6.8% | 12.0% | 0.52 | −24.8% | −0.24 | 0.80% | 0.76 |
+| RGTAA (Faber GTAA-5 proxy) | +2.4% | 7.6% | 0.21 | −17.2% | −0.44 | 0.24% | 0.28 |
+| REW (equal weight) | +5.5% | 11.8% | 0.42 | −32.0% | −0.31 | 0.02% | 0.62 |
+| RMOM (top-2 momentum) | +4.4% | 16.0% | 0.28 | −34.5% | −0.26 | 0.23% | 0.40 |
+| RTIDX (trend-index proxy) | +3.9% | 5.8% | 0.50 | −11.8% | −0.36 | 0.17% | 0.75 |
+| TSM (12-1) | +3.7% | 7.8% | 0.37 | −15.7% | −0.39 | 0.14% | 0.54 |
+| VOTE (1/3/12) | +3.5% | 6.5% | 0.40 | −13.4% | −0.39 | 0.31% | 0.59 |
+| VOTE_VT (+10% vol cap) | +3.2% | 5.0% | 0.45 | **−10.2%** | −0.39 | 0.31% | 0.66 |
+| RO_DIV (diversified risk-off, new) | +7.7% | 14.3% | 0.51 | −24.2% | **−0.17** | 0.24% | 0.75 |
+| WF (walk-forward pick; = VOTE_VT every year) | +3.2% | 5.0% | 0.45 | −10.2% | −0.39 | 0.31% | 0.66 |
+| VM_MM (Moreira-Muir, real time) | +5.6% | 9.0% | 0.53 | −12.7% | −0.35 | 0.36% | 0.78 |
+| VM_VT (12% vol target) | +7.9% | 12.7% | 0.57 | −28.2% | −0.27 | 0.20% | 0.82 |
+| MA_A (static 50/50 SPY + trend core) | +6.4% | 11.7% | 0.49 | −33.8% | −0.44 | 0.01% | 0.73 |
+| MA_B (+ memory, as predeclared) | +6.4% | 11.7% | 0.49 | −33.8% | −0.44 | 0.01% | 0.73 |
+| MA_C (shuffled memory, median of 200) | +6.3% | 11.7% | 0.49 | −33.8% | −0.44 | — | 0.72 |
+| MA_D (one-line trend rule) | +7.6% | 13.5% | 0.53 | −22.9% | −0.19 | 0.19% | 0.77 |
+| MA_B2 (+ memory, amendment 2) | +6.3% | 11.3% | 0.50 | −22.7% | −0.38 | 0.16% | 0.76 |
+| MA_C2 (its shuffled control, median) | +5.6% | 11.1% | 0.45 | −34.2% | −0.48 | — | 0.69 |
+
+**Era A, holdout 2024-01-02 .. 2026-09-30** (looked at once):
+
+| book | CAGR | Sharpe | max DD | IR vs SPY |
+|---|---|---|---|---|
+| **SPY** | **+20.1%** | 0.95 | −19.6% | — |
+| R6040 | +11.9% | 0.72 | −11.4% | −1.16 |
+| R200 | +15.2% | 0.83 | −12.5% | −0.47 |
+| RGTAA | +11.2% | 0.61 | −11.8% | −0.60 |
+| REW | +16.7% | 0.92 | −10.5% | −0.25 |
+| RMOM | +29.9% | 1.01 | −20.9% | **+0.48** |
+| RTIDX | +9.0% | 0.69 | −6.5% | −0.88 |
+| TSM | +18.0% | **1.13** | −9.2% | −0.18 |
+| VOTE | +12.5% | 0.80 | −8.9% | −0.55 |
+| VOTE_VT | +6.0% | 0.27 | −6.5% | −1.02 |
+| RO_DIV | +14.5% | 0.72 | −12.3% | −0.54 |
+| WF | +7.1% | 0.29 | −13.5% | −1.02 |
+| VM_MM | +11.5% | 0.71 | −7.6% | −0.92 |
+| VM_VT | +15.7% | 0.87 | −13.6% | −0.83 |
+| MA_A / MA_B | +15.7% | 0.93 | −12.8% | −0.59 |
+| MA_D | +15.3% | 0.80 | −12.6% | −0.49 |
+| MA_B2 | +15.9% | 0.94 | −10.8% | −0.56 |
+
+RMOM's +0.48 IR and TSM's 1.13 Sharpe are one asset in one year: the
+gold-miner proxy (FF49 "Gold") rose 184% in 2025 (RMOM +74.5% that year). Both
+failed dev (IR −0.26 and −0.39), so this is luck in a 2.75-year window,
+exactly what a holdout guards against.
+
+**Era A, all of 2007-2026** (dev + holdout; DSR with n = 1,866):
+
+| book | CAGR | Sharpe | max DD | IR vs SPY | DSR |
+|---|---|---|---|---|---|
+| **SPY** | **+11.0%** | 0.55 | −54.6% | — | 0.87 |
+| R6040 | +8.1% | **0.61** | −31.4% | −0.42 | 0.93 |
+| R200 | +7.9% | 0.56 | −24.8% | −0.26 | 0.89 |
+| RO_DIV | +8.6% | 0.54 | −24.2% | −0.19 | 0.87 |
+| VM_VT | +8.9% | **0.61** | −28.2% | −0.30 | 0.92 |
+| VM_MM | +6.4% | 0.56 | −12.7% | −0.39 | 0.88 |
+| TSM | +5.6% | 0.51 | −15.7% | −0.36 | 0.83 |
+| RTIDX | +4.6% | 0.53 | −11.8% | −0.40 | 0.86 |
+| RGTAA | +3.6% | 0.28 | −17.2% | −0.45 | 0.49 |
+| MA_D | +8.6% | 0.56 | −22.9% | −0.21 | 0.89 |
+| MA_B2 | +7.6% | 0.56 | −22.7% | −0.39 | 0.89 |
+
+**Era B, 2019-01-02 .. 2026-11-23** (real ETFs, Alpaca SIP, same costs; the
+books are their committed after-cost records):
+
+| book | CAGR | Sharpe | max DD | IR vs SPY |
+|---|---|---|---|---|
+| **SPY** (ETF, this harness) | **+16.1%** | 0.74 | −33.8% | — |
+| SPY (phase-13 record) | +16.3% | **0.75** | −33.8% | +0.05 |
+| QV50p | +15.7% | 0.71 | −34.8% | −0.06 |
+| META | +14.5% | 0.71 | −31.3% | −0.51 |
+| B50p | +14.5% | 0.61 | −37.6% | −0.10 |
+| R6040 (SPY / AGG) | +10.5% | 0.68 | −21.5% | −0.78 |
+| R200 | +9.9% | 0.61 | −24.2% | −0.45 |
+| RGTAA (exact Faber five) | +6.0% | 0.48 | −9.4% | −0.66 |
+| RMOM (top 3 of 8) | +11.8% | 0.71 | −20.2% | −0.27 |
+| RTIDX | +5.4% | 0.48 | −9.4% | −0.69 |
+| TSM | +6.1% | 0.46 | −17.6% | −0.72 |
+| VOTE | +6.1% | 0.57 | **−7.3%** | −0.64 |
+| VOTE_VT | +4.6% | 0.40 | −7.5% | −0.71 |
+| RO_DIV | +9.9% | 0.57 | −26.1% | −0.41 |
+| WF | +2.8% | 0.07 | −26.7% | −0.86 |
+| VM_MM | +15.2% | 0.71 | −33.8% | −0.43 |
+| VM_VT | +11.6% | 0.70 | −21.1% | −0.59 |
+| MA_A (¼ each SPY, QV50p, B50p, trend core) | +13.4% | 0.72 | −27.6% | −0.59 |
+| MA_B2 (+ memory, amended) | +13.4% | 0.71 | −28.1% | −0.61 |
+| MA_D | +8.0% | 0.45 | −25.6% | −0.59 |
+
+The harness's own SPY matches the phase-13 simulator's SPY record to 0.2
+points a year, so the two engines agree.
+
+## Results by stream
+
+**Stream 1, fair leaderboard.** Built: one simulator, one cost model, one
+scorecard and trial log for every book (`quant_research.leaderboard`). The
+rebuilt rivals tell us where we stand. Since 2007, the best risk-adjusted
+book is still a **plain 60/40** (Sharpe 0.61 vs SPY's 0.55), and it trails
+SPY by 2.9 points a year. On real ETFs since 2019, *nothing*, ours or a
+rival's, beats SPY's Sharpe; QV50p comes closest (0.71 vs 0.75).
+
+**Stream 2, multi-asset trend core.** Kill rule hit on every variant (IR
+< 0.3; none reaches SPY + 0.1 Sharpe). The diversified risk-off (RO_DIV,
+our innovation) did what phase 17's switch did, a little better on the
+crash (2008 −5.7% vs SPY −36.5%) and worse on the rebound (2009 +9.5% vs
++28.3%): 2.4 points a year behind SPY over 2007-2026 for a 30-point
+shallower worst fall. Bonds fell with stocks in 2022 (RO_DIV −13.7%), so
+diversifying the cash leg did not fix the cost. The walk-forward pick chose
+VOTE_VT every year on era A (the best Sharpe so far each December, with 3.2% a year) and chased
+the wrong rule on era B (Sharpe 0.07). Choosing among trend rules by past
+performance is worse than holding any one of them.
+
+**Stream 3, memory (the brain idea).** Built `quant_research.brain`
+(L0-L3, sleep replay, forgetting with confirmation, surprise-weighted
+writes, regime-matched recall, reconsolidation, a causal shuffled
+control). **As predeclared it never acted** (amendment 2 explains why).
+With the support counted in episodes it acted in 206 of 348 months and
+**failed**: era-A dev Sharpe 0.50 vs static 0.49, the one-line rule 0.53
+and the shuffled 95th percentile 0.55; holdout 0.94 vs 0.93. Its rules were
+right 57% of the time, but a constant base rate predicted better (Brier
+0.254 vs 0.239). On era B it lost to the static mix too. What a monthly
+regime memory "learns" here is noise: 12 regimes x 30 years is about 30
+episodes per regime, far too few to beat chance after costs. **Memory does
+not count.**
+
+**Stream 4, LLM layer.** Built, shadow only: `quant_research.proposer`,
+the `llm_shadow` collect service (off), and the local-LLM switch for it in
+`meta_bot.yml`. **No result is possible yet.** The only honest evaluation
+uses proposals dated after the model's release (2024-09-19 + 30 days) that
+were *recorded at the time*, and none exist. Earliest possible verdict:
+about 3 months after `llm_shadow` is switched on, and only with ≥ 20
+trim / veto events.
+
+**Stream 5, literature paths.** *Path A* (vol management): VM_VT (12% vol
+target, unlevered) gave a Sharpe of 0.61 vs 0.55 over 2007-2026 for −2.1
+pts/yr and a −28% instead of −55% worst fall; IR −0.30, so it is another
+drawdown dial. The Moreira-Muir version (real-time constant, capped at 1)
+lost 4.6 pts/yr; their published alpha is levered and in-sample (1926-2015),
+and ×0.42 after the McLean-Pontiff haircut it still would not survive
+being unlevered. This matches Cederburg et al. (2020). *Path B* (risk-factor
+similarity on future filings): not scorable before ~2027-12; 0 trials.
+
+## Adopted, failed, untestable
+
+| item | status |
+|---|---|
+| Leaderboard harness, trial log, DSR (`leaderboard`), rules (`trendcore`) | **Adopted as tooling** (no trading effect) |
+| Trend core, RO_DIV, WF, vol management, rebuilt rivals | **Failed** the edge bar and the shadow bar; not wired |
+| Memory (both versions) | **Failed**; the code stays (tested), unused by the bot |
+| Shadow book service (`shadow_book`, off) | Built so any future candidate can earn a forward record; **no phase-18 candidate qualified**, so it stays off (placeholder rule RGTAA) |
+| LLM proposer (`llm_shadow`, off) | Built; **untestable** until it has ≥ 3 months of post-release proposals |
+| sim_rf on new filings | **Untestable** until ~2027-12 |
+
+## What cannot be tested yet
+
+- **The LLM layer after its cutoff.** Zero recorded post-release proposals.
+  Switch `llm_shadow` on and wait ≥ 3 months for ≥ 20 trim / veto events.
+- **The risk-factor-similarity lead** on filings accepted after 2026-12-04
+  (12 months minimum).
+- **Gold, REITs and broad commodities before 2016** at daily frequency: no
+  free allowed source. Era A's gold leg is gold *miners*, which are far
+  more volatile than bullion (2025's +184% is a miners story).
+- **A truly fresh window for ETF trend rules.** Era B's 2019-2023 overlaps
+  phase 10's dev years; only 2024-2026 was new, and only for era A.
+
+## Risks
+
+- **No behaviour change on merge.** `shadow_book.enabled: false`,
+  `llm_shadow.enabled: false`, `daytrade.enabled: false`, `meta_events.yaml`
+  mode `"off"`; `meta_bot.yaml` untouched. The `meta_bot.yml` local-LLM
+  switch evaluates to 0 with these configs (it also reads
+  `meta_services.yaml` now, collect runs only).
+- **Index proxies are not funds.** Ken French and FRED series carry no
+  tracking error, no fund-level cash drag and no closing-auction slippage;
+  the harness adds each ETF's expense ratio and 6-7 bps a side, and the
+  proxies track the ETFs (5-day correlation 0.96-0.99). Errors here would
+  flatter era A, and nothing passed anyway.
+- **DSR leniency.** σ̂ is the spread of the phase-18 variants' Sharpes, as in
+  phases 10 and 13. With the stricter null-SE version, SR* would be near 0.9
+  on 17 years, and every DSR would be lower still.
+- **Amendment 2** is a second look at the memory stream, fixed for a
+  mechanical reason and counted (2 + 4 trials). It also failed.
+- **The holdout period was kind to SPY** (+20%/yr); a bear-market holdout
+  could rank the drawdown dials differently. That is why the edge bar
+  needs dev *and* holdout.
+
+## Did we find an edge?
+
+**No.** Nineteen strategies (rivals, trend cores, a walk-forward pick,
+volatility management and two versions of a brain-style memory) were scored
+after costs on 2007-2023, then once on 2024-2026, then on real ETFs since
+2019, against SPY, 60/40, the 200-day rule, B50p, QV50p and META. Not one has
+a positive information ratio versus SPY over the long window, and none
+clears the deflated-Sharpe bar after 1,866 counted trials. What the
+multi-asset trend core buys is **smaller falls**: a −10% to −24% worst year
+instead of −55%. It costs **2.4 to 7.4 points a year**, more than phase 17's
+switch on the same market. The memory, given a fair chance, could not beat a
+one-line trend rule or its own shuffled placebo. The LLM cannot be judged
+until it has a record made after its training. The honest position after
+18 phases: **the edge here is in costs and discipline, not in prediction.**
+Hold the index cheaply, and pick a drawdown dial (60/40, the 200-day rule,
+RO_DIV) only if you want a smoother ride and accept giving up 2-3 points a
+year for it.
+
+**Can this beat ~8% a year?** Owning SPY did: 11.0% a year 2007-2026 on our
+proxy, 16.1% since 2019, with a 55% fall on the way. Of our own books, only
+RO_DIV (8.6%), VM_VT (8.9%), MA_D (8.6%) and R6040 (8.1%) cleared 8% over
+2007-2026, all with roughly half SPY's worst fall and none beating SPY. For
+real money, a 12-month forward paper record would be the minimum, with an
+IR above 0.3 and a drawdown inside the bar. No phase-18 book has earned even
+the start of that record.
+
+## What was run (Actions only)
+
+| run | what |
+|---|---|
+| [47358167537](https://github.com/Riyu-D1/quant-research/actions/runs/47358167537) | `[p18:data]`: FF + FRED proxies → artifact `phase18-inputs`; coverage, proxy-vs-ETF QA |
+| [47358540650](https://github.com/Riyu-D1/quant-research/actions/runs/47358540650) | `[p18:dev]`: **the one dev run** (era A 2007-2023) |
+| [47360213239](https://github.com/Riyu-D1/quant-research/actions/runs/47360213239) | `[p18:mem2]`: **the one amended-memory run** (era A dev) |
+| [47361059689](https://github.com/Riyu-D1/quant-research/actions/runs/47361059689) | `[p18:holdout]`: **the one holdout** (era A 2024-2026 + era B) |
+
 
 ## Declaration (committed before any phase-18 return is scored)
 
