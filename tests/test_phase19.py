@@ -389,7 +389,7 @@ def test_dev_holdout_once_and_trial_log(staged):
     assert d2["n_trials"] == 1866 + 22 and d2["stage"] == "dev2" and "repaired_days" in d2["price_repair"]
     assert all(isinstance(x, bool) for v in d2["verdict"].values() for x in v.values())
     h = P19.cmd_holdout(SPEC, raw=staged["raw"], out_dir=out, log_path=log)
-    assert h["n_trials"] == 1866 + 11 + 11 + 11 + 12 and h["judged_on"] == "dev2"
+    assert h["n_trials"] == 1866 + 11 + 11 + 11 + 12 and h["judged_on"] == "dev2" and h["taxloss_diag"]
     bm = h["bench"]["metrics"]
     assert {"GEM", "AIEQ", "MTUM", "IWM", "QV50p (p18)", "META (p18)", "INS_BUY"} <= set(bm)
     with pytest.raises(SystemExit):

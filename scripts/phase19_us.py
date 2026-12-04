@@ -613,7 +613,7 @@ def cmd_holdout(spec: dict, raw: dict | None = None, out_dir: Path = OUT, log_pa
     out = {"stage": "holdout", "git_sha": git_sha(), "spec_sha256": spec["_sha256"], "n_trials": nb,
            "window": [a, b], "metrics": {k: slim(v) for k, v in m.items()}, "verdict": hv, "edge": edge,
            "dev_passed": dev["passed_dev"], "judged_on": dname, "wf_selection": res["wf_sel"],
-           "price_repair": p["data_quality"],
+           "price_repair": p["data_quality"], "taxloss_diag": taxloss_diag(p, res["tg"]["TAXLOSS"]),
            "bench": {"window": [ba, bb], "metrics": {k: slim(v) for k, v in bm.items()}},
            "events": event_table(spec, p)}
     write_json(out_dir / "holdout.json", out)
@@ -628,6 +628,39 @@ def cmd_holdout(spec: dict, raw: dict | None = None, out_dir: Path = OUT, log_pa
     write_log("holdout", [r for r in rows if r["stage"] == "holdout"], log_path)
     write_log("bench", [r for r in rows if r["stage"] == "bench"], log_path)
     log(f"holdout: edge {edge or 'none'}; n_trials {nb}")
+    return out
+
+
+def taxloss_diag(p: dict, tg: dict) -> dict:
+    """Diagnostic only (no trial): per December pick, the window return from
+    the trade close to the exit close, its largest one-day return, price,
+    ADV and cap at the decision — to see what drives TAXLOSS."""
+    days, R = p["days"], p["R"]
+    L = SC.levels(R)
+    spy = SC.levels(p["eR"][["SPY", "IWM"]])
+    dec = [d for d, w in tg.items() if len(w) > 1]
+    out = {}
+    for d in dec:
+        i = days.get_loc(d)
+        nxt = [x for x in tg if x > d]
+        j = min(days.get_loc(nxt[0]) + 1, len(days) - 1) if nxt else len(days) - 1
+        rows = []
+        for a, w in tg[d].items():
+            if a not in R:
+                continue
+            win = R[a].iloc[i + 2:j + 1]
+            rows.append({"asset": a, "w": round(w, 4), "ret": float(L[a].iloc[j] / L[a].iloc[i + 1] - 1),
+                         "max_day": float(win.max()) if win.notna().any() else None,
+                         "raw": float(p["raw"][a].ffill().iloc[i]), "adv": float(p["advp"][a].iloc[i]),
+                         "cap": float(p["cap"][a].iloc[i])})
+        rows.sort(key=lambda r: -r["ret"])
+        bk = sum(r["w"] * r["ret"] for r in rows)
+        out[str(d.date())] = {"exit": str(days[j].date()), "picks": len(rows),
+                              "book_stock_part": bk, "mean_pick": float(np.mean([r["ret"] for r in rows])) if rows else None,
+                              "median_pick": float(np.median([r["ret"] for r in rows])) if rows else None,
+                              "spy": float(spy["SPY"].iloc[j] / spy["SPY"].iloc[i + 1] - 1),
+                              "iwm": float(spy["IWM"].iloc[j] / spy["IWM"].iloc[i + 1] - 1),
+                              "top5": rows[:5], "bottom3": rows[-3:]}
     return out
 
 
