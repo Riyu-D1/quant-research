@@ -25,3 +25,12 @@
 
 Memory: {"shuffled_sharpe": {"n": 200, "mean": 0.4881930925159814, "p05": 0.4736046689069713, "p50": 0.4885257026008331, "p95": 0.4999236172972305}, "verdict": {"B_gt_A": false, "B_gt_D": false, "B_gt_C95": false, "dev_pass": false}, "brier_B": {"n": 0}, "rules_archived_B": 0, "active_rule_months_B": 0}
 
+## Amendment 2: memory with a count support (era A dev; n = 1828)
+
+| book | CAGR | vol | Sharpe | max DD | IR vs SPY | cost/yr | turnover/yr | DSR |
+|---|---|---|---|---|---|---|---|---|
+| MA_B2 | +6.3% | 11.3% | 0.50 | -22.7% | -0.38 | 0.16% | 1.89 | 0.76 |
+| MA_C2 | +5.6% | 11.1% | 0.45 | -34.2% | -0.48 | — | — | 0.69 |
+
+Memory (amended): {"shuffled_sharpe": {"n": 200, "mean": 0.45043123018068604, "p05": 0.3530746468228295, "p50": 0.4505937979950597, "p95": 0.5541446725856145}, "verdict": {"B_gt_A": true, "B_gt_D": false, "B_gt_C95": false, "dev_pass": false}, "brier_B2": {"n": 205, "brier_rule": 0.2544077502774797, "brier_base": 0.23941735564559935, "hit": 0.5707317073170731}, "rules_archived_B2": 18, "active_rule_months_B2": 206, "rules_used_B2": {"": 142, "coarse|up|US": 75, "fine|up|low|up|US": 36, "fine|up|low|down|US": 24, "fine|up|mid|up|US": 18, "coarse|down|CASH": 14, "coarse|down|TC": 12, "fine|up|mid|down|CASH": 6, "fine|up|low|up|CASH": 4, "coarse|up|CASH": 4, "fine|down|mid|down|CASH": 3, "fine|up|mid|down|US": 3, "fine|down|high|down|CASH": 3, "fine|down|high|up|CASH": 2, "fine|down|high|down|TC": 1, "fine|down|mid|down|TC": 1}}
+
