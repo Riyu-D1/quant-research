@@ -267,12 +267,15 @@ def prepare(spec: dict, raw: dict, before: str | None = None, with_text: bool = 
         days = days[days < pd.Timestamp(before)]
     days = days[etf.reindex(days)["SPY"].notna().values]
     close, rw, dv, etf = (x.reindex(days) for x in (close, rw, dv, etf))
+    dq = {}
+    if spec.get("clean"):                                  # amendment 3: repair broken adjustment factors
+        close, dq = SC.clean_close(close, rw, dv, spec["clean"])
     iss = raw["issuers"]
     bad = iss["sic"].astype(str).isin([str(s) for s in u["exclude_sic"]]) | \
         iss["name"].fillna("").str.upper().str.contains(u["exclude_name_re"], regex=True)
     ok = {SC.aid(x) for x in iss.loc[~bad, "cik"]} | {a for a in close.columns if int(a[1:]) not in set(iss["cik"])}
     shares = {SC.aid(k): g for k, g in raw["shares"].groupby("cik")}
-    cap = SC.pit_cap(shares, close, rw)
+    cap = SC.pit_cap(shares, SC.fill_inside(close), SC.fill_inside(rw)).where(close.ffill(limit=5).notna())
     advp = SC.adv(dv.fillna(0.0).where(close.notna()))
     sig = SC.sigma(SC.fill_inside(close))
     nb = close.notna().cumsum()
@@ -313,7 +316,7 @@ def prepare(spec: dict, raw: dict, before: str | None = None, with_text: bool = 
     start_i = int(np.searchsorted(days.values, np.datetime64(spec["sample"]["sim_start"]), side="left"))
     return {"days": days, "close": close, "alive": close.ffill(limit=5), "pool": elig & (capw >= c["band"]), "raw": rw, "advp": advp, "cap": cap, "elig": elig, "capw": capw,
             "cost": cost, "R": R, "eR": eR, "delist": delist, "ev": ev, "text": text, "start_i": start_i,
-            "member": member, "n_issuers_all": int(raw["close"].shape[1])}
+            "member": member, "n_issuers_all": int(raw["close"].shape[1]), "data_quality": dq}
 
 
 def ever_eligible(spec: dict, raw: dict) -> list[int]:
@@ -403,7 +406,10 @@ def cmd_check(spec: dict, raw: dict | None = None, out_dir: Path = OUT) -> dict:
                "tenk": int(len(text)), "read": int(text["read"].sum()), "with_sim_doc": int(text["sim_doc"].notna().sum()),
                "gc_true": int((text["gc"] == True).sum()), "gc_gone": int(((text["gc_prior"] == True)  # noqa: E712
                                                                            & (text["gc"] == False)).sum())},  # noqa: E712
-           "pit_decided_after_information": pit, "dev_slice_before": spec["sample"]["holdout"][0]}
+           "pit_decided_after_information": pit, "dev_slice_before": spec["sample"]["holdout"][0],
+           "price_repair": p["data_quality"],
+           "text_coverage_of_eligible": float(elig.columns[elig.any()].isin(
+               [] if text is None else list(text["asset"].unique())).mean())}
     write_json(out_dir / "check.json", chk)
     log(f"check: {json.dumps(chk['events_total'])}; eligible ever {chk['eligible_ever']}")
     return chk
@@ -521,12 +527,16 @@ def event_table(spec: dict, p: dict) -> dict:
 
 
 def cmd_dev(spec: dict, raw: dict | None = None, out_dir: Path = OUT, log_path: Path = LOG_PATH,
-            seeds: int | None = None) -> dict:
-    once(out_dir / "dev.json")
+            seeds: int | None = None, stage: str = "dev") -> dict:
+    """stage 'dev' (as predeclared) or 'dev2' (amendment 3: the same books on
+    repaired prices, counted as new trials)."""
+    once(out_dir / f"{stage}.json")
+    if stage == "dev2" and not spec.get("clean"):
+        sys.exit("dev2 needs the amendment-3 `clean` block in the spec")
     raw = raw or load_raw()
     a, b = spec["sample"]["dev"]
     p = prepare(spec, raw, before=spec["sample"]["holdout"][0])
-    n = n_trials("dev", spec["trials"]["dev"], log_path)
+    n = n_trials(stage, spec["trials"][stage], log_path)
     res = all_books(spec, p, variants=True, seeds=seeds)
     names = list(spec["books"])
     m = score_window(res["sims"], p, a, b)
@@ -550,24 +560,25 @@ def cmd_dev(spec: dict, raw: dict | None = None, out_dir: Path = OUT, log_path: 
     for k in names:
         m[k]["gross_ar"] = g[k]["ar"]
         m[k]["ir_cost2x"] = x2[k]["ir"]
-    out = {"stage": "dev", "git_sha": git_sha(), "spec_sha256": spec["_sha256"], "n_trials": n, "window": [a, b],
+    out = {"stage": stage, "git_sha": git_sha(), "price_repair": p["data_quality"], "spec_sha256": spec["_sha256"], "n_trials": n, "window": [a, b],
            "metrics": {k: slim(v) for k, v in m.items()}, "placebo": plc, "verdict": verdict,
            "wf_selection": res["wf_sel"], "events": event_table(spec, p),
            "passed_dev": sorted(k for k, v in verdict.items() if v["pass"])}
-    write_json(out_dir / "dev.json", out)
+    write_json(out_dir / f"{stage}.json", out)
     pd.DataFrame({k: LB.window(s["daily"], a, b) for k, s in res["sims"].items()}).to_csv(
-        out_dir / "dev_daily.csv", float_format="%.10g")
-    write_log("dev", LB.trial_rows("dev", SPEC_TAG, out["git_sha"], {k: m[k] for k in names}, n, prefix="phase19"),
-              log_path)
-    log(f"dev: passed {out['passed_dev'] or 'none'}; n_trials {n}")
+        out_dir / f"{stage}_daily.csv", float_format="%.10g")
+    write_log(stage, LB.trial_rows(stage, SPEC_TAG, out["git_sha"], {k: m[k] for k in names}, n,
+                                   prefix="phase19" if stage == "dev" else "phase19:dev2"), log_path)
+    log(f"{stage}: passed {out['passed_dev'] or 'none'}; n_trials {n}")
     return out
 
 
 def cmd_holdout(spec: dict, raw: dict | None = None, out_dir: Path = OUT, log_path: Path = LOG_PATH) -> dict:
     once(out_dir / "holdout.json")
-    if not (out_dir / "dev.json").exists():
-        sys.exit("holdout needs results/phase19/dev.json (run dev first)")
-    dev = json.loads((out_dir / "dev.json").read_text())
+    dname = "dev2" if spec.get("clean") else "dev"        # amendment 3: the holdout is judged on dev2
+    if not (out_dir / f"{dname}.json").exists():
+        sys.exit(f"holdout needs results/phase19/{dname}.json (run {dname} first)")
+    dev = json.loads((out_dir / f"{dname}.json").read_text())
     raw = raw or load_raw()
     p = prepare(spec, raw)
     a, b = spec["sample"]["holdout"]
@@ -601,7 +612,8 @@ def cmd_holdout(spec: dict, raw: dict | None = None, out_dir: Path = OUT, log_pa
     nb = max(nb, nh + spec["trials"]["bench"])
     out = {"stage": "holdout", "git_sha": git_sha(), "spec_sha256": spec["_sha256"], "n_trials": nb,
            "window": [a, b], "metrics": {k: slim(v) for k, v in m.items()}, "verdict": hv, "edge": edge,
-           "dev_passed": dev["passed_dev"], "wf_selection": res["wf_sel"],
+           "dev_passed": dev["passed_dev"], "judged_on": dname, "wf_selection": res["wf_sel"],
+           "price_repair": p["data_quality"],
            "bench": {"window": [ba, bb], "metrics": {k: slim(v) for k, v in bm.items()}},
            "events": event_table(spec, p)}
     write_json(out_dir / "holdout.json", out)
@@ -657,14 +669,17 @@ def table(m: dict, keys: list[str], extra: bool = False) -> list[str]:
 def cmd_report(spec: dict, out_dir: Path = OUT) -> str:
     lines = []
     names = list(spec["books"])
-    if (out_dir / "dev.json").exists():
-        d = json.loads((out_dir / "dev.json").read_text())
-        lines += [f"## Dev {d['window'][0]} .. {d['window'][1]} (n = {d['n_trials']})", ""]
+    yes = lambda x: x is True or x == "True"  # noqa: E731 — dev.json (v1) stored numpy bools as strings
+    for stage in ("dev", "dev2"):
+        if not (out_dir / f"{stage}.json").exists():
+            continue
+        d = json.loads((out_dir / f"{stage}.json").read_text())
+        lines += [f"## {stage} {d['window'][0]} .. {d['window'][1]} (n = {d['n_trials']})", ""]
         lines += table(d["metrics"], ETF_BENCH + names, extra=False)
         cols = ["ir", "mdd", "deflated", "haircut", "cost2x", "placebo", "pass", "dsr_095"]
         lines += ["", "| book | " + " | ".join(cols) + " |", "|" + "---|" * (len(cols) + 1)]
         for k, v in d["verdict"].items():
-            lines.append(f"| {k} | " + " | ".join("—" if c not in v else "yes" if v[c] else "no" for c in cols) + " |")
+            lines.append(f"| {k} | " + " | ".join("—" if c not in v else "yes" if yes(v[c]) else "no" for c in cols) + " |")
         lines += ["", "| events | n | gross 63d vs SPY | t | net | t | cost (round trip) | hit |", "|---|---|---|---|---|---|---|---|"]
         for k, v in d["events"].items():
             lines.append(f"| {k} | {v['n']} | {_p(v['gross_mean'], '{:+.2%}')} | {_p(v['gross_t'], '{:.1f}')} | "
@@ -688,7 +703,7 @@ def cmd_report(spec: dict, out_dir: Path = OUT) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["sec", "bars", "text", "check", "dev", "holdout", "report"])
+    ap.add_argument("cmd", choices=["sec", "bars", "text", "check", "dev", "dev2", "holdout", "report"])
     ap.add_argument("--shard", type=int, default=0)
     a = ap.parse_args()
     spec = load_spec()
@@ -700,8 +715,8 @@ def main() -> None:
         cmd_text(spec, a.shard, spec["data"]["text"]["shards"])
     elif a.cmd == "check":
         cmd_check(spec)
-    elif a.cmd == "dev":
-        cmd_dev(spec)
+    elif a.cmd in ("dev", "dev2"):
+        cmd_dev(spec, stage=a.cmd)
     elif a.cmd == "holdout":
         cmd_holdout(spec)
     else:

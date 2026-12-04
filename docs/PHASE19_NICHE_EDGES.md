@@ -245,3 +245,27 @@ honestly later.
    (`costs.delist.merger_items`); the price-under-$3 line is unchanged.
    Found from the check's counts, before any return; the check is rerun.
    Spec sha256 after the amendment: `82866c04a9dba8c4669b4ae9b140ad721a4f9b0df5b930383fea40862c68d682`.
+3. **2026-12-04, after the dev run, before the holdout (spec + code; a
+   second look, counted).** The dev run (`dev.json`, kept and counted)
+   gave TAXLOSS +25%/yr (+88% in 2019, +89% in 2021, IR +0.62). That was
+   too good, so the prices were audited (bars only): Alpaca's `asof` bar
+   series carry **adjustment factors that jump by 10^3-10^6** after some
+   corporate actions (2,544 one-day "returns" above +100%; one of +5.6
+   million percent while the raw close moved −3%), plus one-day bad ticks
+   (a $0.58 stock printing $0.0001) and names that go dark for months and
+   come back after an unrecorded reverse split. A "worst 12-month return"
+   rule buys exactly those artefacts. Every later stage now uses
+   `smallcap.clean_close`: the adjusted return unless it disagrees with the
+   raw one by more than 0.25 in log terms (then the smaller of the two if
+   it is under ×1.5, else 0); zero-volume bars are not trades; a one-day
+   spike that reverts is replaced by the prior price; **any one-day rise
+   above ×9.5 is set to 0** (an unadjusted 1:10 reverse split; conservative,
+   it can only hurt long books); and a run of more than 20 sessions with no
+   bar ends a segment, with the delisting rule applied at its end and no
+   return across the gap. On the full panel this repairs 3,247 days at
+   1,958 issuers. Stage **dev2** rescores the same 11 books, unchanged, on
+   the repaired prices: **+11 trials** (n to 1,888 at dev2, 1,911 in the
+   end); the holdout is judged on dev2. This change was triggered by a
+   result, so it is reported as a second look, not hidden: the dev-v1
+   numbers stay in the results below.
+   Spec sha256 after the amendment: `e3057a8187305a5ef71be983d938dbadd482ef6778e9af55b63ecbf08d9263a2`.

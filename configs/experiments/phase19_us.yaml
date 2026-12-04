@@ -207,8 +207,30 @@ bench:
   from18: [R6040, R200, RGTAA, RMOM, RTIDX, TSM, VOTE, RO_DIV, VM_VT, B50p, QV50p, META]
 
 # ---------------------------------------------------------------------------
+# AMENDMENT 3 (2026-12-04, after the dev run, before the holdout; see the doc).
+# The dev run's TAXLOSS (+88% in 2019 and 2021) led to a price-data audit:
+# Alpaca `asof` bar series carry adjustment factors that jump by 10^3-10^6
+# after some corporate actions (2,544 one-day "returns" above +100%, some of
+# +10^6), plus one-day bad ticks and multi-year gaps across which a name
+# reappears after an unrecorded reverse split. The dev books bought these
+# artefacts (12-month "losers" that then "rebounded"). Every stage from here
+# uses quant_research.smallcap.clean_close (rules below) and a segment-aware
+# fill (a run of more than gap_sessions without a bar ends a segment, with
+# the delisting rule applied at its end). Stage dev2 rescores the same 11
+# books, unchanged, on the repaired prices: 11 more trials. The holdout is
+# judged on dev2. dev.json stays as run (and counted).
+clean:
+  tol_log: 0.25          # |log r_adj - log r_raw| above this: a split or an adjustment-factor break
+  max_log: 0.405         # then the smaller of the two if |log r| <= log 1.5, else 0
+  max_up_log: 2.25       # any one-day rise above x9.5 is set to 0 (1:10 reverse splits left unadjusted; conservative)
+  gap_sessions: 20       # matches smallcap.GAP
+  # zero-volume bars are not trades; a one-day spike (x3 away and back within
+  # x1.5 the next day) is replaced by the previous price
+
+# ---------------------------------------------------------------------------
 # trial accounting
 trials:
   dev: 11          # INS_BUY INS_52L PEAD_S GC_GONE LAZY_S EV_ALL WF_EV IDX_DEL TAXLOSS JAN_ROT TOM_ROT
   holdout: 11      # the same 11 on the holdout
   bench: 12        # the same 11 on the bench window (a re-view) + GEM
+  dev2: 11         # amendment 3: the same 11 on dev, repaired prices

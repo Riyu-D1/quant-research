@@ -169,10 +169,80 @@ def join_bars(plan: pd.DataFrame, bars: dict[tuple, pd.DataFrame]) -> dict[str, 
 # panels
 
 
-def fill_inside(close: pd.DataFrame) -> pd.DataFrame:
-    """Forward-fill no-trade days inside each issuer's bar span only."""
-    inside = close.ffill().notna() & close.bfill().notna()
+GAP = 20      # sessions: a longer run without a bar splits an issuer's history (amendment 3)
+
+
+def _since(nb: pd.DataFrame) -> pd.DataFrame:
+    """Sessions since the last bar (0 on a bar day, NaN before the first)."""
+    k = pd.DataFrame(np.arange(len(nb))[:, None].repeat(nb.shape[1], 1), index=nb.index, columns=nb.columns)
+    return k - k.where(nb).ffill()
+
+
+def fill_inside(close: pd.DataFrame, gap: int = GAP) -> pd.DataFrame:
+    """Forward-fill no-trade days inside each issuer's bar segments only: a
+    run of more than `gap` sessions without a bar ends a segment (the name
+    went dark: delisted to OTC, a long halt) and stays NaN."""
+    nb = close.notna()
+    ds, du = _since(nb), _since(nb.iloc[::-1]).iloc[::-1]
+    inside = nb | ((ds + du - 1) <= gap)
     return close.ffill().where(inside)
+
+
+def segment_ends(close: pd.DataFrame, gap: int = GAP) -> list[tuple[str, pd.Timestamp]]:
+    """(asset, last day) of every bar segment that ends before the panel's
+    last day."""
+    f = fill_inside(close, gap).notna().to_numpy()
+    end = f[:-1] & ~f[1:]
+    out = []
+    for j, i in zip(*np.nonzero(end.T)):
+        out.append((close.columns[j], close.index[i]))
+    return out
+
+
+def clean_close(adj: pd.DataFrame, raw: pd.DataFrame, dv: pd.DataFrame, cl: dict) -> tuple[pd.DataFrame, dict]:
+    """A total-return index that survives broken price data (amendment 3):
+    zero-volume bars are not trades; a one-day spike (x3 away and back
+    within x1.5 the next day) is replaced by the previous price; the
+    adjusted log return is used unless it differs from the raw one by more
+    than tol_log (a split, or an adjustment-factor jump: Alpaca `asof`
+    series carry factors of 10^3-10^6 after some corporate actions), then
+    the smaller of the two if it is below max_log in size, else 0; and any
+    one-day rise above max_up_log is set to 0 (an unadjusted reverse split
+    looks like a ten-bagger; this can only make long books look worse).
+    NaN outside each issuer's bar segments."""
+    raw = raw.reindex(index=adj.index, columns=adj.columns)
+    dvr = dv.reindex(index=adj.index, columns=adj.columns)
+    live = dvr.fillna(0.0) > 0
+    n_zero = int(((dvr == 0) & adj.notna()).to_numpy().sum())
+    adj, raw = adj.where(live & adj.notna()), raw.where(live & raw.notna())
+
+    def despike(x: pd.DataFrame) -> pd.DataFrame:
+        f = fill_inside(x)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            a, b, c = np.log(f / f.shift()), np.log(f.shift(-1) / f), np.log(f.shift(-1) / f.shift())
+        sp = (a.abs() > np.log(3)) & (b.abs() > np.log(3)) & (np.sign(a) != np.sign(b)) & (c.abs() < np.log(1.5)) \
+            & x.notna()
+        return x.mask(sp, f.shift()), int(sp.to_numpy().sum())
+
+    adj, n_sp = despike(adj)
+    raw, _ = despike(raw)
+    A, B = fill_inside(adj), fill_inside(raw)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        la = np.log(A / A.shift()).to_numpy()
+        lb = np.log(B / B.shift()).to_numpy()
+    la[~np.isfinite(la)] = np.nan
+    lb[~np.isfinite(lb)] = np.nan
+    bad = np.abs(la - lb) > cl["tol_log"]
+    small = np.where(np.abs(la) <= np.abs(lb), la, lb)
+    fix = np.where(np.abs(small) <= cl["max_log"], small, 0.0)
+    lr = np.where(bad, fix, la)
+    up = lr > cl["max_up_log"]
+    lr = np.where(up, 0.0, lr)
+    idx = np.exp(np.cumsum(np.nan_to_num(lr, nan=0.0), axis=0))
+    out = pd.DataFrame(np.where(A.notna().to_numpy(), idx, np.nan), index=adj.index, columns=adj.columns).where(adj.notna())
+    return out, {"repaired_days": int(bad.sum()), "zeroed_days": int((bad & (np.abs(small) > cl["max_log"])).sum()),
+                 "capped_rises": int(up.sum()), "spikes": n_sp, "zero_volume_bars": n_zero,
+                 "issuers_repaired": int(bad.any(axis=0).sum())}
 
 
 def last_bar(close: pd.DataFrame) -> pd.Series:
@@ -270,20 +340,19 @@ def etf_costs(cols, c: dict, mult: float = 1.0) -> dict[str, float]:
 
 
 def returns_with_delistings(close: pd.DataFrame, raw: pd.DataFrame, distress: dict[str, np.ndarray], c: dict) -> tuple:
-    """Daily returns (no-trade days filled inside a span). An issuer whose
-    bars end before the panel's last day gets one delisting return on the
-    next session: c['delist']['ret'] if its last raw close is below the price
-    line or it filed a distress 8-K item in the look-back, else 0; then NaN.
-    Returns (R, {asset: (last day, delisting return)})."""
+    """Daily returns (no-trade days filled inside a segment; no return across
+    a gap). Every bar segment that ends before the panel's last day (the
+    final delisting, or a name going dark for more than GAP sessions) gets
+    one delisting return on the next session: c['delist']['ret'] if the last
+    raw close is below the price line or a distress 8-K falls in the window,
+    else 0; then NaN. Returns (R, {asset: (last day, return)}) for the last
+    such segment end of each asset."""
     cl = fill_inside(close)
     R = cl.pct_change(fill_method=None)
     d = c["delist"]
-    lb = last_bar(close)
     rw = fill_inside(raw.reindex(columns=close.columns))
     info = {}
-    for a, L in lb.items():
-        if L is None or pd.isna(L) or L >= close.index[-1]:
-            continue
+    for a, L in segment_ends(close):
         i = close.index.get_loc(L)
         px = float(rw[a].iloc[i])
         dd = distress.get(a, np.array([], dtype="datetime64[D]"))
@@ -298,7 +367,7 @@ def returns_with_delistings(close: pd.DataFrame, raw: pd.DataFrame, distress: di
 def distress_rows(eightk: pd.DataFrame, d: dict) -> pd.Series:
     """8-K rows that signal a performance delisting: a listed distress item
     (1.03 bankruptcy, 3.01 delisting notice) in a filing that is not a
-    completed merger (no 2.01 / 5.01 in the same filing)."""
+    completed merger (no 2.01 / 5.01 in the same filing; amendment 2)."""
     items = eightk["items"].fillna("").map(lambda x: {i.strip() for i in str(x).split(",")})
     merger = set(d.get("merger_items", []))
     return items.map(lambda s: bool(s & set(d["items"])) and not (s & merger))
@@ -635,12 +704,13 @@ def judge_dev(m: dict, spy: dict, gross: dict, m2x: dict, plc_p95: float | None,
            "cost2x": m2x.get("ir", 0.0) > b["cost2x_ir"]}
     if plc_p95 is not None:
         out["placebo"] = m["sharpe"] > plc_p95
-    out["pass"] = bool(all(out.values()))
-    out["dsr_095"] = bool(d) and d["DSR"] >= 0.95
+    out = {k: bool(v) for k, v in out.items()}               # plain bools (numpy bools serialise as strings)
+    out["pass"] = all(out.values())
+    out["dsr_095"] = bool(bool(d) and d["DSR"] >= 0.95)
     return out
 
 
 def judge_holdout(m: dict, spy: dict, bar: dict) -> dict:
-    out = {"ir": m.get("ir", 0.0) > bar["holdout"]["ir"], "mdd": m["mdd"] >= spy["mdd"]}
-    out["pass"] = bool(all(out.values()))
+    out = {"ir": bool(m.get("ir", 0.0) > bar["holdout"]["ir"]), "mdd": bool(m["mdd"] >= spy["mdd"])}
+    out["pass"] = all(out.values())
     return out

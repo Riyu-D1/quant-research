@@ -34,7 +34,7 @@ SPEC = P19.load_spec()
 def test_spec_is_predeclared_and_counts_trials():
     assert SPEC["prior_trials"] == 1866
     assert SPEC["trials"]["dev"] == len(SPEC["books"]) == 11
-    assert SPEC["trials"]["holdout"] == 11 and SPEC["trials"]["bench"] == 12
+    assert SPEC["trials"]["holdout"] == 11 and SPEC["trials"]["bench"] == 12 and SPEC["trials"]["dev2"] == 11
     assert SPEC["bar"]["dev"]["ir"] == 0.30 and SPEC["bar"]["dev"]["haircut"] == 0.58
     assert all(b.get("literature") for b in SPEC["books"].values())
     assert SPEC["costs"]["max_adv_frac"] == 0.01 and SPEC["costs"]["capital_usd"] == 25000
@@ -383,15 +383,20 @@ def test_dev_holdout_once_and_trial_log(staged):
             assert v["dsr"] is not None and "gross_ar" in v and "ir_cost2x" in v
     with pytest.raises(SystemExit):
         P19.cmd_dev(SPEC, raw=staged["raw"], out_dir=out, log_path=log)
+    with pytest.raises(SystemExit):                                         # amendment 3: judged on dev2
+        P19.cmd_holdout(SPEC, raw=staged["raw"], out_dir=out, log_path=log)
+    d2 = P19.cmd_dev(SPEC, raw=staged["raw"], out_dir=out, log_path=log, seeds=3, stage="dev2")
+    assert d2["n_trials"] == 1866 + 22 and d2["stage"] == "dev2" and "repaired_days" in d2["price_repair"]
+    assert all(isinstance(x, bool) for v in d2["verdict"].values() for x in v.values())
     h = P19.cmd_holdout(SPEC, raw=staged["raw"], out_dir=out, log_path=log)
-    assert h["n_trials"] == 1866 + 11 + 11 + 12
+    assert h["n_trials"] == 1866 + 11 + 11 + 11 + 12 and h["judged_on"] == "dev2"
     bm = h["bench"]["metrics"]
     assert {"GEM", "AIEQ", "MTUM", "IWM", "QV50p (p18)", "META (p18)", "INS_BUY"} <= set(bm)
     with pytest.raises(SystemExit):
         P19.cmd_holdout(SPEC, raw=staged["raw"], out_dir=out, log_path=log)
     rows = [json.loads(x) for x in log.read_text().splitlines()]
     p19 = [r for r in rows if r.get("spec") == "phase19_us.yaml"]
-    assert len(p19) == 11 + 11 + 12 and max(r["n_trials"] for r in rows) == 1900
+    assert len(p19) == 11 + 11 + 11 + 12 and max(r["n_trials"] for r in rows) == 1911
     lb = json.loads((out / "leaderboard.json").read_text())
     assert lb["rows"] and lb["window"] == SPEC["sample"]["bench"]
     assert "Benchmark" in P19.cmd_report(SPEC, out_dir=out)
@@ -423,3 +428,22 @@ def test_delisting_return_reads_distress_filings_up_to_90_days_after_the_last_ba
 def test_merger_8k_with_item_301_is_not_distress():
     ek = pd.DataFrame({"items": ["2.01,3.01,3.03,5.01,5.02,9.01", "3.01", "1.03,9.01", "2.02,9.01", None]})
     assert SC.distress_rows(ek, SPEC["costs"]["delist"]).tolist() == [False, True, True, False, False]
+
+
+def test_clean_close_repairs_factor_jumps_spikes_gaps_and_fake_tenbaggers():
+    d = pd.bdate_range("2020-01-01", periods=80)
+    raw = pd.DataFrame({"A": 10.0, "B": 10.0, "C": 10.0, "D": 1.0}, index=d)
+    adj = raw.copy()
+    adj.loc[d[30]:, "A"] *= 5.76e6                                   # an adjustment-factor break
+    raw.loc[d[20], "B"] = adj.loc[d[20], "B"] = 0.0001                # a one-day bad tick
+    raw.loc[d[40]:d[70], "C"] = adj.loc[d[40]:d[70], "C"] = np.nan    # dark for 31 sessions, back at $2
+    raw.loc[d[71]:, "C"] = adj.loc[d[71]:, "C"] = 2.0
+    raw.loc[d[50]:, "D"] = adj.loc[d[50]:, "D"] = 10.0                # a x10 jump in both (unadjusted reverse split)
+    dv = raw * 0 + 1e6
+    cc, dq = SC.clean_close(adj, raw, dv, SPEC["clean"])
+    R = SC.fill_inside(cc).pct_change(fill_method=None)
+    assert R["A"].abs().max() < 1e-9 and R["B"].abs().max() < 1e-9 and R["D"].abs().max() < 1e-9
+    assert dq["repaired_days"] >= 1 and dq["spikes"] == 1 and dq["capped_rises"] == 1
+    assert R["C"].iloc[41:72].isna().all()                            # no return across the gap
+    Rd, info = SC.returns_with_delistings(cc, raw, {}, SPEC["costs"])
+    assert Rd["C"].iloc[40] == 0.0 and info["C"][0] == d[39]          # the segment end gets a delisting return
