@@ -175,6 +175,17 @@ def rule_targets(rule: dict, pn: Panel, univ: dict) -> dict:
         return _monthly(pn, f)
     if k == "volman_mm":
         return volman_mm(pn, resolve(univ, rule["asset"]), int(rule["min_months"]))
+    if k == "dualmom":                 # phase 19: Antonacci GEM — the best risky asset by 12-month return
+        risky, safe, n = resolve(univ, rule["risky"]), resolve(univ, rule["safe"]), int(rule["days"])
+
+        def f(i):
+            r = {a: pn.ret(a, i, n) for a in risky}
+            r = {a: x for a, x in r.items() if np.isfinite(x)}
+            if len(r) < len(risky) or pn.beats_cash(max(r, key=r.get), i, n) is None:
+                return {}
+            best = max(sorted(r), key=r.get)
+            return {best: 1.0} if pn.beats_cash(best, i, n) else {safe: 1.0}
+        return _monthly(pn, f)
     raise ValueError(f"unknown rule kind {k}")
 
 
