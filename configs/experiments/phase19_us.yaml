@@ -96,10 +96,13 @@ costs:
   sell_fee_bps: 0.3
   band: 0.02
   lag: 1
-  delist: {ret: -0.30, price_below: 3.0, items: ["1.03", "3.01"], lookback_days: 365, after_days: 90}
+  delist: {ret: -0.30, price_below: 3.0, items: ["1.03", "3.01"], merger_items: ["2.01", "5.01"],
+           lookback_days: 365, after_days: 90}
   # a held name whose bars end exits at its last close x (1 + ret) when its last
   # raw close < $3 or it filed 8-K item 1.03 / 3.01 from 365 days before to
-  # 90 days after its last bar (after_days: amendment 1, see the doc)
+  # 90 days after its last bar (after_days: amendment 1, see the doc); an 8-K
+  # whose items include 2.01 or 5.01 is a completed merger, not distress
+  # (merger_items: amendment 2 — merger 8-Ks carry item 3.01 too)
   # (Shumway 1997: performance delistings average about -30%); else at 0.
   # Proceeds go to cash, then SPY at the next rebalance.
 

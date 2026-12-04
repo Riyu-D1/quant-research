@@ -418,3 +418,8 @@ def test_delisting_return_reads_distress_filings_up_to_90_days_after_the_last_ba
     R, info = SC.returns_with_delistings(close, close, dd, SPEC["costs"])
     assert info["C1"][1] == -0.30 and info["C2"][1] == 0.0 and info["C3"][1] == -0.30 and "C4" not in info
     assert R["C1"].iloc[20] == -0.30 and np.isnan(R["C1"].iloc[21])
+
+
+def test_merger_8k_with_item_301_is_not_distress():
+    ek = pd.DataFrame({"items": ["2.01,3.01,3.03,5.01,5.02,9.01", "3.01", "1.03,9.01", "2.02,9.01", None]})
+    assert SC.distress_rows(ek, SPEC["costs"]["delist"]).tolist() == [False, True, True, False, False]

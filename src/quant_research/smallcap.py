@@ -295,6 +295,15 @@ def returns_with_delistings(close: pd.DataFrame, raw: pd.DataFrame, distress: di
     return R, info
 
 
+def distress_rows(eightk: pd.DataFrame, d: dict) -> pd.Series:
+    """8-K rows that signal a performance delisting: a listed distress item
+    (1.03 bankruptcy, 3.01 delisting notice) in a filing that is not a
+    completed merger (no 2.01 / 5.01 in the same filing)."""
+    items = eightk["items"].fillna("").map(lambda x: {i.strip() for i in str(x).split(",")})
+    merger = set(d.get("merger_items", []))
+    return items.map(lambda s: bool(s & set(d["items"])) and not (s & merger))
+
+
 def dist_high(close: pd.DataFrame, n: int = 252) -> pd.DataFrame:
     c = fill_inside(close)
     return c / c.rolling(n, min_periods=int(n * 0.8)).max() - 1

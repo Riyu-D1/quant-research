@@ -235,3 +235,13 @@ honestly later.
    Chosen from the data mechanics, not from any return; it can only make
    the books look worse. Spec sha256 after the amendment:
    `c0a5d032dfc915cb8ea1a6222b3aac755c5f6cc8c3b4fe0053195da55afafbc3`.
+2. **2026-12-04, after the check stage, before any score (spec + code).**
+   The check (no returns) counted 2,096 delistings among the kept issuers
+   and **1,924 at −30%**: far too many. Cause: a completed merger's 8-K
+   carries item 3.01 (the exchange's delisting notice) together with 2.01
+   / 5.01, so the rule read every takeover as a failure, a large negative
+   bias on any book that holds a small cap that gets bought. Now an 8-K
+   counts as distress only if it has 1.03 or 3.01 **and not** 2.01 / 5.01
+   (`costs.delist.merger_items`); the price-under-$3 line is unchanged.
+   Found from the check's counts, before any return; the check is rerun.
+   Spec sha256 after the amendment: `82866c04a9dba8c4669b4ae9b140ad721a4f9b0df5b930383fea40862c68d682`.
