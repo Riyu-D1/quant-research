@@ -11,17 +11,18 @@ name: phase19
 #            -> artifacts phase19-text-<k>; no returns
 #   check    universe, events, costs, PIT checks — no returns, not a trial
 #   dev      2017-2023, every book, ONCE (refuses once results/phase19/dev.json exists)
+#   dev2     amendment 3: the same books on repaired prices, ONCE (refuses once dev2.json exists)
 #   holdout  2024-2026 + the stream-3 benchmark table, ONCE (needs dev.json)
 # Never given trading keys or Notion. Push tags on phase19/niche-edges:
-# [p19:sec], [p19:bars], [p19:text], [p19:check], [p19:dev], [p19:holdout].
+# [p19:sec], [p19:bars], [p19:text], [p19:check], [p19:dev], [p19:dev2], [p19:holdout].
 # ─────────────────────────────────────────────────────────────────────────────
 on:
   workflow_dispatch:
     inputs:
       job:
-        description: "sec | bars | text | check | dev | holdout"
+        description: "sec | bars | text | check | dev | dev2 | holdout"
         type: choice
-        options: [sec, bars, text, check, dev, holdout]
+        options: [sec, bars, text, check, dev, dev2, holdout]
         default: sec
   push:
     branches: [phase19/niche-edges]
@@ -38,6 +39,7 @@ env:
     || (contains(github.event.head_commit.message, '[p19:text]') && 'text')
     || (contains(github.event.head_commit.message, '[p19:check]') && 'check')
     || (contains(github.event.head_commit.message, '[p19:dev]') && 'dev')
+    || (contains(github.event.head_commit.message, '[p19:dev2]') && 'dev2')
     || (contains(github.event.head_commit.message, '[p19:holdout]') && 'holdout')
     || 'none' }}
 
@@ -184,9 +186,10 @@ jobs:
 
   score:
     if: >-
-      (github.event_name == 'workflow_dispatch' && contains(fromJSON('["check","dev","holdout"]'), inputs.job))
+      (github.event_name == 'workflow_dispatch' && contains(fromJSON('["check","dev","dev2","holdout"]'), inputs.job))
       || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[p19:check]')
           || contains(github.event.head_commit.message, '[p19:dev]')
+          || contains(github.event.head_commit.message, '[p19:dev2]')
           || contains(github.event.head_commit.message, '[p19:holdout]')))
     runs-on: ubuntu-latest
     timeout-minutes: 300
