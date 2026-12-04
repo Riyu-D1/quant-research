@@ -164,7 +164,26 @@ from 1,809 to 1,809 + 17 + 34 = **1,860**.
 
 ## Results
 
-*Pending: filled in after the `[p18:data]`, `[p18:dev]` and `[p18:holdout]` runs.*
+### Data (run [47358167537](https://github.com/Riyu-D1/quant-research/actions/runs/47358167537), no strategy returns)
+
+Every era-A series ends **2026-09-30** (Ken French's daily files are updated
+monthly with a lag), so the holdout is 2024-01-02 .. 2026-09-30 as the spec
+allows ("the last day every series covers"). Proxy vs real ETF, 2016-2026
+(`results/phase18/data.json`):
+
+| proxy | ETF | daily corr | 5-day corr | mean gap / yr (before fees) |
+|---|---|---|---|---|
+| FF developed ex-US | EFA | 0.80 | 0.96 | −0.09% |
+| 10y par bond (DGS10) | IEF | 0.97 | 0.99 | −0.29% |
+| 20y par bond (DGS20) | TLT | 0.95 | 0.98 | +0.07% |
+
+The daily correlation of the international proxy is lower only because
+foreign markets close hours before New York; over a week they agree. FRED's
+DGS20 has a 1987-1993 gap (forward-filled), which only the pre-1994 warm-up
+could read; no scored signal looks back that far. There is no free daily
+gold or REIT series to check GDX against.
+
+*Dev and holdout: pending.*
 
 ## Declaration (committed before any phase-18 return is scored)
 
@@ -182,4 +201,9 @@ from 1,809 to 1,809 + 17 + 34 = **1,860**.
 
 ## Amendments
 
-None yet.
+1. **2026-12-04, after the data run, before any score (code, not spec).**
+   Era-B ETF closes are forward-filled over a missing session inside a
+   fund's history (a 0 return, so a gap cannot stop the once-only holdout
+   mid-run), and the cash pair was dropped from the data QA (BIL is renamed
+   CASH before the QA, so it was never compared). The spec and its sha256
+   are unchanged.

@@ -163,7 +163,7 @@ def coverage(R: pd.DataFrame) -> dict:
 def etf_qa(R: pd.DataFrame, etf: pd.DataFrame) -> dict:
     """Proxy vs the real ETF (Alpaca, 2016+): daily return correlation and
     the annualised mean gap. Data quality only — no strategy is scored."""
-    pairs = {"INTL": "EFA", "UST10": "IEF", "UST20": "TLT", "CASH": "BIL"}
+    pairs = {"INTL": "EFA", "UST10": "IEF", "UST20": "TLT"}
     out = {}
     for p, e in pairs.items():
         if e not in etf:
@@ -189,6 +189,7 @@ def load_etf_returns(spec14_path: Path = REPO / "configs/experiments/phase14.yam
     etf["datetime"] = pd.to_datetime(etf["datetime"])
     C = etf.pivot_table(index="datetime", columns="instrument", values="close", aggfunc="last").reindex(cal)
     C["SPY"] = spy
+    C = C.ffill()                         # a missing session inside a fund's history = a 0 return (no NaN while held)
     return C.pct_change(fill_method=None).iloc[1:].rename(columns={"BIL": "CASH"})
 
 
