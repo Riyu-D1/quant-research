@@ -1,0 +1,74 @@
+{
+ "stage": "phase18_data",
+ "git_sha": "6945d77",
+ "spec_sha256": "e08ff874475eb14557da735a310da0ce87a3b1651db500d117f5d787e5f30a48",
+ "coverage": {
+  "US": {
+   "first": "1926-07-01",
+   "last": "2026-09-30",
+   "n": 26338,
+   "missing_inside": 0
+  },
+  "INTL": {
+   "first": "1990-07-03",
+   "last": "2026-09-30",
+   "n": 9127,
+   "missing_inside": 0
+  },
+  "UST10": {
+   "first": "1962-01-03",
+   "last": "2026-09-30",
+   "n": 16294,
+   "missing_inside": 0
+  },
+  "UST20": {
+   "first": "1962-01-03",
+   "last": "2026-09-30",
+   "n": 16294,
+   "missing_inside": 0
+  },
+  "GOLDM": {
+   "first": "1963-07-01",
+   "last": "2026-09-30",
+   "n": 15918,
+   "missing_inside": 0
+  },
+  "CASH": {
+   "first": "1926-07-01",
+   "last": "2026-09-30",
+   "n": 26338,
+   "missing_inside": 0
+  },
+  "Y10": {
+   "first": "1962-01-02",
+   "last": "2026-09-30",
+   "n": 16295,
+   "missing_inside": 0
+  }
+ },
+ "era_a_common_end": "2026-09-30",
+ "etf_qa": {
+  "INTL": {
+   "etf": "EFA",
+   "days": 2700,
+   "corr_daily": 0.8021295977184003,
+   "corr_5d": 0.9620583417041332,
+   "mean_gap_ann": -0.0008910078887233578
+  },
+  "UST10": {
+   "etf": "IEF",
+   "days": 2700,
+   "corr_daily": 0.9660458619164931,
+   "corr_5d": 0.9854344637574175,
+   "mean_gap_ann": -0.002866472144992444
+  },
+  "UST20": {
+   "etf": "TLT",
+   "days": 2700,
+   "corr_daily": 0.9468257335067404,
+   "corr_5d": 0.9769938722907824,
+   "mean_gap_ann": 0.0006733404376900565
+  }
+ },
+ "note": "no strategy returns; QA compares proxies with the real ETFs (data quality only)"
+}
