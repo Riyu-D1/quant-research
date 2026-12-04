@@ -142,7 +142,8 @@ class Brain:
                     mean_tr = (1 + float(wt @ yt)) / (2 + n_eff)
                     hit_ho = float(W[ho, j].mean())
                     a, b = 1 + float(w[idx] @ W[idx, j]), 1 + float(w[idx] @ (1 - W[idx, j]))
-                    ok = n_eff >= rc["min_support"] and mean_tr >= rc["promote_conf"] and hit_ho >= 0.5
+                    support = n_eff if rc.get("support", "weighted") == "weighted" else float(len(tr))
+                    ok = support >= rc["min_support"] and mean_tr >= rc["promote_conf"] and hit_ho >= 0.5
                     r = self.rules.get(key)
                     if r is None:
                         r = self.rules[key] = {"status": "candidate", "created": None, "confirms": 0, "contra_run": 0,

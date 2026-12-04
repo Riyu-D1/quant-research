@@ -4,6 +4,7 @@ cash, memory that adapts, an LLM proposer plan, two literature paths.
 
     uv run python scripts/phase18_us.py data      # free index proxies (FF, FRED) + coverage + QA; no strategy returns
     uv run python scripts/phase18_us.py dev       # era A dev 2007-2023, every stream, ONCE
+    uv run python scripts/phase18_us.py mem2      # amendment 2: the memory with a count support, era A dev, ONCE
     uv run python scripts/phase18_us.py holdout   # era A holdout 2024-2026 + era B (real ETFs, books), ONCE
     uv run python scripts/phase18_us.py report    # markdown tables from the jsons (light)
 
@@ -97,8 +98,18 @@ def write_log(stage: str, rows: list[dict], path: Path = LOG_PATH) -> None:
     path.write_text("\n".join(lines + [json.dumps(r, default=str) for r in rows]) + "\n")
 
 
-def trial_names(spec: dict) -> list[str]:
-    return [k for k, r in spec["rules"].items() if r.get("trial", True)] + ARMS
+def trial_names(spec: dict, stage: str = "holdout") -> list[str]:
+    base = [k for k, r in spec["rules"].items() if r.get("trial", True)] + ARMS
+    m2 = ["MA_B2", "MA_C2"] if "memory2" in spec else []
+    return {"dev": base, "mem2": m2}.get(stage, base + m2)
+
+
+def memory_cfg2(spec: dict) -> dict:
+    """Amendment 2: the memory config with spec['memory2'] merged in."""
+    mc = json.loads(json.dumps(spec["memory"]))
+    for k, v in spec.get("memory2", {}).items():
+        mc[k] = {**mc[k], **v}
+    return mc
 
 
 # ---------------------------------------------------------------------------
@@ -246,9 +257,11 @@ def build_books(spec: dict, R: pd.DataFrame, era: str, start: str) -> dict[str, 
 
 
 def memory_arms(spec: dict, sleeves: pd.DataFrame, regs: pd.DataFrame, era: str, cash: pd.Series,
-                seeds: int | None = None) -> dict:
+                seeds: int | None = None, mc: dict | None = None, arms: tuple = ("A", "B", "D"),
+                suffix: str = "") -> dict:
     """The four-way ablation: targets over sleeves -> after-cost books."""
-    mc, sc = spec["memory"], spec["memory"]["sleeves"][era]
+    mc = spec["memory"] if mc is None else mc
+    sc = mc["sleeves"][era]
     eq, tc, cs = sc["equity"], "TC", sc["cash"]
     base = {**{s: 1 / (len(eq) + 1) for s in eq}, tc: 1 / (len(eq) + 1)}
     S = list(sleeves.columns)
@@ -263,15 +276,16 @@ def memory_arms(spec: dict, sleeves: pd.DataFrame, regs: pd.DataFrame, era: str,
     def sim(tg):
         return LB.simulate(Rs, tg, c, er * 0, fee, spec["costs"]["band"], spec["costs"]["lag"], start=Rs.index[0])
     out = {}
-    for arm, code in (("MA_A", "A"), ("MA_B", "B"), ("MA_D", "D")):
+    for code in arms:
+        arm = f"MA_{code}" + (suffix if code in "BC" else "")
         a = BR.run_arm(code, sleeves[S], regs, mc, base, eq, tc, cs)
         out[arm] = {**sim(a["targets"]), **{k: v for k, v in a.items() if k != "targets"}}
         log(f"era {era}: memory arm {arm} built")
     n = mc["shuffles"] if seeds is None else seeds
-    out["MA_C_runs"] = []
+    out[f"MA_C{suffix}_runs"] = []
     for i in range(n):
         a = BR.run_arm("C", sleeves[S], regs, mc, base, eq, tc, cs, seed=mc["seed"] * 1000 + i)
-        out["MA_C_runs"].append(sim(a["targets"])["daily"])
+        out[f"MA_C{suffix}_runs"].append(sim(a["targets"])["daily"])
     log(f"era {era}: {n} shuffled-memory runs built")
     return out
 
@@ -304,23 +318,30 @@ def shuffle_stats(runs: list[pd.Series], cash: pd.Series, a: str, b: str) -> tup
             "p50": float(np.median(sh)), "p95": float(np.quantile(sh, 0.95))}, med
 
 
-def era_a(spec: dict, R: pd.DataFrame, seeds: int | None = None) -> tuple[dict, dict]:
+def era_a(spec: dict, R: pd.DataFrame, seeds: int | None = None, base_arms: bool = True,
+          mem2: bool = False) -> tuple[dict, dict]:
     start = spec["sample"]["a_sim_start"]
     R = R[R.index >= pd.Timestamp(start) - pd.Timedelta(days=800)]
     sims = build_books(spec, R[ERA_A], "a", start)
     sl = sleeves_a(sims, R, spec)
     lvl = TC.levels(R[["US"]])["US"]
     regs = regs_for(lvl, R["Y10"], sl.index, spec)
-    mem = memory_arms(spec, sl, regs, "a", R["CASH"], seeds)
+    mem = memory_arms(spec, sl, regs, "a", R["CASH"], seeds) if base_arms else {}
+    if mem2:
+        mem.update(memory_arms(spec, sl, regs, "a", R["CASH"], seeds, memory_cfg2(spec), ("B",), "2"))
     return sims, mem
 
 
 def add_memory(sims: dict, mem: dict, cash: pd.Series, a: str, b: str) -> dict:
-    st, med = shuffle_stats(mem["MA_C_runs"], cash, a, b)
-    out = {k: v for k, v in mem.items() if k != "MA_C_runs"}
-    out["MA_C"] = {"daily": mem["MA_C_runs"][med]}
-    sims.update({k: v for k, v in out.items()})
-    return st
+    """Shuffled-control stats per control (MA_C, MA_C2); its median-seed run
+    stands in for the arm on the leaderboard."""
+    stats = {}
+    for key in [k for k in mem if k.endswith("_runs")]:
+        arm = key[:-5]
+        stats[arm], med = shuffle_stats(mem[key], cash, a, b)
+        sims[arm] = {"daily": mem[key][med]}
+    sims.update({k: v for k, v in mem.items() if not k.endswith("_runs")})
+    return stats
 
 
 def dsr_all(m: dict[str, dict], daily: dict[str, pd.Series], cash: pd.Series, names: list[str], n: int) -> None:
@@ -329,10 +350,9 @@ def dsr_all(m: dict[str, dict], daily: dict[str, pd.Series], cash: pd.Series, na
         m[k]["dsr"] = LB.dsr(daily[k], cash, n, srs)
 
 
-def memory_verdict(m: dict, shuf: dict) -> dict:
-    b = m["MA_B"]["sharpe"]
-    return {"B_gt_A": b > m["MA_A"]["sharpe"], "B_gt_D": b > m["MA_D"]["sharpe"], "B_gt_C95": b > shuf["p95"],
-            "dev_pass": bool(b > m["MA_A"]["sharpe"] and b > m["MA_D"]["sharpe"] and b > shuf["p95"])}
+def memory_verdict(m: dict, shuf: dict, s: str = "") -> dict:
+    b, a, d, c = m[f"MA_B{s}"]["sharpe"], m["MA_A"]["sharpe"], m["MA_D"]["sharpe"], shuf[f"MA_C{s}"]["p95"]
+    return {"B_gt_A": b > a, "B_gt_D": b > d, "B_gt_C95": b > c, "dev_pass": bool(b > a and b > d and b > c)}
 
 
 def slim(m: dict) -> dict:
@@ -351,7 +371,7 @@ def cmd_dev(spec: dict, R: pd.DataFrame | None = None, out_dir: Path = OUT, log_
     cash = R["CASH"]
     shuf = add_memory(sims, mem, cash, a, b)
     m = score_all(sims, cash, a, b)
-    names = trial_names(spec)
+    names = trial_names(spec, "dev")
     n = n_trials("dev", spec["trials"]["dev"], log_path)
     dsr_all(m, {k: LB.window(sims[k]["daily"], a, b) for k in m}, cash, names, n)
     spy = m["SPY"]
@@ -359,7 +379,7 @@ def cmd_dev(spec: dict, R: pd.DataFrame | None = None, out_dir: Path = OUT, log_
                   "shadow_dev": LB.judge_shadow(m[k], spy, m["R6040"], m["R200"], spec["bar"])} for k in names}
     res = {"stage": "phase18_dev", "git_sha": git_sha(), "spec_sha256": spec["_sha256"], "n_trials": n,
            "window": [a, b], "metrics": {k: slim(v) for k, v in m.items()}, "judged": judged,
-           "memory": {"shuffled_sharpe": shuf, "verdict": memory_verdict(m, shuf),
+           "memory": {"shuffled_sharpe": shuf["MA_C"], "verdict": memory_verdict(m, shuf),
                       "brier_B": mem["MA_B"].get("brier"), "rules_archived_B": mem["MA_B"].get("archive"),
                       "active_rule_months_B": int((mem["MA_B"]["stats"]["rule"] != "").sum())},
            "wf_picks": {str(k): v for k, v in sims["WF"]["picks"].items() if k >= 2007}}
@@ -369,6 +389,44 @@ def cmd_dev(spec: dict, R: pd.DataFrame | None = None, out_dir: Path = OUT, log_
     write_log("dev", LB.trial_rows("dev", SPEC_TAG, git_sha(), {k: m[k] for k in names}, n), log_path)
     log(f"dev: n_trials {n}; edge passes on dev parts: "
         f"{[k for k, j in judged.items() if all(v for kk, v in j['edge_dev'].items() if kk != 'pass')]}")
+    return res
+
+
+def cmd_mem2(spec: dict, R: pd.DataFrame | None = None, out_dir: Path = OUT, log_path: Path = LOG_PATH,
+             seeds: int | None = None) -> dict:
+    """Amendment 2, once: MA_B2 / MA_C2 on era-A dev, judged against the
+    dev stage's MA_A and MA_D (rebuilt here; they must reproduce dev.json)."""
+    once(out_dir / "mem2.json")
+    dev = json.loads((out_dir / "dev.json").read_text())
+    R = pd.read_parquet(DATA / "proxies.parquet") if R is None else R
+    R = R[R.index < pd.Timestamp(spec["sample"]["holdout"][0])]
+    a, b = spec["sample"]["dev"]
+    sims, mem = era_a(spec, R, seeds, base_arms=False, mem2=True)
+    cash = R["CASH"]
+    shuf = add_memory(sims, mem, cash, a, b)
+    m = score_all(sims, cash, a, b)
+    names = trial_names(spec, "mem2")
+    for k in ("SPY", "RGTAA"):
+        if abs(m[k]["sharpe"] - dev["metrics"][k]["sharpe"]) > 1e-9:
+            sys.exit(f"{k} does not reproduce dev.json — stopping before any memory score")
+    n = n_trials("mem2", spec["trials"]["mem2"], log_path)
+    srs = [dev["metrics"][k]["sharpe"] for k in dev["judged"]] + [m[k]["sharpe"] for k in names]
+    for k in names:
+        m[k]["dsr"] = LB.dsr(LB.window(sims[k]["daily"], a, b), cash, n, srs)
+    both = {**dev["metrics"], **m}
+    spy = dev["metrics"]["SPY"]
+    res = {"stage": "phase18_mem2", "git_sha": git_sha(), "spec_sha256": spec["_sha256"], "n_trials": n,
+           "window": [a, b], "metrics": {k: slim(m[k]) for k in names},
+           "judged": {k: {"edge_dev": LB.judge_edge(m[k], spy, spec["bar"]),
+                          "shadow_dev": LB.judge_shadow(m[k], spy, both["R6040"], both["R200"], spec["bar"])}
+                      for k in names},
+           "memory": {"shuffled_sharpe": shuf["MA_C2"], "verdict": memory_verdict(both, shuf, "2"),
+                      "brier_B2": mem["MA_B2"].get("brier"), "rules_archived_B2": mem["MA_B2"].get("archive"),
+                      "active_rule_months_B2": int((mem["MA_B2"]["stats"]["rule"] != "").sum()),
+                      "rules_used_B2": mem["MA_B2"]["stats"]["rule"].value_counts().to_dict()}}
+    write_json(out_dir / "mem2.json", res)
+    write_log("mem2", LB.trial_rows("mem2", SPEC_TAG, git_sha(), {k: m[k] for k in names}, n), log_path)
+    log(f"mem2: n_trials {n}; verdict {res['memory']['verdict']}")
     return res
 
 
@@ -394,6 +452,8 @@ def era_b(spec: dict, Rb: pd.DataFrame, books: pd.DataFrame, rates: pd.Series, s
     regs = regs_for(lvl, rates, sl.index, spec)
     regs = regs[regs.index >= sl.index[0]]
     mem = memory_arms(spec, sl, regs, "b", Rb["CASH"], seeds)
+    if "memory2" in spec:
+        mem.update(memory_arms(spec, sl, regs, "b", Rb["CASH"], seeds, memory_cfg2(spec), ("B",), "2"))
     for k in ("B50p", "QV50p", "META", "SPY_rec"):
         sims[k] = {"daily": books[k].dropna()}
     return sims, mem
@@ -406,11 +466,18 @@ def cmd_holdout(spec: dict, R: pd.DataFrame | None = None, Rb: pd.DataFrame | No
     if not (out_dir / "dev.json").exists():
         sys.exit("dev.json missing — the holdout runs only after the dev stage")
     dev = json.loads((out_dir / "dev.json").read_text())
+    m2 = "memory2" in spec
+    if m2:
+        if not (out_dir / "mem2.json").exists():
+            sys.exit("mem2.json missing — amendment 2 is scored on dev before the holdout")
+        mm = json.loads((out_dir / "mem2.json").read_text())
+        dev["metrics"].update(mm["metrics"])
+        dev["memory"]["verdict2"] = mm["memory"]["verdict"]
     R = pd.read_parquet(DATA / "proxies.parquet") if R is None else R
     a, b = spec["sample"]["holdout"]
     end = min(pd.Timestamp(b), R[ERA_A].dropna().index[-1])
     R = R[R.index <= end]
-    sims, mem = era_a(spec, R, seeds)
+    sims, mem = era_a(spec, R, seeds, mem2=m2)
     cash = R["CASH"]
     shuf = add_memory(sims, mem, cash, a, str(end.date()))
     m = score_all(sims, cash, a, str(end.date()))
@@ -435,14 +502,18 @@ def cmd_holdout(spec: dict, R: pd.DataFrame | None = None, Rb: pd.DataFrame | No
                     "shadow": LB.judge_shadow(dm[k], spy_d, dm["R6040"], dm["R200"], spec["bar"], m[k], m["SPY"])}
     mv = dev["memory"]["verdict"]
     mem_count = bool(mv["dev_pass"] and m["MA_B"]["sharpe"] > m["MA_A"]["sharpe"])
+    mem_count2 = bool(m2 and dev["memory"]["verdict2"]["dev_pass"] and m["MA_B2"]["sharpe"] > m["MA_A"]["sharpe"])
     res = {"stage": "phase18_holdout", "git_sha": git_sha(), "spec_sha256": spec["_sha256"], "n_trials": n,
            "window": [a, str(end.date())], "metrics": {k: slim(v) for k, v in m.items()},
            "full_2007": {k: slim(v) for k, v in full.items()},
            "era_b": {"window": [ba, bb], "metrics": {k: slim(v) for k, v in mb.items()},
                      "memory": {"shuffled_sharpe": shufb, "verdict": memory_verdict(mb, shufb),
-                                "brier_B": memb["MA_B"].get("brier")},
+                                "verdict2": memory_verdict(mb, shufb, "2") if m2 else None,
+                                "brier_B": memb["MA_B"].get("brier"),
+                                "brier_B2": memb["MA_B2"].get("brier") if m2 else None},
                      "wf_picks": {str(k): v for k, v in simb["WF"]["picks"].items()}},
-           "memory": {"shuffled_sharpe": shuf, "counts": mem_count, "brier_B": mem["MA_B"].get("brier")},
+           "memory": {"shuffled_sharpe": shuf, "counts": mem_count, "counts_amended": mem_count2,
+                      "brier_B": mem["MA_B"].get("brier"), "brier_B2": mem["MA_B2"].get("brier") if m2 else None},
            "final": final, "passed_edge": [k for k, v in final.items() if v["edge"]["pass"]],
            "passed_shadow": [k for k, v in final.items() if v["shadow"]["pass"]]}
     write_json(out_dir / "holdout.json", res)
@@ -480,13 +551,18 @@ def table(m: dict, keys: list[str], dsr: bool = False) -> list[str]:
 
 
 def cmd_report(spec: dict, out_dir: Path = OUT) -> str:
-    keys = ["SPY"] + trial_names(spec)
+    keys = ["SPY"] + trial_names(spec, "holdout")
     L = ["# Phase 18 tables (generated by scripts/phase18_us.py report)", ""]
     if (out_dir / "dev.json").exists():
         d = json.loads((out_dir / "dev.json").read_text())
         L += [f"## Era A dev {d['window'][0]} .. {d['window'][1]} (index proxies, after costs; n = {d['n_trials']})",
               ""] + table(d["metrics"], keys, True)
         L += ["", f"Memory: {json.dumps(d['memory'], default=str)}", ""]
+    if (out_dir / "mem2.json").exists():
+        d2 = json.loads((out_dir / "mem2.json").read_text())
+        L += [f"## Amendment 2: memory with a count support (era A dev; n = {d2['n_trials']})", ""] + \
+            table(d2["metrics"], list(d2["metrics"]), True)
+        L += ["", f"Memory (amended): {json.dumps(d2['memory'], default=str)}", ""]
     if (out_dir / "holdout.json").exists():
         h = json.loads((out_dir / "holdout.json").read_text())
         L += [f"## Era A holdout {h['window'][0]} .. {h['window'][1]} (once; n = {h['n_trials']})", ""] + \
@@ -495,8 +571,9 @@ def cmd_report(spec: dict, out_dir: Path = OUT) -> str:
         eb = h["era_b"]
         L += ["", f"## Era B {eb['window'][0]} .. {eb['window'][1]} (real ETFs + committed books)", ""] + \
             table(eb["metrics"], keys + ["SPY_rec", "B50p", "QV50p", "META"])
+        L += ["", f"Era B memory: {json.dumps(eb['memory'], default=str)}"]
         L += ["", f"Edge passes: {h['passed_edge']}; shadow-worthy: {h['passed_shadow']}; "
-                  f"memory counts: {h['memory']['counts']}", ""]
+                  f"memory counts: {h['memory']['counts']}; amended memory counts: {h['memory'].get('counts_amended')}", ""]
     text = "\n".join(L) + "\n"
     (out_dir / "tables.md").write_text(text)
     return text
@@ -504,10 +581,10 @@ def cmd_report(spec: dict, out_dir: Path = OUT) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["data", "dev", "holdout", "report"])
+    ap.add_argument("cmd", choices=["data", "dev", "mem2", "holdout", "report"])
     a = ap.parse_args()
     spec = load_spec()
-    {"data": cmd_data, "dev": cmd_dev, "holdout": cmd_holdout, "report": cmd_report}[a.cmd](spec)
+    {"data": cmd_data, "dev": cmd_dev, "mem2": cmd_mem2, "holdout": cmd_holdout, "report": cmd_report}[a.cmd](spec)
 
 
 if __name__ == "__main__":

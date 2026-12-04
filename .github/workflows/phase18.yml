@@ -7,18 +7,19 @@ name: phase18
 #             coverage + proxy-vs-ETF data QA; no strategy returns
 #   dev       era A 2007-2023: leaderboard, trend core, memory ablation,
 #             vol-managed, ONCE
+#   mem2      amendment 2: the memory with a count support on era-A dev, ONCE
 #   holdout   era A 2024-2026 + era B (real ETFs, committed books), ONCE
 # Every scoring stage refuses a second run once its json exists. No secrets:
 # never given trading keys, data keys or Notion. Push tags on phase18/edge-hunt:
-# [p18:data], [p18:dev], [p18:holdout].
+# [p18:data], [p18:dev], [p18:mem2], [p18:holdout].
 # ─────────────────────────────────────────────────────────────────────────────
 on:
   workflow_dispatch:
     inputs:
       job:
-        description: "data | dev | holdout"
+        description: "data | dev | mem2 | holdout"
         type: choice
-        options: [data, dev, holdout]
+        options: [data, dev, mem2, holdout]
         default: data
   push:
     branches: [phase18/edge-hunt]
@@ -32,6 +33,7 @@ env:
     ${{ github.event_name == 'workflow_dispatch' && inputs.job
     || (contains(github.event.head_commit.message, '[p18:data]') && 'data')
     || (contains(github.event.head_commit.message, '[p18:dev]') && 'dev')
+    || (contains(github.event.head_commit.message, '[p18:mem2]') && 'mem2')
     || (contains(github.event.head_commit.message, '[p18:holdout]') && 'holdout')
     || 'none' }}
 
@@ -41,6 +43,7 @@ jobs:
       github.event_name == 'workflow_dispatch'
       || contains(github.event.head_commit.message, '[p18:data]')
       || contains(github.event.head_commit.message, '[p18:dev]')
+      || contains(github.event.head_commit.message, '[p18:mem2]')
       || contains(github.event.head_commit.message, '[p18:holdout]')
     runs-on: ubuntu-latest
     timeout-minutes: 120

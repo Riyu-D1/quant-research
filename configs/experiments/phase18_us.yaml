@@ -180,7 +180,21 @@ llm_eval: {horizon_days: 5, min_events: 20, min_months: 3, margin_days: 30}
 sim_rf_forward: {first_filing_after: "2026-12-04", min_months: 12}
 
 # ---------------------------------------------------------------------------
+# AMENDMENT 2 (2026-12-04, after the dev run, before the holdout; see the doc).
+# The dev run showed the memory never promoted a rule: with the weighted
+# support above, the largest scope's training support peaks at 7.7 < 8
+# (a diagnostic that printed rule statistics only), so MA_B was MA_A by
+# construction. The research input's rule is a minimum episode COUNT
+# (n_support). MA_B2 / MA_C2 = MA_B / MA_C with the support counted in
+# training episodes; everything else (confidence weights, hold-out, decay,
+# tilt, metric, pass rule vs MA_A, MA_D and the 95th percentile of MA_C2)
+# unchanged. Scored once on era-A dev (stage mem2), then in the holdout.
+memory2:
+  rules: {support: count}
+
+# ---------------------------------------------------------------------------
 # trial accounting
 trials:
   dev: 17          # era A dev: 6 rivals + 5 trend-core + 4 memory arms (C = 1) + 2 vol-managed
-  holdout: 34      # era A holdout: the same 17; era B: the same 17 on real ETFs / books
+  mem2: 2          # amendment 2: MA_B2, MA_C2 on era-A dev
+  holdout: 38      # era A holdout: the same 19; era B: the same 19 on real ETFs / books

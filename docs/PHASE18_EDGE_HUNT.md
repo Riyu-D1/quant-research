@@ -160,7 +160,7 @@ trials now; untestable until 2027-12.**
 
 **Trials:** dev 17 (13 rules + 4 memory arms; the 200 shuffles count as one
 control), holdout 34 (the same 17 on era A's holdout and on era B). n goes
-from 1,809 to 1,809 + 17 + 34 = **1,860**.
+from 1,809 to 1,809 + 17 + 34 = **1,860** (1,866 after amendment 2).
 
 ## Results
 
@@ -183,7 +183,16 @@ DGS20 has a 1987-1993 gap (forward-filled), which only the pre-1994 warm-up
 could read; no scored signal looks back that far. There is no free daily
 gold or REIT series to check GDX against.
 
-*Dev and holdout: pending.*
+### Dev (run [47358540650](https://github.com/Riyu-D1/quant-research/actions/runs/47358540650), once)
+
+Era A, 2007-01-02 .. 2023-12-29, after costs; n = 1,826 trials. Numbers:
+`results/phase18/dev.json`, daily returns `dev_daily.csv`. *(Tables in
+the results section below.)* **No variant passes the edge bar on dev:**
+every IR vs SPY is negative (−0.17 to −0.44) and no DSR reaches 0.95.
+**The memory never acted:** MA_B made exactly MA_A's trades (0 months
+with an active rule; see amendment 2).
+
+*Amendment-2 memory and holdout: pending.*
 
 ## Declaration (committed before any phase-18 return is scored)
 
@@ -207,3 +216,21 @@ gold or REIT series to check GDX against.
    mid-run), and the cash pair was dropped from the data QA (BIL is renamed
    CASH before the QA, so it was never compared). The spec and its sha256
    are unchanged.
+2. **2026-12-04, after the dev run, before the holdout (spec).** The
+   predeclared memory could not act. A diagnostic on the dev slice (rule
+   statistics only, no returns) showed the largest scope's strength-weighted
+   training support peaked at **7.7, below the threshold of 8**, at any
+   point in 1995-2023: with monthly episodes, stubs at 0.5, a 2-year
+   half-life and a 25% hold-out, the support saturates at about 7. So MA_B
+   = MA_A by construction, and its "fail" says nothing about memory. The
+   research input's rule is a minimum *count* of episodes (n_support ≥ 8).
+   **MA_B2 / MA_C2** are MA_B / MA_C with the support counted in training
+   episodes; the confidence weights, hold-out check, decay, tilt, metric
+   and pass rule (beat MA_A, MA_D and the 95th percentile of its own 200
+   shuffles on dev, then MA_A on the holdout) are unchanged. Scored once on
+   era-A dev (`[p18:mem2]`, which first checks it rebuilds SPY and RGTAA
+   exactly as in dev), then with everything else in the holdout. This
+   choice was made from the support mechanics, not from any return of the
+   amended arm, but it *is* a second look at the memory stream, so it
+   counts: trials +2 on dev and +4 in the holdout, n to **1,866** in the end.
+   Spec sha256 after the amendment: `bffc2327d12c2376a60a12b48ea76b08013677edff23c78714cc3d425b6cd384`.

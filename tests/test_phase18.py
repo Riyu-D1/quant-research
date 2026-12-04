@@ -364,7 +364,7 @@ def test_phase18_stages_end_to_end(tmp_path):
     log.write_text(json.dumps({"spec": "phase17_us.yaml", "stage": "fdev", "n_trials": 1809}) + "\n")
     R = _era_a()
     dev = P18.cmd_dev(spec, R, tmp_path / "out", log, seeds=4)
-    assert dev["n_trials"] == 1809 + 17 and len(dev["judged"]) == 17
+    assert dev["n_trials"] == 1809 + 17 and len(dev["judged"]) == 17 == len(P18.trial_names(spec, "dev"))
     assert max(pd.read_csv(tmp_path / "out" / "dev_daily.csv", index_col=0, parse_dates=True).index) \
         <= pd.Timestamp(spec["sample"]["dev"][1])
     with pytest.raises(SystemExit):
@@ -375,12 +375,34 @@ def test_phase18_stages_end_to_end(tmp_path):
     rt = lambda x: json.loads(json.dumps(x, default=str))  # noqa: E731
     assert rt(other["metrics"]) == rt(dev["metrics"])                               # dev never reads the holdout
     Rb, books = _era_b()
+    with pytest.raises(SystemExit):                                                # amendment 2 must be scored first
+        P18.cmd_holdout(spec, R, Rb, books, tmp_path / "out", log, seeds=4)
+    m2 = P18.cmd_mem2(spec, R, tmp_path / "out", log, seeds=4)
+    assert m2["n_trials"] == 1809 + 17 + 2 and set(m2["metrics"]) == {"MA_B2", "MA_C2"}
+    with pytest.raises(SystemExit):
+        P18.cmd_mem2(spec, R, tmp_path / "out", log, seeds=4)
     hold = P18.cmd_holdout(spec, R, Rb, books, tmp_path / "out", log, seeds=4)
-    assert hold["n_trials"] == 1809 + 17 + 34 and set(hold["final"]) == set(P18.trial_names(spec))
+    assert hold["n_trials"] == 1809 + 17 + 2 + 38 and set(hold["final"]) == set(P18.trial_names(spec))
     rows = [json.loads(x) for x in log.read_text().splitlines()]
-    assert sum(r.get("stage") == "holdout" for r in rows) == 34 and sum(r.get("stage") == "dev" for r in rows) == 17
-    assert {"B50p", "QV50p", "META", "SPY_rec", "MA_B"} <= set(hold["era_b"]["metrics"])
+    assert [sum(r.get("stage") == s for r in rows) for s in ("dev", "mem2", "holdout")] == [17, 2, 38]
+    assert {"B50p", "QV50p", "META", "SPY_rec", "MA_B", "MA_B2"} <= set(hold["era_b"]["metrics"])
     with pytest.raises(SystemExit):
         P18.cmd_holdout(spec, R, Rb, books, tmp_path / "out", log, seeds=4)
     text = P18.cmd_report(spec, tmp_path / "out")
-    assert "Era B" in text and "MA_B" in text
+    assert "Era B" in text and "MA_B2" in text and "Amendment 2" in text
+
+
+def test_count_support_lets_a_supported_rule_act():
+    mc2 = P18.memory_cfg2(SPEC)
+    assert mc2["rules"]["support"] == "count" and SPEC["memory"]["rules"].get("support", "weighted") == "weighted"
+    reg = {"trend": "up", "vol": "low", "rates": "up"}
+    out = {}
+    for name, mc in (("weighted", MC), ("count", mc2)):
+        b = BR.Brain(["US", "TC"], {"US": 0.5, "TC": 0.5}, mc)
+        t = pd.Timestamp("2000-01-31")
+        for i in range(200):                                                       # monthly stubs: weighted support saturates < 8
+            b.write(t, reg, {"US": 0.002, "TC": 0.003 if i % 10 < 7 else 0.001}, t)   # base never loses: all stubs
+            t += pd.Timedelta(days=30)
+        b.sleep(t)
+        out[name] = bool(b.recall(reg))
+    assert out == {"weighted": False, "count": True}
