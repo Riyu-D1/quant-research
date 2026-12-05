@@ -200,9 +200,9 @@ def test_five_samples_get_their_expected_verdicts_and_validate_against_schema(sa
 
 def test_report_text_contains_no_trade_recommendations_or_promises(sample_reports):
     forbidden = re.compile(
-        r"\b(?:you should|we recommend|recommended|recommendation to|consider)\s+(?:buy|sell|hold)|"
-        r"\b(?:buy|sell)\s+(?:now|today|this|these|shares?|stocks?|crypto)\b|"
-        r"\bwill\s+(?:make money|be profitable|earn)\b|\bguaranteed returns?\b",
+        r"\b(?:you should|we recommend|recommended|recommendation to|consider)\s+(?:buy|sell|hold|invest|trade)|"
+        r"\b(?:buy|sell|trade|invest in)\s+(?:now|today|this|these|shares?|stocks?|crypto)\b|"
+        r"\bwill\s+(?:make money|be profitable|earn|beat the market)\b|\bguaranteed (?:returns?|profits?)\b|\brisk-free profit\b|\bcannot lose\b",
         re.IGNORECASE,
     )
 
@@ -350,15 +350,19 @@ def test_upload_is_not_written_to_disk(monkeypatch):
         writes.append((str(self), "text", len(data)))
         raise AssertionError(f"unexpected write_text to {self}")
 
+    def public_benchmark():
+        return pd.Series(0.0002, index=pd.bdate_range("2020-01-02", periods=782))
+
     monkeypatch.setattr(Path, "write_bytes", record_write_bytes)
     monkeypatch.setattr(Path, "write_text", record_write_text)
-    client = TestClient(create_app())
+    client = TestClient(create_app(benchmark_fetcher=public_benchmark))
     response = client.post(
         "/api/v1/check?variants_tried=3&costs_included=true&asset_type=stocks",
-        content=(SAMPLES / "example_1.csv").read_bytes(),
+        content=returns_csv(300),
         headers={"Content-Type": "text/csv"},
     )
     assert response.status_code == 200
+    assert response.json()["input_summary"]["benchmark_source"] == "ken-french-us-market"
     assert writes == []
 
 
@@ -460,9 +464,9 @@ def iter_strings(obj):
 
 def no_advice_pattern():
     return re.compile(
-        r"\b(?:you should|we recommend|recommended|recommendation to|consider)\s+(?:buy|sell|hold)|"
-        r"\b(?:buy|sell)\s+(?:now|today|this|these|shares?|stocks?|crypto)\b|"
-        r"\bwill\s+(?:make money|be profitable|earn)\b|\bguaranteed returns?\b",
+        r"\b(?:you should|we recommend|recommended|recommendation to|consider)\s+(?:buy|sell|hold|invest|trade)|"
+        r"\b(?:buy|sell|trade|invest in)\s+(?:now|today|this|these|shares?|stocks?|crypto)\b|"
+        r"\bwill\s+(?:make money|be profitable|earn|beat the market)\b|\bguaranteed (?:returns?|profits?)\b|\brisk-free profit\b|\bcannot lose\b",
         re.IGNORECASE,
     )
 
