@@ -1,0 +1,4 @@
+date,symbol,side,qty,price,fees
+2023-01-03,ABC,buy,100,10.20,0
+2023-01-04,ABC,sell,50,10.45,0
+2023-01-05,ABC,sell,50,10.30,0

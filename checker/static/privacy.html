@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy · Backtest Honesty Checker</title>
+  <meta name="description" content="Exactly how the Backtest Honesty Checker handles uploaded files and browser storage.">
+  <script>
+    try {
+      const savedTheme = localStorage.getItem("bhc-theme");
+      if (savedTheme === "light" || savedTheme === "dark") document.documentElement.dataset.theme = savedTheme;
+    } catch {}
+  </script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 44 44%22%3E%3Crect width=%2244%22 height=%2244%22 rx=%2211%22 fill=%22%232456c7%22/%3E%3Cpath d=%22M11 25.5 18.5 32 33 13%22 fill=%22none%22 stroke=%22white%22 stroke-width=%225%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <nav class="nav container" aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="Backtest Honesty Checker home">
+        <svg class="brand-logo" viewBox="0 0 44 44" aria-hidden="true" focusable="false">
+          <rect x="3" y="3" width="38" height="38" rx="11" fill="currentColor" opacity="0.14"></rect>
+          <path d="M11 25.5 18.5 32 33 13" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"></path>
+          <path d="M12 17h4m3 0h4m3 0h6" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity="0.62"></path>
+        </svg>
+        <span class="brand-text">Backtest <strong>Honesty Checker</strong></span>
+      </a>
+      <div class="nav-links">
+        <a href="/methodology">Methodology</a>
+        <a href="/privacy" aria-current="page">Privacy</a>
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark mode" aria-pressed="false">
+          <span aria-hidden="true" class="theme-icon">☾</span><span class="theme-text">Dark</span>
+        </button>
+      </div>
+    </nav>
+  </header>
+  <main id="main" class="container static-page">
+
+    <section class="page-hero">
+      <p class="eyebrow">Privacy</p>
+      <h1>What happens to your file</h1>
+      <p class="page-intro">The short answer: the checker reads the CSV in memory, calculates the report, and does not save the upload. This page is written to match the code, not as a marketing claim.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="privacy-facts-title">
+      <h2 id="privacy-facts-title">The exact facts</h2>
+      <div class="privacy-list">
+        <article>
+          <h3>Your CSV is not saved by the app</h3>
+          <p>The upload is read as bytes in memory, parsed, checked, and discarded. The application code does not write uploaded rows, a copy of the CSV, or the report to a database or file.</p>
+        </article>
+        <article>
+          <h3>Your filename is not sent</h3>
+          <p>The browser may show the filename to you after you choose it, but the check request does not send it. It is not needed for the maths, and removing it keeps it out of request URLs and ordinary access logs.</p>
+        </article>
+        <article>
+          <h3>No accounts, cookies, analytics, or trackers</h3>
+          <p>The app has no sign-in, no account database, no analytics script, no advertising tracker, and no cookie banner because it sets no cookies.</p>
+        </article>
+        <article>
+          <h3>One browser preference is stored on your device</h3>
+          <p>If you use the light/dark button, that one choice is stored in your browser's localStorage under <code>bhc-theme</code>. Nothing about your file or report is stored there.</p>
+        </article>
+        <article>
+          <h3>One public benchmark download may be needed</h3>
+          <p>If your CSV does not include a benchmark column, the server may download the public Ken French daily market data file. That request contains none of your upload. The project's polite fetcher first checks the same public host's robots.txt rules; it still sends none of your upload. The public benchmark file may be cached in the server's normal cache directory so it is not downloaded repeatedly; uploaded data is never written there.</p>
+        </article>
+        <article>
+          <h3>Error responses are deliberately limited</h3>
+          <p>Validation errors can quote the small broken value back to you — for example an impossible date — so you can fix that row. Unexpected errors return a generic message without a stack trace or file contents.</p>
+        </article>
+        <article>
+          <h3>Report downloads are your choice</h3>
+          <p>The server does not save or share reports. If you choose “Download JSON”, the file is created in your browser and saved only where your browser puts downloads. “Print / save PDF” uses your browser's print dialog.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="logs-title">
+      <h2 id="logs-title">Logs and local running</h2>
+      <p>This project is currently run locally by the user. A standard local web server access log can record the time, network address, route, and non-file options in the URL. It does not receive the CSV body or filename from this app. If you run the server yourself, you control those logs.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="proof-title">
+      <h2 id="proof-title">Where the proof lives</h2>
+      <p>The test suite checks that upload processing performs no file write, that only the benchmark module has network access, that the filename field is absent, and that unexpected responses do not echo a unique uploaded marker.</p>
+      <p>The relevant implementation and test files are <code>checker/app.py</code>, <code>checker/ingest.py</code>, <code>checker/benchmark.py</code>, and <code>tests/test_checker.py</code>.</p>
+    </section>
+
+    <section class="disclaimer panel">
+      <h2>Not financial advice</h2>
+      <p>This privacy page explains data handling only. The checker is evidence-checking software, not investment advice, and it never recommends what anyone should trade.</p>
+    </section>
+
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <span>Version <span data-app-version>–</span></span>
+      <a href="/methodology">Methodology</a>
+      <a href="/privacy">Privacy</a>
+      <strong>Not financial advice</strong>
+    </div>
+  </footer>
+</body>
+</html>
