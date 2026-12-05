@@ -5,13 +5,16 @@ import math
 import numpy as np
 import pandas as pd
 
+from checker.guidance import guidance_for
 from quant_research.deflated import deflated_sharpe
 
 
 def result(check_id: str, title: str, status: str, number: float | None, unit: str,
            weight: float, reason: str, details: dict | None = None) -> dict:
+    guidance = guidance_for(check_id, status)
     return {"id": check_id, "title": title, "status": status, "number": number, "unit": unit,
-            "weight": float(weight), "reason": reason, "details": details or {}}
+            "weight": float(weight), "reason": reason, "meaning": guidance["meaning"],
+            "fix": guidance["fix"], "details": details or {}}
 
 
 def distribution_stats(returns: pd.Series) -> dict:
@@ -39,7 +42,7 @@ def distribution_stats(returns: pd.Series) -> dict:
 def check_market(metrics: dict, benchmark_metrics: dict | None, cfg: dict) -> dict:
     w = cfg["weights"]["market"]
     if benchmark_metrics is None:
-        return result("market", "Compared with just holding the market", "warn", None, "information ratio", w,
+        return result("market", "Compared with just holding the market", "not_verified", None, "information ratio", w,
                       "No usable market benchmark was available, so this important comparison could not be made.")
     t = cfg["thresholds"]["market"]
     ir = float(metrics.get("ir", 0.0) or 0.0)
@@ -91,7 +94,7 @@ def check_luck(returns: pd.Series, metrics: dict, variants_tried: int | None,
                       "The result does not look like a winning outlier because it is not unusually strong.",
                       details)
     if dsr is None:
-        return result("luck", "Could luck explain it?", "warn", None, "deflated Sharpe", w,
+        return result("luck", "Could luck explain it?", "not_verified", None, "deflated Sharpe", w,
                       "There is not enough variation in the returns to run the luck correction.", details)
     value = float(dsr["DSR"])
     if value >= t["dsr_pass"]:
@@ -124,26 +127,27 @@ def check_costs(before: dict, after: dict, cost_details: dict, cfg: dict) -> dic
                "annual_turnover": turnover, "roundtrip_cost_bps": cost_details.get("roundtrip_bps"),
                "cost_fraction_of_positive_return": frac,
                "independent_check": bool(cost_details.get("cost_independent_check"))}
-    status = "pass"
-    if turnover is not None and float(turnover) >= float(t["turnover_fail"]):
-        status = "fail"
-    elif turnover is not None and float(turnover) >= float(t["turnover_warn"]):
-        status = "warn"
-    if bool(cost_details.get("cost_independent_check")):
+    independent = bool(cost_details.get("cost_independent_check"))
+    if not independent:
+        status = "not_verified"
+    else:
+        status = "pass"
+        if turnover is not None and float(turnover) >= float(t["turnover_fail"]):
+            status = "fail"
+        elif turnover is not None and float(turnover) >= float(t["turnover_warn"]):
+            status = "warn"
         if gross > 0 and net <= 0 or frac >= float(t["drag_fail_frac"]):
             status = "fail"
         elif frac >= float(t["drag_warn_frac"]) and status != "fail":
             status = "warn"
-    elif cost_details.get("costs_were_said_included") is not True:
-        status = "warn"
     if status == "fail":
         reason = "Realistic trading costs remove most of the return, or the turnover is extremely high."
     elif status == "warn":
         reason = "Costs or turnover are high enough that the shown return may not survive real trading."
-    elif bool(cost_details.get("cost_independent_check")):
+    elif independent:
         reason = "The result still holds up after the fixed cost model is applied."
     else:
-        reason = "The uploader says costs are included; v1 cannot independently prove that without a trade list."
+        reason = "The uploader says costs are included, but the checker cannot independently prove what was included."
     return result("costs", "Trading costs and turnover", status, drag, "annual cost drag", w, reason, details)
 
 
@@ -286,7 +290,7 @@ def check_lookahead(trades: pd.DataFrame | None, cfg: dict) -> dict:
     w = cfg["weights"]["lookahead"]
     t = cfg["thresholds"]["lookahead"]
     if trades is None or trades.empty:
-        return result("lookahead", "Look-ahead hints in fills", "pass", 0.0, "hint rows", w,
+        return result("lookahead", "Look-ahead hints in fills", "not_verified", 0.0, "hint rows", w,
                       "No trade list was uploaded, so there were no fills to inspect; this is not proof either way.",
                       {"hint_only": True, "rows_checked": 0})
     n = len(trades)

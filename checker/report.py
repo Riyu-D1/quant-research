@@ -67,19 +67,26 @@ def _scores(checks: list[dict], cfg: dict) -> dict:
                 value = cap
                 capped_by.append(c["id"])
     value = round(max(0.0, min(100.0, value)))
-    if value >= int(cfg["verdict"]["looks_real_min"]):
-        verdict = "looks real"
+    if value >= int(cfg["verdict"]["no_red_flags_min"]):
+        verdict = "No red flags found"
     elif value >= int(cfg["verdict"]["suspicious_min"]):
-        verdict = "suspicious"
+        verdict = "Suspicious"
     else:
-        verdict = "likely fake"
+        verdict = "Serious red flags"
     return {"value": value, "verdict": verdict, "scale": "0-100", "weights": weights,
             "credits": credits, "capped_by": capped_by,
-            "explanation": "Each check contributes its weight when it passes, half when it warns, and nothing when it fails; some critical failures cap the total."}
+            "explanation": "Each check contributes its full weight when it passes, half when it warns or cannot be verified, and nothing when it fails; some critical failures cap the total."}
 
 
 def realistic_return_range(after: dict, benchmark_metrics: dict | None, returns: pd.Series,
-                           variants_tried: int | None, cfg: dict) -> dict:
+                           variants_tried: int | None, cfg: dict, *, reliable: bool = True) -> dict:
+    if not reliable:
+        return {
+            "low": None, "high": None, "reliable": False,
+            "message": "Not enough reliable data to estimate a realistic annual return range.",
+            "method": "not estimated because the data-hygiene check failed",
+            "note": "Repair the data first. This is not a forecast and not a promise.",
+        }
     variants = max(1, int(variants_tried or cfg["thresholds"]["luck"]["unknown_variants"]))
     haircut = min(0.85, 0.15 + 0.20 * math.log10(variants))
     cagr = float(after["ar"])
@@ -92,12 +99,13 @@ def realistic_return_range(after: dict, benchmark_metrics: dict | None, returns:
     else:
         centre = cagr * (1.0 - haircut) if cagr > 0 else cagr
     uncertainty = max(0.03, vol / math.sqrt(years))
-    low = centre - uncertainty
+    low = max(-0.99, centre - uncertainty)
     high = min(cagr, centre + 0.5 * uncertainty)
     high = max(high, low)
     return {
-        "low": float(low), "high": float(high),
-        "method": "after-cost CAGR, with positive market-beating performance shrunk for the number of variants tried, plus or minus one rough year-count uncertainty band",
+        "low": float(low), "high": float(high), "reliable": True,
+        "message": "A rough range around the after-cost annual return, shrunk when many variants were tried.",
+        "method": "after-cost CAGR, with positive market-beating performance shrunk for the number of variants tried, plus or minus one rough year-count uncertainty band; the lower end is floored at -99% because this upload format represents an account that cannot compound below zero",
         "note": "This is a plausibility range, not a forecast and not a promise.",
     }
 
@@ -160,8 +168,11 @@ def analyze(data: InputData, facts: dict, cfg: dict, *, variants_tried: int | No
     benchmark_metrics = LB.score(benchmark, pd.Series(0.0, index=benchmark.index)) if benchmark is not None else None
 
     variants_assumed = variants_tried is None or int(variants_tried) < 1
+    market_check = CK.check_market(after, benchmark_metrics, cfg)
+    if benchmark_source == "uploaded":
+        market_check["details"]["benchmark_name"] = "uploaded benchmark"
     report_checks = [
-        CK.check_market(after, benchmark_metrics, cfg),
+        market_check,
         CK.check_luck(net_returns, after, variants_tried, variants_assumed, cfg),
         CK.check_costs(before, after, cost_details, cfg),
         CK.check_sample_size(data.returns, data.n_trades, benchmark_metrics, cfg),
@@ -170,14 +181,14 @@ def analyze(data: InputData, facts: dict, cfg: dict, *, variants_tried: int | No
         CK.check_lookahead(data.trades, cfg),
     ]
     score = _scores(report_checks, cfg)
-    realistic = realistic_return_range(after, benchmark_metrics, net_returns, variants_tried, cfg)
+    data_hygiene_failed = next(c for c in report_checks if c["id"] == "data_hygiene")["status"] == "fail"
+    realistic = realistic_return_range(after, benchmark_metrics, net_returns, variants_tried, cfg, reliable=not data_hygiene_failed)
     curve = _curve(data.returns, net_returns, benchmark, cfg)
     report = {
         "schema_version": cfg["schema_version"],
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "disclaimer": DISCLAIMER,
         "input_summary": {
-            "filename": data.filename,
             "kind": data.kind,
             "rows": int(data.rows),
             "return_days": len(data.returns),
@@ -189,6 +200,7 @@ def analyze(data: InputData, facts: dict, cfg: dict, *, variants_tried: int | No
             "variants_assumed": bool(variants_assumed),
             "costs_included": costs_included,
             "benchmark_source": benchmark_source,
+            "benchmark_label": ("your uploaded benchmark" if benchmark_source == "uploaded" else cfg["benchmark"]["name"] if benchmark_source else "no usable benchmark"),
             "benchmark_overlap_days": int(overlap["overlap_days"]),
         },
         "score": score,

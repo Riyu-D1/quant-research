@@ -1,7 +1,8 @@
-# Backtest honesty checker v1. Every score weight and fixed threshold lives here.
+# Backtest honesty checker. Every score weight and fixed threshold lives here.
 # The maths is deterministic: changing a result means changing this file in git.
 
 schema_version: checker-report-v1
+app_version: "1.1.0"
 
 limits:
   max_file_bytes: 2000000
@@ -12,7 +13,7 @@ limits:
 benchmark:
   name: Ken French US market total return
   url: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_daily_CSV.zip
-  user_agent: quant-research-checker/1.0
+  user_agent: quant-research-checker/1.1
   min_interval_s: 1.0
   cache_ttl_hours: 24
   min_overlap: 40
@@ -29,10 +30,11 @@ weights:
 credit:
   pass: 1.0
   warn: 0.5
+  not_verified: 0.5
   fail: 0.0
 
 verdict:
-  looks_real_min: 75
+  no_red_flags_min: 75
   suspicious_min: 45
   fail_caps:
     market: 59

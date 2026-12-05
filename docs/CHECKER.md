@@ -1,15 +1,19 @@
-# Backtest Honesty Checker v1
+# Backtest Honesty Checker
 
-**What it is.** A small web app that checks whether an uploaded trading result
-shows common signs of trouble: luck after many tries, missing trading costs,
-too little history, dirty data, or numbers that look too smooth to be real.
-It returns a score from 0 to 100, a verdict, plain-English reasons, and a rough
-realistic annual return range.
+**What it is.** A small local web app that checks whether an uploaded trading
+backtest shows common evidence problems: luck after many tries, missing trading
+costs, too little history, dirty data, unnatural smoothness, or possible
+look-ahead. It returns a 0–100 score, a calm evidence verdict, plain-English
+reasons, a before/after-cost chart, and — when the data is clean enough — a
+rough realistic annual return range.
+
+A **backtest** is a rehearsal of trading rules on old data. It is evidence, not
+proof of future performance.
 
 **What it is not.** It is not investment advice, not a recommendation, and not
-proof that a result is real or fake. It never says what anyone should trade,
-and it never promises that a strategy will make or lose money. Every report
-carries that disclaimer.
+proof of authenticity or intent. It never says what anyone should trade, and it
+never promises that a strategy will make or lose money. Every report carries
+that disclaimer.
 
 ## Run it locally
 
@@ -20,24 +24,54 @@ uv sync --frozen --no-install-package torch \
 uv run uvicorn checker.app:app --reload --port 8000
 ```
 
-Open `http://127.0.0.1:8000`. The page has five sample files.
+Open `http://127.0.0.1:8000`. The landing page explains the purpose, shows a
+small synthetic example report, offers the upload form, links CSV templates,
+and links the methodology and privacy pages.
 
-Run the tests:
+Run the focused tests:
 
 ```bash
 uv run --no-sync python -m pytest tests/test_checker.py -q
 ```
 
-The v1 server keeps no account, database, or saved upload. The request body is
-read into memory, checked, and discarded. The only disk cache is the public
-market benchmark file in the user's normal cache directory; uploaded results
-are never written there.
+## Pages and endpoints
+
+- `GET /` — landing, upload form, synthetic examples, report view.
+- `GET /methodology` — static plain-English methodology.
+- `GET /privacy` — exact privacy behaviour.
+- `GET /api/v1/health` — liveness, schema version, app version.
+- `GET /api/v1/meta` — app version, schema version, benchmark label, and the
+  short advice disclaimer used by the footer.
+- `POST /api/v1/check` — raw CSV body in, JSON report out.
+
+The interactive FastAPI schema is at `/docs` when running locally.
+
+`checker/static/methodology.html` and `checker/static/privacy.html` are static
+files. The methodology is generated from `configs/checker.yaml` by
+`checker/pagegen.py`, and `tests/test_checker.py` compares the committed file
+with a fresh render so threshold wording cannot silently drift. After changing
+checker thresholds, run:
+
+```bash
+uv run --no-sync python -m checker.pagegen
+```
 
 ## Input files
 
-### A. Daily returns or an equity curve
+Maximum size is 2 MB and 20,000 rows. The byte cap is enforced while the
+request body is streamed: a too-large `Content-Length` is rejected before the
+body is read, and chunked bodies stop at the cap. Files must be UTF-8 CSV.
+There is no macro, formula, or code execution: the file is parsed as text
+columns and numbers.
 
-One row per day:
+The accepted shapes are shown on the page with three-row examples and
+downloadable templates:
+
+- `checker/static/templates/template_returns.csv`
+- `checker/static/templates/template_equity.csv`
+- `checker/static/templates/template_trades.csv`
+
+### A. Daily returns or an equity curve
 
 ```csv
 date,return
@@ -57,7 +91,7 @@ columns:
 
 - `benchmark` or `benchmark_equity`: a benchmark price/level series;
 - `benchmark_return` or `spy_return`: benchmark daily returns;
-- `turnover`: the fraction of the book traded that day, used for the cost check.
+- `turnover`: the fraction of the book traded that day, used in the cost model.
 
 ### B. A trade list
 
@@ -72,9 +106,8 @@ latest trade price in the file because the CSV does not contain daily market
 prices for every symbol. The report labels that curve as an approximation; a
 returns or equity upload is stronger evidence.
 
-Optional evidence columns for the look-ahead hints are `high`, `low`, `close`,
-`signal_date`, and `data_start`. Without them this check simply has less
-evidence; it does not treat absence as proof either way.
+Optional evidence columns for look-ahead hints are `high`, `low`, `close`,
+`signal_date`, and `data_start`.
 
 ### Optional form/API fields
 
@@ -82,96 +115,54 @@ evidence; it does not treat absence as proof either way.
 - `costs_included`: true, false, or unknown;
 - `asset_type`: `stocks`, `etf`, `smallcap`, `crypto`, `forex`, `futures`,
   `options`, or `other`;
-- `starting_capital`: needed for a meaningful trade-list scale;
+- `starting_capital`: meaningful scale for a trade list;
 - `input_kind`: `auto`, `returns`, `equity`, or `trades`.
 
-Limits in v1: 2 MB, 20,000 rows, UTF-8 CSV. There is no macro, formula, or
-code execution: the file is parsed only as text columns and numbers.
+Validation messages name the row and column when known, quote the small broken
+value back to the person fixing the file, and say how to correct it. Example:
+“Row 14, column 'date': the date value '2020-13-01' is not a real date. Use
+YYYY-MM-DD.”
 
 ## The seven checks
 
-Every check returns `pass`, `warn`, or `fail`, one main number, and a short
-plain-English reason. The implementation is fixed deterministic maths. No LLM
-scores, judges, or changes a result.
+The full plain-English explanation, exact thresholds, worked examples, and
+verified references are on `/methodology`. The implementation is fixed
+deterministic maths. No LLM scores, judges, or changes a result.
 
-### 1. Compared with just holding the market
+1. **Compared with just holding the market** — after-cost CAGR and information
+   ratio against an uploaded benchmark or the Ken French broad US market
+   total-return series. The default is broad US market, **not SPY**.
+2. **Could luck explain it?** — deflated Sharpe ratio and minimum track-length
+   evidence after allowing for variants tried.
+3. **Trading costs and turnover** — half-spread, slippage, sell fee, and
+   turnover using fixed asset-type assumptions.
+4. **Enough history and trades** — days, years, trade count, and simple
+   stressed-market coverage.
+5. **Too good to be true?** — Sharpe, drawdown, autocorrelation, hit rate,
+   skew, kurtosis, and loss-tail shape.
+6. **Clean dates and values** — duplicates, future dates, gaps, weekend rows,
+   stale values, extreme moves, and split-adjustment-like jumps.
+7. **Look-ahead hints in fills** — optional high/low, data-start, close-fill,
+   and signal-date evidence. These are hints, not proof.
 
-The report calculates CAGR, volatility, Sharpe ratio, maximum drawdown,
-tracking error, and information ratio against a market benchmark. It reuses
-`quant_research.leaderboard.score` and `quant_research.attribution.risk_metrics`.
-Very extreme market-beating performance is warned about or failed because it is
-rare in real, unlevered daily records.
+## Statuses, score, and verdicts
 
-If the upload has no benchmark column, the app tries to download the Ken French
-daily US market total-return series, with robots.txt checks and a 24-hour cache.
-That is the broad US market, not the SPY fund itself. The repository's phase-18
-source audit found no free, keyless, robots-allowed long daily SPY source;
-Yahoo, Stooq and Nasdaq disallow scraping. A user who has a legitimate SPY or
-index series can include it as the benchmark column. Tests use offline fixtures.
+Each check has one of four statuses:
 
-### 2. Could luck explain it?
+| status | meaning | credit |
+|---|---|---:|
+| pass | did not cross a warning/failure threshold; not proof | full weight |
+| warn | weak or concerning evidence | half weight |
+| not_verified | independent evidence is missing; a claim alone is not proof | half weight |
+| fail | crosses a serious evidence threshold | zero |
 
-The check reuses the Bailey and López de Prado deflated Sharpe ratio, now
-shared as `quant_research.deflated.deflated_sharpe`. The number of variants
-tried matters: the best of 1,000 experiments can look good by chance. Because
-only the final track is uploaded, the cross-trial Sharpe dispersion has to be a
-fixed assumption (0.5 in `configs/checker.yaml`). That limitation is explicit.
-The report also shows a rough minimum track length for the measured Sharpe.
+A self-reported tick saying “costs are included” is **not verified**, never a
+pass, because a returns/equity CSV cannot independently prove what cost model
+was used. A trade list can provide stronger evidence because fees and turnover
+are visible. Missing detailed fills likewise make the look-ahead check
+`not_verified` rather than pass.
 
-### 3. Trading costs and turnover
-
-The cost model follows the repository's phase-18/19 design: half-spread plus
-slippage on each side, a small sell fee, and asset-type-specific assumptions.
-The fixed parameters are in `configs/checker.yaml`. For a trade list, cost is
-estimated trade by trade and compared with any recorded fees. For a returns or
-equity file, daily cost is turnover times the average one-way cost. If costs
-are missing and turnover is not supplied, the asset type's default turnover is
-used and the report labels that as an assumption.
-
-The check fails when realistic costs erase most of a positive return or when
-turnover is extremely high. The chart compares the reported curve with the
-cost-stressed curve.
-
-### 4. Enough history and trades
-
-Short records are easy to over-read. The check looks at return days, years,
-trade count for trade lists, and whether the window covers stressed market
-weather such as the 2020 or 2022 drawdown windows. A short or single-regime
-record is not called fake, but it is weaker evidence.
-
-### 5. Too good to be true?
-
-This check looks for:
-
-- annualised Sharpe ratios far above ordinary daily strategy territory;
-- almost no drawdown over a long record;
-- positive autocorrelation (a curve that copies itself too smoothly);
-- many small wins with rare much larger losses, using negative skew, excess
-  kurtosis, hit rate, and a tail ratio of the loss tail to the typical win;
-- long runs with no normal losses.
-
-These signs can occur in real option-selling or illiquid pricing, so the reason
-says the shape needs scrutiny; it does not accuse anyone.
-
-### 6. Clean dates and values
-
-The hygiene check flags duplicate dates, future dates, long gaps, weekend rows
-for weekday markets, stale repeated equity values, impossible one-day moves,
-and split-adjustment-like jumps. The jump rule is informed by the phase-19
-Alpaca adjustment artefact (`quant_research.smallcap.clean_close`): a huge
-one-day rise followed by a reversal is treated as broken data unless proven
-otherwise.
-
-### 7. Look-ahead hints in fills
-
-This is explicitly a best-effort hint check. If optional columns are present,
-it flags trade prices outside that day's high/low range, trades before the
-data start, and exact same-day close fills after a signal. Close-to-close
-rules can be honest, so the report calls these hints, not proof.
-
-## Score and verdict
-
-All weights and thresholds are in one file: `configs/checker.yaml`.
+Weights and caps live only in `configs/checker.yaml`:
 
 | check | weight |
 |---|---:|
@@ -184,69 +175,131 @@ All weights and thresholds are in one file: `configs/checker.yaml`.
 | look-ahead hints | 5 |
 | **total** | **100** |
 
-A pass gives the full weight, a warning gives half, and a fail gives zero.
-Some critical failures cap the score: bad data hygiene caps it at 44; extreme
-market performance or too-good shape caps it at 59; luck caps at 64; costs and
-sample size cap at 69. The verdicts are:
+Some critical failures cap the score: data hygiene at 44; market or too-good
+shape at 59; luck at 64; costs and sample size at 69.
 
-- **75-100: looks real** — no obvious red flag was found, not proof;
-- **45-74: suspicious** — important evidence is weak or inconsistent;
-- **0-44: likely fake** — the data cannot support the claim without much
-  stronger evidence.
+The user-facing verdicts are deliberately evidence wording:
 
-The sample files are expected to produce:
+- **75–100: No red flags found** — no clear problem was found by these checks,
+  not proof;
+- **45–74: Suspicious** — important evidence is weak, missing, or inconsistent;
+- **0–44: Serious red flags** — the evidence cannot support the claim without
+  much stronger proof. This is a warning, not an accusation.
 
-| sample | expected verdict | main lesson |
-|---|---|---|
-| `honest_realistic.csv` | looks real | messy but plausible record |
-| `overfit_lucky.csv` | suspicious | many variants make luck likely |
-| `ignored_costs.csv` | suspicious | high turnover eats the result |
-| `too_smooth_martingale.csv` | suspicious | small wins hide tail risk |
-| `dirty_data.csv` | likely fake | the data itself is untrustworthy |
+The five synthetic examples currently produce:
+
+| example | score | verdict | main non-pass checks |
+|---|---:|---|---|
+| `example_1.csv` | 80 | No red flags found | luck; costs and look-ahead not verified |
+| `example_2.csv` | 62 | Suspicious | luck fails; sample size warns; costs/look-ahead not verified |
+| `example_3.csv` | 69 | Suspicious | costs fail; look-ahead not verified |
+| `example_4.csv` | 59 | Suspicious | too-good shape fails; costs/look-ahead not verified |
+| `example_5.csv` | 44 | Serious red flags | luck and data hygiene fail; costs/look-ahead not verified |
+
+The file names are intentionally neutral. Their on-page descriptions say what
+kind of evidence each synthetic file contains.
 
 ## Realistic return range
 
-The range starts from the after-cost CAGR. Positive performance ahead of the
-market is shrunk more when more variants were tried. A rough uncertainty band
-is then applied using volatility and record length. The upper end is not
-allowed to exceed the reported after-cost CAGR.
+The range starts from after-cost CAGR. Positive performance ahead of the market
+is shrunk more when more variants were tried. A rough uncertainty band uses
+volatility and record length. The upper end is not allowed to exceed the
+reported after-cost CAGR, and the lower end is floored at -99% because the
+accepted input format represents an account that cannot compound below zero.
 
-This is deliberately crude. It is a plausibility range for evaluating a claim,
-**not** a forecast and not a promise.
+If the data-hygiene check fails, the report does **not** print an alarming
+number. It returns null bounds and says: “Not enough reliable data to estimate
+a realistic annual return range.” This range is a crude plausibility aid, never
+a forecast or promise.
 
 ## HTTP API v1
-
-One POST endpoint checks a CSV:
-
-```
-POST /api/v1/check?filename=results.csv&variants_tried=3&costs_included=true&asset_type=stocks
-Content-Type: text/csv
-
-<raw CSV bytes>
-```
-
-Example:
 
 ```bash
 curl -s -X POST \
   -H 'Content-Type: text/csv' \
-  --data-binary @checker/static/samples/honest_realistic.csv \
-  'http://127.0.0.1:8000/api/v1/check?filename=honest.csv&variants_tried=3&costs_included=true&asset_type=stocks'
+  --data-binary @checker/static/samples/example_1.csv \
+  'http://127.0.0.1:8000/api/v1/check?variants_tried=3&costs_included=true&asset_type=stocks'
 ```
 
-Query parameters are the optional fields listed above. The response schema is
-stable and versioned at `api/v1/schemas/checker-report.schema.json`; the top-level
-`schema_version` is `checker-report-v1`. Validation errors return HTTP 422 with
-plain messages in `detail.errors`.
+There is deliberately **no filename parameter**: a filename is not needed for
+the maths and would otherwise appear in request URLs and ordinary access logs.
+The response does not contain a filename.
 
-There is also `GET /api/v1/health` for local liveness. The interactive FastAPI
-schema is available at `/docs` when running locally.
+The response schema is stable and versioned at
+`api/v1/schemas/checker-report.schema.json`; the top-level `schema_version` is
+`checker-report-v1`. Validation errors return HTTP 422 with plain messages in
+`detail.errors`. Unexpected errors return a generic HTTP 500 message with no
+stack trace or file contents.
+
+## Report, print, and JSON
+
+A completed check moves into its own report view and focus moves there. The
+report contains:
+
+- an accessible SVG score gauge;
+- verdict badge and top-reason sentence;
+- realistic-range explanation;
+- jargon-explained metric cards;
+- a log-scale before/after-cost/market chart with spike markers, visible axes,
+  a text summary, and a keyboard-openable data table;
+- seven cards with status, reason, “What this means”, “How to fix it”, and an
+  expandable numbers section;
+- assumptions, verdict meaning, disclaimer, generation date, app version, and a
+  note that the uploaded file itself was not stored.
+
+“Download JSON” creates the raw report in the browser. “Print / save PDF” uses
+the browser print dialog; the print stylesheet hides navigation and the form
+and keeps the score, checks, chart, disclaimer, version, date, and storage
+note. There is no server-side PDF library, storage, or share link.
+
+## Privacy proof points
+
+The privacy page is written to match these implementation facts:
+
+1. **Upload in memory only.** `checker/app.py` streams bytes into memory;
+   `checker/ingest.py` parses those bytes. No upload path writes a copy of the
+   CSV or report.
+   Test: `test_upload_is_not_written_to_disk` monkeypatches `Path.write_bytes`
+   and `Path.write_text` to fail during a real API check.
+2. **No filename in requests or reports.** The endpoint has no filename
+   parameter, the frontend does not send one, and the schema/report omit it.
+   Test: `test_filename_is_not_sent_or_returned`.
+3. **Network access is narrow.** Outside `checker/benchmark.py`, checker
+   modules do not import network clients. The benchmark path asks only for the
+   configured public Ken French file; the shared polite fetcher also performs
+   the required robots.txt policy check on the same public host. Neither
+   request contains upload data.
+   Tests: `test_checker_modules_do_not_make_network_calls_outside_benchmark`
+   and `test_benchmark_fetcher_asks_only_for_the_public_benchmark_file`.
+4. **Unexpected output does not echo upload content.** Parser errors are
+   replaced with generic advice, while deliberate validation errors may quote
+   only the broken value back to the uploader. Unexpected API errors are a
+   generic message.
+   Test: `test_unexpected_error_does_not_echo_upload_content`.
+5. **No accounts, cookies, analytics, database, or saved reports.** The only
+   browser storage is the manual light/dark preference in localStorage key
+   `bhc-theme`; it contains no file or report data.
+6. **Benchmark cache is public data only.** If the default benchmark is needed,
+   the public benchmark file may be cached in the normal cache directory.
+   Uploaded data is never written there.
+
+A standard local uvicorn access log can record time, network address, route,
+and non-file query options. It does not receive the CSV body or filename from
+this app. Whoever runs the local server controls those logs.
+
+## Accessibility and design
+
+The static frontend uses plain HTML/CSS/JS with no framework or build step. It
+has light and dark themes, a persistent manual theme toggle, semantic status
+text/icons in addition to colour, keyboard-operable controls, a skip link,
+labelled inputs with helper text, focus rings, aria-live error/result regions,
+reduced-motion handling, responsive layouts down to 360 px, 44 px minimum tap
+targets, and a print stylesheet.
 
 ## Limitations
 
-- The checker cannot prove intent or authenticity.
-- A benchmark is only as good as the supplied or fetched series; the default is
-  broad US market total return, not exactly SPY.
+- The checker cannot prove authenticity or intent.
+- The default benchmark is broad US market total return, not SPY.
 - The number of variants is self-reported. Unknown means 10 are assumed, which
   is conservative but arbitrary.
 - The deflated-Sharpe cross-trial dispersion is a fixed assumption because only
@@ -256,25 +309,20 @@ schema is available at `/docs` when running locally.
 - Cost schedules are broad asset-type averages. They cannot capture every
   broker, instrument, liquidity event, borrow cost, tax rule, or option
   assignment.
-- Regime coverage is simple. It cannot prove how a strategy would behave in a
-  future crash.
+- Regime coverage is simple. It cannot prove behaviour in a future crash.
 - Look-ahead detection is incomplete. Many forms of leakage are impossible to
   infer from a summary CSV.
 - Leverage, shorting, derivatives margin, taxes, corporate actions, and exact
-  execution timing are outside v1.
+  execution timing are outside this version.
 - A high-quality strategy can be marked suspicious, and a carefully fabricated
   one can pass. The score is a screen, not a verdict of fact.
 
-## What v2 could add (not built here)
+## Not included yet
 
-- Accounts and saved reports, only with the owner's approval;
-- shareable report links and revocation;
-- a paid tier, which would need the owner's explicit yes and a parent/guardian
-  for any payment account;
-- a plain-English chat layer that only explains the fixed report and cannot
-  change scores or give trade recommendations;
-- PDF export;
-- direct broker/backtest-platform imports with user-controlled credentials;
-- richer per-symbol price evidence for trade lists;
-- more asset-specific cost models and tax sensitivity;
-- independent forward tracking so claims can earn a time-stamped record.
+- **Probability of backtest overfitting (PBO).** It normally needs performance
+  for many tested variants, while the upload usually contains only the final
+  chosen track. The site does not claim a PBO result. Reference: Bailey,
+  Borwein, López de Prado & Zhu (2017), *Journal of Computational Finance*
+  20(4), DOI `10.21314/jcf.2016.322`.
+- Accounts, saved reports, share links, deployment, a public domain, payments,
+  broker/platform imports, or server-side PDF generation.

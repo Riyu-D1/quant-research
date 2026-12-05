@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import ast
+import asyncio
+import inspect
 import io
 import json
+import logging
 import math
 import re
 import zipfile
@@ -13,11 +17,14 @@ import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 
+import checker.app as app_module
 from checker import benchmark as bm
 from checker import checks as CK
-from checker.app import create_app
+from checker.app import create_app, read_capped_body
 from checker.config import load_config
+from checker.guidance import GUIDANCE, STATUSES
 from checker.ingest import InputError, parse_upload
+from checker.pagegen import render_methodology, render_privacy
 from checker.report import analyze
 
 REPO = Path(__file__).resolve().parents[1]
@@ -26,16 +33,16 @@ SAMPLES = REPO / "checker" / "static" / "samples"
 SCHEMA = json.loads((REPO / "api" / "v1" / "schemas" / "checker-report.schema.json").read_text())
 
 SAMPLE_OPTIONS = {
-    "honest_realistic.csv": ("looks real", 3, True),
-    "overfit_lucky.csv": ("suspicious", 1000, True),
-    "ignored_costs.csv": ("suspicious", 2, False),
-    "too_smooth_martingale.csv": ("suspicious", 5, True),
-    "dirty_data.csv": ("likely fake", 3, True),
+    "example_1.csv": ("No red flags found", 3, True),
+    "example_2.csv": ("Suspicious", 1000, True),
+    "example_3.csv": ("Suspicious", 2, False),
+    "example_4.csv": ("Suspicious", 5, True),
+    "example_5.csv": ("Serious red flags", 3, True),
 }
 
 
 def analyse_bytes(content: bytes, variants=3, included=True):
-    data, facts = parse_upload(content, "test.csv", CFG, asset_type="stocks", starting_capital=10000)
+    data, facts = parse_upload(content, CFG, asset_type="stocks", starting_capital=10000)
     return analyze(data, facts, CFG, variants_tried=variants, costs_included=included)
 
 
@@ -44,7 +51,7 @@ def sample_reports():
     out = {}
     for name, (_verdict, variants, included) in SAMPLE_OPTIONS.items():
         content = (SAMPLES / name).read_bytes()
-        data, facts = parse_upload(content, name, CFG, asset_type="stocks")
+        data, facts = parse_upload(content, CFG, asset_type="stocks")
         out[name] = analyze(data, facts, CFG, variants_tried=variants, costs_included=included)
     return out
 
@@ -70,11 +77,11 @@ def test_benchmark_parser_and_offline_fetcher():
 
 
 def test_parse_equity_and_returns_inputs():
-    data, facts = parse_upload(returns_csv(), "r.csv", CFG)
+    data, facts = parse_upload(returns_csv(), CFG)
     assert data.kind == "returns" and len(data.returns) == 300 and facts["duplicate_rows"] == 0
     days = pd.bdate_range("2021-01-04", periods=10)
     text = "date,value\n" + "\n".join(f"{d.date()},{100000 * 1.001 ** i}" for i, d in enumerate(days))
-    data, _facts = parse_upload(text.encode(), "e.csv", CFG)
+    data, _facts = parse_upload(text.encode(), CFG)
     assert data.kind == "equity" and len(data.returns) == 9
     assert data.returns.iloc[0] == pytest.approx(0.001, rel=1e-4)
 
@@ -85,7 +92,7 @@ def test_parse_trade_list_derives_equity_turnover_and_cost_inputs():
 2020-01-03,AAA,sell,50,11,1
 2020-01-06,AAA,sell,50,12,0
 """
-    data, facts = parse_upload(content, "t.csv", CFG, starting_capital=10000, input_kind="trades")
+    data, facts = parse_upload(content, CFG, starting_capital=10000, input_kind="trades")
     assert data.kind == "trades" and data.n_trades == 3
     assert data.equity.iloc[0] == pytest.approx(10000)
     assert data.equity.iloc[-1] == pytest.approx(10148)
@@ -96,13 +103,13 @@ def test_parse_trade_list_derives_equity_turnover_and_cost_inputs():
 
 def test_upload_validation_errors_are_plain_and_specific():
     with pytest.raises(InputError, match="date column"):
-        parse_upload(b"value\n1\n2\n3\n", "bad.csv", CFG)
-    with pytest.raises(InputError, match="could not be read|not numbers"):
-        parse_upload(b"date,return\n2020-01-01,abc\n2020-01-02,abc\n2020-01-03,abc\n", "bad.csv", CFG)
+        parse_upload(b"value\n1\n2\n3\n", CFG)
+    with pytest.raises(InputError, match="could not be read|is not a number"):
+        parse_upload(b"date,return\n2020-01-01,abc\n2020-01-02,abc\n2020-01-03,abc\n", CFG)
     with pytest.raises(InputError, match="-100%"):
-        parse_upload(b"date,return\n2020-01-01,-1.2\n2020-01-02,0\n2020-01-03,0\n", "bad.csv", CFG)
+        parse_upload(b"date,return\n2020-01-01,-1.2\n2020-01-02,0\n2020-01-03,0\n", CFG)
     with pytest.raises(InputError, match="too large"):
-        parse_upload(b"x" * (CFG["limits"]["max_file_bytes"] + 1), "big.csv", CFG)
+        parse_upload(b"x" * (CFG["limits"]["max_file_bytes"] + 1), CFG)
 
 
 def test_market_check_flags_extreme_outperformance():
@@ -161,7 +168,7 @@ def test_data_hygiene_flags_dirty_inputs():
     rows = [f"{d.date()},{v}" for d, v in zip(days, values)]
     rows += [rows[40], rows[40], rows[41]]
     content = ("date,equity\n" + "\n".join(rows)).encode()
-    data, facts = parse_upload(content, "dirty.csv", CFG)
+    data, facts = parse_upload(content, CFG)
     out = CK.check_data_hygiene(data.returns, facts, data.rows, CFG, "stocks")
     assert facts["duplicate_rows"] == 3
     assert out["status"] == "fail"
@@ -217,16 +224,16 @@ def test_report_text_contains_no_trade_recommendations_or_promises(sample_report
 
 def test_api_check_endpoint_accepts_raw_csv_and_returns_versioned_report():
     client = TestClient(create_app())
-    content = (SAMPLES / "honest_realistic.csv").read_bytes()
+    content = (SAMPLES / "example_1.csv").read_bytes()
     response = client.post(
-        "/api/v1/check?filename=honest.csv&variants_tried=3&costs_included=true&asset_type=stocks",
+        "/api/v1/check?variants_tried=3&costs_included=true&asset_type=stocks",
         content=content,
         headers={"Content-Type": "text/csv"},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["schema_version"] == "checker-report-v1"
-    assert body["score"]["verdict"] == "looks real"
+    assert body["score"]["verdict"] == "No red flags found"
     Draft202012Validator(SCHEMA, format_checker=FormatChecker()).validate(body)
 
 
@@ -252,3 +259,270 @@ def test_api_validation_and_limits_are_clear():
 def test_health_endpoint():
     client = TestClient(create_app())
     assert client.get("/api/v1/health").json()["schema_version"] == "checker-report-v1"
+
+
+def test_self_reported_costs_are_not_verified_and_never_full_credit(sample_reports):
+    before = {"ar": 0.10}
+    after = {"ar": 0.09}
+    details = {"cost_drag_annual": 0.0, "turnover_annual": None, "roundtrip_bps": 16,
+               "cost_independent_check": False, "costs_were_said_included": True}
+    out = CK.check_costs(before, after, details, CFG)
+    assert out["status"] == "not_verified"
+    assert "cannot independently prove" in out["reason"]
+    report = sample_reports["example_1.csv"]
+    cost_check = next(c for c in report["checks"] if c["id"] == "costs")
+    assert cost_check["status"] == "not_verified"
+    assert report["score"]["credits"]["costs"] == pytest.approx(cost_check["weight"] * CFG["credit"]["not_verified"])
+    assert report["score"]["credits"]["costs"] < cost_check["weight"]
+
+
+def test_missing_fill_evidence_is_not_verified_not_a_pass():
+    out = CK.check_lookahead(None, CFG)
+    assert out["status"] == "not_verified"
+    assert out["meaning"] and out["fix"]
+
+
+def test_dirty_data_range_is_suppressed_and_clean_range_is_bounded(sample_reports):
+    dirty = sample_reports["example_5.csv"]["realistic_return_estimate"]
+    assert dirty["reliable"] is False
+    assert dirty["low"] is None and dirty["high"] is None
+    assert dirty["message"] == "Not enough reliable data to estimate a realistic annual return range."
+    clean = sample_reports["example_1.csv"]["realistic_return_estimate"]
+    assert clean["reliable"] is True
+    assert clean["low"] >= -0.99
+    assert clean["high"] <= sample_reports["example_1.csv"]["metrics"]["after_costs"]["cagr"] + 1e-12
+
+
+class FakeStreamRequest:
+    def __init__(self, chunks: list[bytes], content_length: int | None = None):
+        self.headers = {} if content_length is None else {"content-length": str(content_length)}
+        self.chunks = chunks
+        self.yielded = 0
+
+    async def stream(self):
+        for chunk in self.chunks:
+            self.yielded += 1
+            yield chunk
+
+
+def test_request_body_cap_uses_content_length_before_reading():
+    limit = CFG["limits"]["max_file_bytes"]
+    request = FakeStreamRequest([b"x" * 100], content_length=limit + 1)
+
+    async def run():
+        with pytest.raises(InputError, match="too large"):
+            await read_capped_body(request, limit)
+
+    asyncio.run(run())
+    assert request.yielded == 0
+
+
+def test_request_body_cap_stops_streaming_after_cap():
+    limit = 100
+    request = FakeStreamRequest([b"x" * 90, b"x" * 20, b"never-read"])
+
+    async def run():
+        with pytest.raises(InputError, match="too large"):
+            await read_capped_body(request, limit)
+
+    asyncio.run(run())
+    assert request.yielded == 2
+
+
+def test_exact_size_body_is_streamed_and_returned():
+    request = FakeStreamRequest([b"abc", b"def"], content_length=6)
+
+    async def run():
+        return await read_capped_body(request, 6)
+
+    assert asyncio.run(run()) == b"abcdef"
+    assert request.yielded == 2
+
+
+def test_upload_is_not_written_to_disk(monkeypatch):
+    writes = []
+
+    def record_write_bytes(self, data, *args, **kwargs):
+        writes.append((str(self), "bytes", len(data)))
+        raise AssertionError(f"unexpected write_bytes to {self}")
+
+    def record_write_text(self, data, *args, **kwargs):
+        writes.append((str(self), "text", len(data)))
+        raise AssertionError(f"unexpected write_text to {self}")
+
+    monkeypatch.setattr(Path, "write_bytes", record_write_bytes)
+    monkeypatch.setattr(Path, "write_text", record_write_text)
+    client = TestClient(create_app())
+    response = client.post(
+        "/api/v1/check?variants_tried=3&costs_included=true&asset_type=stocks",
+        content=(SAMPLES / "example_1.csv").read_bytes(),
+        headers={"Content-Type": "text/csv"},
+    )
+    assert response.status_code == 200
+    assert writes == []
+
+
+def test_checker_modules_do_not_make_network_calls_outside_benchmark():
+    for path in (REPO / "checker").glob("*.py"):
+        tree = ast.parse(path.read_text())
+        imports = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imports.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.add(node.module.split(".")[0])
+        network_libraries = {"requests", "httpx", "httpx2", "aiohttp", "urllib3"}
+        if path.name == "benchmark.py":
+            assert "requests" in imports
+        else:
+            assert not imports & network_libraries, path
+
+
+def test_benchmark_fetcher_asks_only_for_the_public_benchmark_file(monkeypatch, tmp_path):
+    csv_text = "header\n,Mkt-RF,SMB,HML,RF\n20200102,1.00,0.1,0.1,0.01\n"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("ff.csv", csv_text)
+    calls = []
+
+    class FakeFetcher:
+        def __init__(self, web, cache_dir=None, offline=None):
+            assert cache_dir == tmp_path
+
+        def get(self, url, ttl_s=None):
+            calls.append(url)
+            return bm.webdata.Resp(buf.getvalue())
+
+    monkeypatch.setattr(bm.webdata, "Fetcher", FakeFetcher)
+    series = bm.fetch_market_returns(CFG, cache_dir=tmp_path)
+    assert len(series) == 1
+    assert calls == [CFG["benchmark"]["url"]]
+
+
+def test_filename_is_not_sent_or_returned(sample_reports):
+    js = (REPO / "checker" / "static" / "app.js").read_text()
+    assert 'params.set("filename"' not in js
+    assert "filename" not in SCHEMA["properties"]["input_summary"]["properties"]
+    for report in sample_reports.values():
+        assert "filename" not in report["input_summary"]
+    app = create_app()
+    route = next(r for r in app.routes if getattr(r, "path", None) == "/api/v1/check" and "POST" in r.methods)
+    assert "filename" not in inspect.signature(route.endpoint).parameters
+
+
+def test_unexpected_error_does_not_echo_upload_content(monkeypatch, caplog):
+    marker = "UNIQUE_UPLOAD_MARKER_8f3d2"
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError(marker)
+
+    monkeypatch.setattr(app_module, "parse_upload", boom)
+    client = TestClient(create_app())
+    with caplog.at_level(logging.ERROR):
+        response = client.post("/api/v1/check", content=returns_csv())
+    assert response.status_code == 500
+    assert marker not in response.text
+    assert marker not in caplog.text
+    assert "unexpected problem" in response.json()["detail"]["message"]
+
+
+def test_templates_parse_cleanly():
+    shapes = {"template_returns.csv": "returns", "template_equity.csv": "equity", "template_trades.csv": "trades"}
+    for name, kind in shapes.items():
+        content = (REPO / "checker" / "static" / "templates" / name).read_bytes()
+        data, _facts = parse_upload(content, CFG, input_kind=kind, starting_capital=10000)
+        assert data.kind == kind
+        assert len(data.returns) >= 2
+
+
+def test_every_check_and_status_has_meaning_and_fix_text(sample_reports):
+    assert set(GUIDANCE) == set(CFG["weights"])
+    for check_id, rows in GUIDANCE.items():
+        assert set(rows) == set(STATUSES)
+        for status, copy in rows.items():
+            assert len(copy["meaning"]) >= 20, (check_id, status)
+            assert len(copy["fix"]) >= 20, (check_id, status)
+    for report in sample_reports.values():
+        for check in report["checks"]:
+            assert check["meaning"] and check["fix"]
+
+
+def iter_strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for value in obj.values():
+            yield from iter_strings(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from iter_strings(value)
+
+
+def no_advice_pattern():
+    return re.compile(
+        r"\b(?:you should|we recommend|recommended|recommendation to|consider)\s+(?:buy|sell|hold)|"
+        r"\b(?:buy|sell)\s+(?:now|today|this|these|shares?|stocks?|crypto)\b|"
+        r"\bwill\s+(?:make money|be profitable|earn)\b|\bguaranteed returns?\b",
+        re.IGNORECASE,
+    )
+
+
+def test_static_html_and_report_text_contain_no_trade_advice(sample_reports):
+    forbidden = no_advice_pattern()
+    for name in ("index.html", "methodology.html", "privacy.html"):
+        text = (REPO / "checker" / "static" / name).read_text()
+        assert not forbidden.search(text), name
+    for report in sample_reports.values():
+        assert "not investment advice" in report["disclaimer"]
+        for text in iter_strings(report):
+            assert not forbidden.search(text), text
+
+
+def test_ui_never_uses_accusatory_labels():
+    forbidden = re.compile(r"\b(?:fake|fraud)\b", re.IGNORECASE)
+    for name in ("index.html", "methodology.html", "privacy.html", "app.js"):
+        assert not forbidden.search((REPO / "checker" / "static" / name).read_text()), name
+    assert forbidden.search(json.dumps(GUIDANCE)) is None
+
+
+def test_validation_message_names_row_column_bad_value_and_fix():
+    content = b"date,return\n2020-13-01,0.01\n2020-01-02,0.01\n2020-01-03,0.01\n"
+    with pytest.raises(InputError) as caught:
+        parse_upload(content, CFG)
+    message = caught.value.errors[0]
+    assert "Row 2" in message
+    assert "column 'date'" in message
+    assert "2020-13-01" in message
+    assert "not a real date" in message
+    assert "YYYY-MM-DD" in message
+
+
+def test_methodology_and_privacy_pages_are_generated_and_current():
+    assert (REPO / "checker" / "static" / "methodology.html").read_text() == render_methodology(CFG)
+    assert (REPO / "checker" / "static" / "privacy.html").read_text() == render_privacy()
+    methodology = render_methodology(CFG)
+    assert "not implemented" in methodology and "PBO" in methodology
+    assert "PBO score" not in methodology
+    assert str(CFG["thresholds"]["market"]["ir_warn"]) in methodology
+    assert "broad US market, not the SPY fund" in methodology
+
+
+def test_accessibility_and_print_features_are_present_in_static_assets():
+    index = (REPO / "checker" / "static" / "index.html").read_text()
+    css = (REPO / "checker" / "static" / "styles.css").read_text()
+    assert "skip-link" in index
+    assert 'role="alert"' in index
+    assert "aria-live" in index
+    assert "chart-data-table" in index
+    assert "@media print" in css
+    assert "prefers-color-scheme" in css
+    assert "prefers-reduced-motion" in css
+    assert "@media (max-width: 480px)" in css
+
+
+def test_meta_endpoint_exposes_single_version_source():
+    client = TestClient(create_app())
+    response = client.get("/api/v1/meta")
+    assert response.status_code == 200
+    assert response.json()["version"] == str(CFG["app_version"])
+    assert response.json()["benchmark_name"] == CFG["benchmark"]["name"]

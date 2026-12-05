@@ -17,7 +17,6 @@ class InputError(ValueError):
 @dataclass
 class InputData:
     kind: str
-    filename: str
     returns: pd.Series
     equity: pd.Series
     input_values: pd.Series
@@ -40,8 +39,22 @@ def _norm_col(name: object) -> str:
     return str(name).strip().lower().replace("-", "_").replace(" ", "_")
 
 
-def _bad_rows(mask: pd.Series) -> list[int]:
-    return [int(i) + 2 for i in np.flatnonzero(mask.to_numpy())[:5]]
+def _short_value(value: object) -> str:
+    text = str(value)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+def _bad_value_messages(df: pd.DataFrame, col: str, mask: pd.Series, label: str,
+                        problem: str, fix: str, limit: int = 3) -> list[str]:
+    positions = list(np.flatnonzero(mask.to_numpy()))
+    messages = []
+    for pos in positions[:limit]:
+        value = _short_value(df[col].iloc[int(pos)])
+        messages.append(f"Row {int(pos) + 2}, column '{col}': the {label} value '{value}' {problem}. {fix}")
+    extra = len(positions) - limit
+    if extra > 0:
+        messages.append(f"{extra} more row(s) in column '{col}' have the same kind of problem.")
+    return messages
 
 
 def _parse_dates(values: pd.Series, errors: list[str]) -> pd.Series:
@@ -51,7 +64,10 @@ def _parse_dates(values: pd.Series, errors: list[str]) -> pd.Series:
         out = pd.to_datetime(values, errors="coerce", utc=True)
     bad = out.isna()
     if bad.any():
-        errors.append(f"Some dates could not be read (CSV rows {_bad_rows(bad)}). Use YYYY-MM-DD.")
+        frame = pd.DataFrame({"date": values})
+        errors.extend(_bad_value_messages(
+            frame, "date", bad, "date", "is not a real date", "Use YYYY-MM-DD, for example 2024-01-31."
+        ))
     try:
         return out.dt.tz_convert(None).dt.normalize()
     except (AttributeError, TypeError):
@@ -65,10 +81,15 @@ def _numeric(df: pd.DataFrame, col: str, errors: list[str], label: str | None = 
     x = pd.to_numeric(df[col], errors="coerce")
     bad = x.isna() if not optional else x.isna() & df[col].notna() & (df[col].astype(str).str.strip() != "")
     if bad.any():
-        errors.append(f"Some {label or col} values are not numbers (CSV rows {_bad_rows(bad)}).")
+        errors.extend(_bad_value_messages(
+            df, col, bad, label or col, "is not a number",
+            "Use a plain number, for example 0.004 for a daily return or 100000 for an equity value."
+        ))
     bad = ~np.isfinite(x.fillna(0.0))
     if bad.any():
-        errors.append(f"Some {label or col} values are infinite (CSV rows {_bad_rows(bad)}).")
+        errors.extend(_bad_value_messages(
+            df, col, bad, label or col, "is infinite", "Use a finite plain number."
+        ))
     return x.astype(float)
 
 
@@ -78,7 +99,7 @@ def _read_csv(content: bytes, cfg: dict) -> tuple[pd.DataFrame, list[str]]:
     if not content:
         raise InputError(["The file is empty."])
     if len(content) > limit:
-        raise InputError([f"The file is too large. The v1 limit is {limit // 1000} KB."])
+        raise InputError([f"The file is too large. The limit is {limit // 1000} KB."])
     if b"\x00" in content[:2048]:
         raise InputError(["This does not look like a CSV text file."])
     try:
@@ -94,13 +115,13 @@ def _read_csv(content: bytes, cfg: dict) -> tuple[pd.DataFrame, list[str]]:
         errors.append("The CSV has repeated column names. Please give every column a different name.")
     try:
         df = pd.read_csv(io.StringIO(text))
-    except (csv.Error, TypeError, ValueError) as exc:
-        raise InputError([f"The CSV could not be read: {exc}"]) from None
+    except (csv.Error, TypeError, ValueError):
+        raise InputError(["The CSV could not be read. Check for missing commas, unmatched quotes, or extra columns, then save it as UTF-8 CSV."]) from None
     df.columns = [_norm_col(c) for c in df.columns]
     if df.empty:
         errors.append("The CSV has a header but no data rows.")
     if len(df) > int(cfg["limits"]["max_rows"]):
-        errors.append(f"The CSV has {len(df)} rows. The v1 limit is {cfg['limits']['max_rows']} rows.")
+        errors.append(f"The CSV has {len(df)} rows. The limit is {cfg['limits']['max_rows']} rows.")
     if len(df) < int(cfg["limits"]["min_rows"]):
         errors.append("The file has too few rows to calculate even basic statistics.")
     return df, errors
@@ -219,11 +240,17 @@ def _performance_input(df: pd.DataFrame, forced: str, asset_cfg: dict, errors: l
     if kind == "returns":
         impossible = x <= -1.0
         if impossible.any():
-            errors.append(f"A daily return cannot be -100% or lower (CSV rows {_bad_rows(impossible)}).")
+            errors.extend(_bad_value_messages(
+                df, col, impossible, col, "is -100% or lower",
+                "A daily loss cannot be larger than the whole account; check for a decimal or sign error."
+            ))
     else:
         impossible = x <= 0.0
         if impossible.any():
-            errors.append(f"An equity curve must stay above zero (CSV rows {_bad_rows(impossible)}).")
+            errors.extend(_bad_value_messages(
+                df, col, impossible, col, "is zero or negative",
+                "An equity curve must stay above zero; check the starting value and signs."
+            ))
     if errors:
         return {}, []
     d = pd.Series(df["_parsed_date"].to_numpy(), name="date")
@@ -289,16 +316,22 @@ def _trades_input(df: pd.DataFrame, asset_cfg: dict, starting_capital: float | N
             df[col] = df[col].fillna(0.0)
             bad = df[col] < 0
         if bad.any():
-            errors.append(f"Every {label} must be {'above zero' if positive else 'zero or above'} (CSV rows {_bad_rows(bad)}).")
+            requirement = "must be above zero" if positive else "must be zero or above"
+            correction = "Use a positive quantity or price." if positive else "Use zero or a positive fee amount."
+            errors.extend(_bad_value_messages(df, col, bad, label, requirement, correction))
     side = df["side"].astype(str).str.strip().str.lower().map({"b": "buy", "buy": "buy", "s": "sell", "sell": "sell"})
     bad = side.isna()
     if bad.any():
-        errors.append(f"The side column must contain only buy or sell (CSV rows {_bad_rows(bad)}).")
+        errors.extend(_bad_value_messages(
+            df, "side", bad, "side", "is not buy or sell", "Use buy or sell in every trade row."
+        ))
     df["side"] = side
     df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
     bad = df["symbol"].eq("") | df["symbol"].str.len().gt(20)
     if bad.any():
-        errors.append(f"Some symbols are empty or implausibly long (CSV rows {_bad_rows(bad)}).")
+        errors.extend(_bad_value_messages(
+            df, "symbol", bad, "symbol", "is empty or implausibly long", "Use the short ticker or instrument symbol."
+        ))
     if errors:
         return {}, []
     work = df.sort_values(["_parsed_date"], kind="stable").reset_index(drop=True)
@@ -320,7 +353,7 @@ def _trades_input(df: pd.DataFrame, asset_cfg: dict, starting_capital: float | N
             "starting_capital": float(starting_capital)}, assumptions
 
 
-def parse_upload(content: bytes, filename: str, cfg: dict, *, asset_type: str = "stocks",
+def parse_upload(content: bytes, cfg: dict, *, asset_type: str = "stocks",
                  starting_capital: float | None = None, input_kind: str = "auto") -> tuple[InputData, dict]:
     df, errors = _read_csv(content, cfg)
     if errors:
@@ -328,7 +361,7 @@ def parse_upload(content: bytes, filename: str, cfg: dict, *, asset_type: str = 
     asset_type = asset_type if asset_type in cfg["costs"]["asset_types"] else "other"
     asset_cfg = cfg["costs"]["asset_types"][asset_type]
     if "date" not in df:
-        raise InputError(["The CSV needs a date column."])
+        raise InputError(["The CSV needs a date column. Add a column named date using YYYY-MM-DD."])
     df["_parsed_date"] = _parse_dates(df["date"], errors)
     if errors:
         raise InputError(errors)
@@ -357,12 +390,15 @@ def parse_upload(content: bytes, filename: str, cfg: dict, *, asset_type: str = 
             raise InputError(errors)
         bad = (t < 0) | (t > 20)
         if bad.any():
-            raise InputError([f"Turnover must be a daily fraction between 0 and 20 (CSV rows {_bad_rows(bad)})."])
+            raise InputError(_bad_value_messages(
+                df, "turnover", bad, "turnover", "is outside the allowed range",
+                "Use a daily fraction from 0 to 20, for example 0.01 for 1% of the book."
+            ))
         turnover = pd.Series(t.to_numpy(), index=df["_parsed_date"]).groupby(level=0).last().sort_index()
     elif parsed["kind"] == "trades":
         turnover = parsed.get("turnover")
     data = InputData(
-        kind=parsed["kind"], filename=filename or "upload.csv", returns=parsed["returns"],
+        kind=parsed["kind"], returns=parsed["returns"],
         equity=parsed["equity"], input_values=parsed["input_values"], raw_dates=parsed["raw_dates"],
         rows=len(df), asset_type=asset_type, starting_capital=parsed.get("starting_capital", starting_capital),
         benchmark_returns=bench, benchmark_source=("uploaded" if bench is not None else None),
