@@ -390,5 +390,15 @@
    "YUM": 0.004071
   },
   "start": "2026-12-01"
+ },
+ "shadow_books": {
+  "RO_DIV": {
+   "rule_sha": "0d3244f98b840a48",
+   "start": "2026-12-05"
+  },
+  "SPY10": {
+   "rule_sha": "aef5a08cf4bf1b35",
+   "start": "2026-12-05"
+  }
  }
 }
