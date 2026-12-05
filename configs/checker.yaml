@@ -1,0 +1,167 @@
+# Backtest honesty checker v1. Every score weight and fixed threshold lives here.
+# The maths is deterministic: changing a result means changing this file in git.
+
+schema_version: checker-report-v1
+
+limits:
+  max_file_bytes: 2000000
+  max_rows: 20000
+  min_rows: 3
+  curve_points: 700
+
+benchmark:
+  name: Ken French US market total return
+  url: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_daily_CSV.zip
+  user_agent: quant-research-checker/1.0
+  min_interval_s: 1.0
+  cache_ttl_hours: 24
+  min_overlap: 40
+
+weights:
+  market: 15
+  luck: 20
+  costs: 15
+  sample_size: 15
+  too_good: 15
+  data_hygiene: 15
+  lookahead: 5
+
+credit:
+  pass: 1.0
+  warn: 0.5
+  fail: 0.0
+
+verdict:
+  looks_real_min: 75
+  suspicious_min: 45
+  fail_caps:
+    market: 59
+    luck: 64
+    costs: 69
+    sample_size: 69
+    too_good: 59
+    data_hygiene: 44
+
+thresholds:
+  market:
+    ir_warn: 1.5
+    ir_fail: 3.0
+    cagr_warn: 0.50
+    cagr_fail: 1.50
+  luck:
+    dsr_pass: 0.80
+    dsr_warn: 0.50
+    unknown_variants: 10
+    trial_sharpe_spread: 0.50
+    min_days_floor: 252
+  costs:
+    drag_warn_frac: 0.25
+    drag_fail_frac: 0.50
+    turnover_warn: 4.0
+    turnover_fail: 12.0
+  sample_size:
+    days_fail: 63
+    days_warn: 252
+    years_warn: 2.0
+    trades_fail: 20
+    trades_warn: 50
+    stress_mdd: -0.10
+    stress_windows:
+      - ["2020-02-19", "2020-03-23"]
+      - ["2022-01-03", "2022-10-14"]
+  too_good:
+    sharpe_warn: 3.0
+    sharpe_fail: 5.0
+    mdd_warn: -0.01
+    mdd_fail: -0.003
+    autocorr_warn: 0.25
+    autocorr_fail: 0.50
+    skew_warn: -1.5
+    skew_fail: -3.0
+    kurtosis_warn: 8.0
+    kurtosis_fail: 20.0
+    tail_ratio_warn: 2.5
+    tail_ratio_fail: 4.0
+    hit_rate_warn: 0.75
+  data_hygiene:
+    duplicate_fail_frac: 0.01
+    gap_warn_bdays: 8
+    gap_fail_bdays: 30
+    stale_warn_run: 8
+    stale_fail_run: 20
+    stale_warn_frac: 0.20
+    weekend_fail_frac: 0.02
+    split_jump: 1.0
+  lookahead:
+    price_tolerance: 0.000001
+    bad_row_fail_frac: 0.02
+    close_fill_warn_frac: 0.90
+    same_day_close_fail_frac: 0.50
+
+costs:
+  default_starting_capital: 100000.0
+  asset_types:
+    stocks:
+      label: shares
+      half_spread_bps: 3.0
+      slippage_bps: 5.0
+      sell_fee_bps: 0.3
+      default_annual_turnover: 1.0
+      weekend_rows_suspicious: true
+      max_daily_jump: 0.35
+    etf:
+      label: ETFs
+      half_spread_bps: 1.0
+      slippage_bps: 5.0
+      sell_fee_bps: 0.3
+      default_annual_turnover: 0.8
+      weekend_rows_suspicious: true
+      max_daily_jump: 0.35
+    smallcap:
+      label: small-cap shares
+      half_spread_bps: 20.0
+      slippage_bps: 10.0
+      sell_fee_bps: 0.3
+      default_annual_turnover: 1.0
+      weekend_rows_suspicious: true
+      max_daily_jump: 0.75
+    crypto:
+      label: crypto
+      half_spread_bps: 5.0
+      slippage_bps: 10.0
+      sell_fee_bps: 10.0
+      default_annual_turnover: 3.0
+      weekend_rows_suspicious: false
+      max_daily_jump: 1.0
+    forex:
+      label: foreign exchange
+      half_spread_bps: 0.5
+      slippage_bps: 1.0
+      sell_fee_bps: 0.0
+      default_annual_turnover: 4.0
+      weekend_rows_suspicious: true
+      max_daily_jump: 0.20
+    futures:
+      label: futures
+      half_spread_bps: 2.0
+      slippage_bps: 5.0
+      sell_fee_bps: 1.0
+      default_annual_turnover: 3.0
+      weekend_rows_suspicious: true
+      max_daily_jump: 0.50
+    options:
+      label: options
+      half_spread_bps: 50.0
+      slippage_bps: 25.0
+      sell_fee_bps: 2.0
+      default_annual_turnover: 3.0
+      weekend_rows_suspicious: true
+      max_daily_jump: 1.0
+    other:
+      label: other assets
+      half_spread_bps: 5.0
+      slippage_bps: 10.0
+      sell_fee_bps: 1.0
+      default_annual_turnover: 1.0
+      weekend_rows_suspicious: false
+      max_daily_jump: 0.75

@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backtest Honesty Checker</title>
+  <meta name="description" content="Check whether an uploaded trading backtest shows common signs of overfitting, missing costs, or invented data.">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header class="hero">
+    <nav class="nav" aria-label="Page">
+      <div class="brand"><span class="brand-mark">HC</span> Honesty Checker</div>
+      <a class="nav-link" href="#how-it-works">How it works</a>
+    </nav>
+    <div class="hero-grid">
+      <section>
+        <p class="eyebrow">Fixed maths. Plain English. No investment advice.</p>
+        <h1>Is this trading result believable?</h1>
+        <p class="hero-copy">
+          Upload a backtest and get a 0–100 honesty score, clear reasons, a cost-stressed curve,
+          and a rough realistic return range. The checks are deterministic: no AI decides the score.
+        </p>
+      </section>
+      <aside class="promise-card" aria-label="What the tool does">
+        <strong>What it can do</strong>
+        <span>Spot common signs of luck, missing costs, dirty data, and too-smooth results.</span>
+        <strong>What it cannot do</strong>
+        <span>Prove a result is real or tell you what to trade.</span>
+      </aside>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel upload-panel" aria-labelledby="upload-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Step 1</p>
+          <h2 id="upload-title">Upload the evidence</h2>
+        </div>
+        <p class="small-note">Nothing is saved by this v1 app.</p>
+      </div>
+
+      <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Choose or drop a CSV file">
+        <input id="file-input" type="file" accept=".csv,text/csv" hidden>
+        <div class="drop-icon">CSV</div>
+        <div>
+          <strong id="file-label">Choose a CSV or drop it here</strong>
+          <p>Daily returns, an equity curve, or a trade list. Maximum 2 MB and 20,000 rows.</p>
+        </div>
+      </div>
+
+      <details class="format-help">
+        <summary>What columns does the CSV need?</summary>
+        <div class="format-grid">
+          <div>
+            <strong>Returns or equity</strong>
+            <code>date,return</code> or <code>date,equity</code>
+            <p>Optional: <code>benchmark</code>, <code>benchmark_return</code>, and daily <code>turnover</code>.</p>
+          </div>
+          <div>
+            <strong>Trade list</strong>
+            <code>date,symbol,side,qty,price</code>
+            <p>Optional: <code>fees</code>. A trade list needs starting capital for a meaningful scale.</p>
+          </div>
+        </div>
+      </details>
+
+      <form id="check-form" class="form-grid">
+        <label>
+          Asset type
+          <select id="asset-type" name="asset_type">
+            <option value="stocks">Shares</option>
+            <option value="etf">ETFs</option>
+            <option value="smallcap">Small-cap shares</option>
+            <option value="crypto">Crypto</option>
+            <option value="forex">Foreign exchange</option>
+            <option value="futures">Futures</option>
+            <option value="options">Options</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+        <label>
+          File type
+          <select id="input-kind" name="input_kind">
+            <option value="auto">Detect automatically</option>
+            <option value="returns">Daily returns</option>
+            <option value="equity">Equity curve</option>
+            <option value="trades">Trade list</option>
+          </select>
+        </label>
+        <label>
+          Variants tried
+          <input id="variants" type="number" min="1" max="100000" inputmode="numeric" placeholder="Example: 3">
+        </label>
+        <label>
+          Are costs included?
+          <select id="costs-included">
+            <option value="">Not sure</option>
+            <option value="true">Yes</option>
+            <option value="false">No</option>
+          </select>
+        </label>
+        <label>
+          Starting capital (for trades)
+          <input id="starting-capital" type="number" min="1" step="any" inputmode="decimal" placeholder="Example: 25000">
+        </label>
+        <div class="form-actions">
+          <button class="primary-button" type="submit">Check honesty</button>
+          <span id="loading" class="loading" hidden>Checking…</span>
+        </div>
+      </form>
+
+      <div class="samples" aria-label="Sample files">
+        <p class="eyebrow">No file handy?</p>
+        <div class="sample-row">
+          <button data-sample="honest_realistic.csv">Honest realistic</button>
+          <button data-sample="overfit_lucky.csv">Overfit / lucky</button>
+          <button data-sample="ignored_costs.csv">Ignored costs</button>
+          <button data-sample="too_smooth_martingale.csv">Too smooth</button>
+          <button data-sample="dirty_data.csv">Dirty data</button>
+        </div>
+      </div>
+      <div id="error-box" class="error-box" hidden></div>
+    </section>
+
+    <section id="results" class="results" hidden aria-live="polite">
+      <div class="score-panel panel">
+        <div class="score-ring-wrap">
+          <div id="score-ring" class="score-ring"><span id="score-value">–</span></div>
+          <div>
+            <p class="eyebrow">Honesty score</p>
+            <h2 id="verdict">–</h2>
+            <p id="score-explanation" class="muted"></p>
+          </div>
+        </div>
+        <div class="estimate-box">
+          <span>Rough realistic annual return range</span>
+          <strong id="realistic-range">–</strong>
+          <small>This is a plausibility range, not a forecast or promise.</small>
+        </div>
+      </div>
+
+      <div class="metric-grid" aria-label="Main numbers">
+        <article class="metric-card"><span>Reported annual return</span><strong id="metric-cagr">–</strong></article>
+        <article class="metric-card"><span>After-cost annual return</span><strong id="metric-net">–</strong></article>
+        <article class="metric-card"><span>Sharpe ratio</span><strong id="metric-sharpe">–</strong></article>
+        <article class="metric-card"><span>Worst fall</span><strong id="metric-mdd">–</strong></article>
+        <article class="metric-card"><span>Market annual return</span><strong id="metric-bench">–</strong></article>
+        <article class="metric-card"><span>Information ratio</span><strong id="metric-ir">–</strong></article>
+      </div>
+
+      <section class="panel chart-panel" aria-labelledby="chart-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Before and after costs</p>
+            <h2 id="chart-title">Growth of 1.00</h2>
+          </div>
+          <div class="legend">
+            <span><i class="line reported"></i>reported</span>
+            <span><i class="line after"></i>after costs</span>
+            <span><i class="line bench"></i>market</span>
+          </div>
+        </div>
+        <div id="chart" class="chart" role="img" aria-label="Equity curve chart"></div>
+        <div class="axis-labels"><span id="chart-start"></span><span id="chart-end"></span></div>
+      </section>
+
+      <section aria-labelledby="checks-title">
+        <div class="section-heading checks-heading">
+          <div>
+            <p class="eyebrow">Why this score?</p>
+            <h2 id="checks-title">The seven checks</h2>
+          </div>
+        </div>
+        <div id="check-cards" class="check-grid"></div>
+      </section>
+
+      <section id="warnings-panel" class="panel warnings-panel" hidden>
+        <h2>Assumptions and warnings</h2>
+        <ul id="warnings-list"></ul>
+      </section>
+
+      <section class="disclaimer panel">
+        <h2>Important</h2>
+        <p id="disclaimer-text"></p>
+        <p>
+          “Looks real” only means no obvious red flag was found. It is not proof.
+          “Likely fake” is a warning sign, not a legal accusation.
+        </p>
+      </section>
+    </section>
+
+    <section id="how-it-works" class="panel explainer">
+      <p class="eyebrow">How it works</p>
+      <h2>Seven fixed checks, one transparent score</h2>
+      <div class="explainer-grid">
+        <div><strong>Market comparison</strong><span>Is the result impossibly far ahead of simply holding the market?</span></div>
+        <div><strong>Luck correction</strong><span>Could it be the lucky winner after many versions were tried?</span></div>
+        <div><strong>Costs</strong><span>Does the return survive spread, slippage, fees, and turnover?</span></div>
+        <div><strong>Sample size</strong><span>Is there enough history, across more than one kind of market?</span></div>
+        <div><strong>Too good to be true</strong><span>Is the curve unnaturally smooth or shaped like hidden tail risk?</span></div>
+        <div><strong>Data hygiene</strong><span>Are dates, gaps, repeated values, and huge jumps plausible?</span></div>
+        <div><strong>Look-ahead hints</strong><span>Do trade fills look impossible or same-close perfect?</span></div>
+      </div>
+      <p class="small-note">
+        The score is evidence checking software, not investment advice. It never says what anyone should trade.
+      </p>
+    </section>
+  </main>
+</body>
+</html>

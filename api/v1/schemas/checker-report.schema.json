@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://riyu-d1.github.io/quant-research/api/v1/schemas/checker-report.schema.json",
+  "title": "Backtest honesty checker report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "disclaimer",
+    "input_summary",
+    "score",
+    "metrics",
+    "costs",
+    "realistic_return_estimate",
+    "checks",
+    "equity_curve",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {"type": "string", "const": "checker-report-v1"},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "disclaimer": {"type": "string", "minLength": 80},
+    "input_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "filename",
+        "kind",
+        "rows",
+        "return_days",
+        "start",
+        "end",
+        "asset_type",
+        "starting_capital",
+        "variants_tried",
+        "variants_assumed",
+        "costs_included",
+        "benchmark_source",
+        "benchmark_overlap_days"
+      ],
+      "properties": {
+        "filename": {"type": "string"},
+        "kind": {"type": "string", "enum": ["returns", "equity", "trades"]},
+        "rows": {"type": "integer", "minimum": 0},
+        "return_days": {"type": "integer", "minimum": 0},
+        "start": {"type": ["string", "null"], "format": "date"},
+        "end": {"type": ["string", "null"], "format": "date"},
+        "asset_type": {"type": "string"},
+        "starting_capital": {"type": ["number", "null"]},
+        "variants_tried": {"type": ["integer", "null"], "minimum": 1},
+        "variants_assumed": {"type": "boolean"},
+        "costs_included": {"type": ["boolean", "null"]},
+        "benchmark_source": {"type": ["string", "null"]},
+        "benchmark_overlap_days": {"type": "integer", "minimum": 0}
+      }
+    },
+    "score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "verdict", "scale", "weights", "credits", "capped_by", "explanation"],
+      "properties": {
+        "value": {"type": "integer", "minimum": 0, "maximum": 100},
+        "verdict": {"type": "string", "enum": ["looks real", "suspicious", "likely fake"]},
+        "scale": {"type": "string", "const": "0-100"},
+        "weights": {"$ref": "#/definitions/checkWeights"},
+        "credits": {"$ref": "#/definitions/checkWeights"},
+        "capped_by": {"type": "array", "items": {"type": "string"}},
+        "explanation": {"type": "string"}
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["as_reported", "after_costs", "benchmark", "information_ratio", "tracking_error", "turnover_annual"],
+      "properties": {
+        "as_reported": {"$ref": "#/definitions/metricSet"},
+        "after_costs": {"$ref": "#/definitions/metricSet"},
+        "benchmark": {"$ref": "#/definitions/metricSet"},
+        "information_ratio": {"type": ["number", "null"]},
+        "tracking_error": {"type": ["number", "null"]},
+        "turnover_annual": {"type": ["number", "null"]}
+      }
+    },
+    "costs": {
+      "type": "object",
+      "required": [
+        "asset_type",
+        "half_spread_bps",
+        "slippage_bps",
+        "sell_fee_bps",
+        "roundtrip_bps",
+        "turnover_annual",
+        "costs_were_said_included",
+        "cost_independent_check",
+        "cost_drag_annual",
+        "cost_drag_total"
+      ],
+      "properties": {
+        "asset_type": {"type": "string"},
+        "half_spread_bps": {"type": "number"},
+        "slippage_bps": {"type": "number"},
+        "sell_fee_bps": {"type": "number"},
+        "roundtrip_bps": {"type": "number"},
+        "turnover_annual": {"type": ["number", "null"]},
+        "costs_were_said_included": {"type": ["boolean", "null"]},
+        "cost_independent_check": {"type": "boolean"},
+        "cost_drag_annual": {"type": "number"},
+        "cost_drag_total": {"type": "number"}
+      }
+    },
+    "realistic_return_estimate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["low", "high", "method", "note"],
+      "properties": {
+        "low": {"type": "number"},
+        "high": {"type": "number"},
+        "method": {"type": "string"},
+        "note": {"type": "string"}
+      }
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "status", "number", "unit", "weight", "reason", "details"],
+        "properties": {
+          "id": {"type": "string", "enum": ["market", "luck", "costs", "sample_size", "too_good", "data_hygiene", "lookahead"]},
+          "title": {"type": "string"},
+          "status": {"type": "string", "enum": ["pass", "warn", "fail"]},
+          "number": {"type": ["number", "null"]},
+          "unit": {"type": "string"},
+          "weight": {"type": "number"},
+          "reason": {"type": "string"},
+          "details": {"type": "object"}
+        }
+      }
+    },
+    "equity_curve": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["downsampled", "points"],
+      "properties": {
+        "downsampled": {"type": "boolean"},
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["date", "reported", "after_costs", "benchmark"],
+            "properties": {
+              "date": {"type": "string", "format": "date"},
+              "reported": {"type": ["number", "null"]},
+              "after_costs": {"type": ["number", "null"]},
+              "benchmark": {"type": ["number", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "definitions": {
+    "metricSet": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["cagr", "sharpe", "volatility", "max_drawdown", "total_return", "days", "start", "end"],
+      "properties": {
+        "cagr": {"type": "number"},
+        "sharpe": {"type": "number"},
+        "volatility": {"type": "number"},
+        "max_drawdown": {"type": "number"},
+        "total_return": {"type": "number"},
+        "days": {"type": "integer", "minimum": 0},
+        "start": {"type": ["string", "null"], "format": "date"},
+        "end": {"type": ["string", "null"], "format": "date"}
+      }
+    },
+    "checkWeights": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["market", "luck", "costs", "sample_size", "too_good", "data_hygiene", "lookahead"],
+      "properties": {
+        "market": {"type": "number"},
+        "luck": {"type": "number"},
+        "costs": {"type": "number"},
+        "sample_size": {"type": "number"},
+        "too_good": {"type": "number"},
+        "data_hygiene": {"type": "number"},
+        "lookahead": {"type": "number"}
+      }
+    }
+  }
+}
