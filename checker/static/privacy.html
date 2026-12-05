@@ -85,8 +85,8 @@
 
     <section class="panel" aria-labelledby="proof-title">
       <h2 id="proof-title">Where the proof lives</h2>
-      <p>The privacy notes in <a href="https://github.com/Riyu-D1/quant-research/blob/product/backtest-checker/docs/CHECKER.md#privacy-proof-points">docs/CHECKER.md</a> link the claims to the implementation and tests. In particular, the test suite checks that upload processing performs no file write, that only the benchmark module has network access, that the filename field is absent, and that unexpected responses do not echo a unique uploaded marker.</p>
-      <p>Relevant source files are <code>checker/app.py</code>, <code>checker/ingest.py</code>, <code>checker/benchmark.py</code>, and <code>tests/test_checker.py</code>.</p>
+      <p>The test suite checks that upload processing performs no file write, that only the benchmark module has network access, that the filename field is absent, and that unexpected responses do not echo a unique uploaded marker.</p>
+      <p>The relevant implementation and test files are <code>checker/app.py</code>, <code>checker/ingest.py</code>, <code>checker/benchmark.py</code>, and <code>tests/test_checker.py</code>.</p>
     </section>
 
     <section class="disclaimer panel">
@@ -98,7 +98,6 @@
   <footer class="site-footer">
     <div class="container footer-grid">
       <span>Version <span data-app-version>–</span></span>
-      <a href="https://github.com/Riyu-D1/quant-research">Open source</a>
       <a href="/methodology">Methodology</a>
       <a href="/privacy">Privacy</a>
       <strong>Not financial advice</strong>

@@ -514,6 +514,10 @@ def test_methodology_and_privacy_pages_are_generated_and_current():
 def test_accessibility_and_print_features_are_present_in_static_assets():
     index = (REPO / "checker" / "static" / "index.html").read_text()
     css = (REPO / "checker" / "static" / "styles.css").read_text()
+    for name in ("index.html", "methodology.html", "privacy.html"):
+        html = (REPO / "checker" / "static" / name).read_text()
+        assert "github.com" not in html.lower()
+        assert "open source" not in html.lower()
     assert "skip-link" in index
     assert 'role="alert"' in index
     assert "aria-live" in index
