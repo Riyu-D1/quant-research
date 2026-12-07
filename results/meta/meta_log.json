@@ -34,5 +34,41 @@
   },
   "brake": false,
   "update": true
+ },
+ "2026-12-07": {
+  "applied": {
+   "SPY": 0.5625,
+   "QV50p": 0.0625,
+   "B50p": 0.0625,
+   "XA_DM": 0.0625,
+   "MIX_QVXA": 0.0625,
+   "STR_LT": 0.0625,
+   "ML": 0.0625,
+   "CASH": 0.0625
+  },
+  "learner": {
+   "SPY": 0.5625,
+   "QV50p": 0.0625,
+   "B50p": 0.0625,
+   "XA_DM": 0.0625,
+   "MIX_QVXA": 0.0625,
+   "STR_LT": 0.0625,
+   "ML": 0.0625,
+   "CASH": 0.0625
+  },
+  "families": {
+   "base": 0.5,
+   "curve": 0.166667,
+   "credit": 0.166667,
+   "vix": 0.166667
+  },
+  "family_gain": {
+   "base": 0.0,
+   "curve": 0.0,
+   "credit": 0.0,
+   "vix": 0.0
+  },
+  "brake": false,
+  "update": true
  }
 }
