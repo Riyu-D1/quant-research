@@ -23,3 +23,4 @@ session,sym,side,qty,notional,client_order_id,status
 2026-12-08,ABNB,sell,2.810772346,517.69,qr-20261208-ABNB-sell,submitted
 2026-12-08,EBAY,sell,4.078577855,446.69,qr-20261208-EBAY-sell,submitted
 2026-12-08,LYB,buy,9.548707381,509.71,qr-20261208-LYB-buy,submitted
+2026-12-09,ABNB,buy,2.738641258,508.73,qr-20261209-ABNB-buy,submitted
