@@ -216,9 +216,22 @@ def test_liquidity_cost_map():
                         "ILL": [5e3, 5e3]}, index=days)
     cm = mc.liquidity_cost_map(_long(cl, "close"), _long(vol, "volume"),
                                flat_bps=10.0)
-    assert cm[(days[0], "MEGA")] == pytest.approx((1.0 + 10.0) / 1e4)
-    assert cm[(days[0], "MID")] == pytest.approx((5.0 + 10.0) / 1e4)
-    assert cm[(days[0], "ILL")] == pytest.approx((20.0 + 10.0) / 1e4)
+    assert cm[(days[0], "MEGA")] == pytest.approx((20.0 + 10.0) / 1e4)
+    assert cm[(days[1], "MEGA")] == pytest.approx((1.0 + 10.0) / 1e4)
+    assert cm[(days[1], "MID")] == pytest.approx((5.0 + 10.0) / 1e4)
+    assert cm[(days[1], "ILL")] == pytest.approx((20.0 + 10.0) / 1e4)
+
+
+def test_liquidity_cost_map_uses_prior_not_same_day_volume():
+    """A same-day volume spike must not retroactively make that day's fill
+    cheap; the cost bucket comes only from what was known the day before."""
+    days = pd.bdate_range("2024-01-02", periods=3)
+    cl = pd.DataFrame({"A": [100.0, 100.0, 100.0]}, index=days)
+    vol = pd.DataFrame({"A": [1e3, 2e7, 2e7]}, index=days)
+    cm = mc.liquidity_cost_map(_long(cl, "close"), _long(vol, "volume"),
+                               flat_bps=10.0)
+    assert cm[(days[1], "A")] == pytest.approx((20.0 + 10.0) / 1e4)
+    assert cm[(days[2], "A")] == pytest.approx((1.0 + 10.0) / 1e4)
 
 
 def test_per_name_cost_dict():
