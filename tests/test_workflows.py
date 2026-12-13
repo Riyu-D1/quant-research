@@ -125,3 +125,16 @@ def test_paper_tick_dispatch_uses_paper_slots_and_is_serialized():
         assert "github.event_name == 'schedule'" in cond
         assert "github.event_name == 'workflow_dispatch'" in cond
         assert "client_payload" not in cond
+
+
+def test_phase20_workflow_is_dispatch_only_and_uploads_report():
+    wf = yaml.safe_load((WF / "phase20.yml").read_text())
+    on = wf.get("on", wf.get(True))
+    assert set(on) == {"workflow_dispatch"}
+    assert "schedule" not in on and "push" not in on and "pull_request" not in on
+    steps = wf["jobs"]["experiment"]["steps"]
+    artifact = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact"))
+    assert "results/phase20/report.md" in artifact["with"]["path"]
+    assert "phase20_funding_carry.py all" in " ".join(str(s.get("run", "")) for s in steps)
+    text = (WF / "phase20.yml").read_text().lower()
+    assert "alpaca" not in text and "notion" not in text and "secret" not in text

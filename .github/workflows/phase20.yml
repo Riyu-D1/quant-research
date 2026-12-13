@@ -1,0 +1,65 @@
+name: phase20-funding-carry
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: phase20-funding-carry
+  cancel-in-progress: false
+
+jobs:
+  experiment:
+    name: funding-carry download, validation, stress and report
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - name: Install dependencies
+        run: >-
+          uv sync --frozen --no-dev --no-install-package torch
+          --no-install-package xgboost --no-install-package mlflow
+          --no-install-package optuna --no-install-package cvxpy
+
+      - name: Run experiment
+        run: uv run --no-sync python scripts/phase20_funding_carry.py all
+
+      - name: Upload report artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase20-funding-carry-report-${{ github.run_id }}
+          path: |
+            results/phase20/scores.json
+            results/phase20/report.md
+            docs/PHASE20_FUNDING_CARRY.md
+            data/phase20/manifest.json
+            results/holdout_log.jsonl
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Commit results to the running branch
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/phase20 results/holdout_log.jsonl docs/PHASE20_FUNDING_CARRY.md
+          if git commit -qm "phase20 funding carry — run ${{ github.run_id }}"; then
+            pushed=0
+            for i in 1 2 3; do
+              if git push -q origin "HEAD:${{ github.ref_name }}"; then
+                pushed=1
+                break
+              fi
+              git pull -q --rebase origin "${{ github.ref_name }}" || break
+            done
+            test "$pushed" = 1
+          fi

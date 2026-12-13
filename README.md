@@ -1,3 +1,5 @@
+S&P 500 programme: answered, no edge (see audit)
+
 # quant-research
 
 Quant research + paper-trading system. Goal: a strategy that beats the public

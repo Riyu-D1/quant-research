@@ -77,8 +77,8 @@ For lookback `L` in the exactly three predeclared values `{3, 7, 14}`:
 1. compute each eligible pair's mean funding per day over the trailing `L`
    end-labelled days — a sum of that day's variable 1h/4h/8h settlements,
    never a mean per settlement;
-2. subtract the same day's cross-sectional median mean funding to form the
-   score;
+2. subtract the same day's cross-sectional median mean funding across the
+   eligible universe to form the score;
 3. rank descending and consider at most the top `k=5`;
 4. enter only when the score is positive and expected one-day funding (the
    uncentered trailing mean) exceeds **2 x round-trip cost**;
@@ -146,8 +146,10 @@ Two cost components are modelled separately:
 
 Cash interest, borrow income, margin interest, funding latency, and exchange
 liquidation penalties outside the stress test are all set to zero/none because
-no consistent free history is available. These are limitations, not edge
-sources.
+no consistent free history is available. Funding cash flow is applied to the
+start-of-day notional implied by the daily book; intraday mark-price movement
+in the notional funding base is not reconstructed. These are limitations, not
+edge sources.
 
 ## Delisting and archive-end treatment
 
@@ -160,15 +162,19 @@ of the reason delisted names remain visible in the report.
 
 ## Walk-forward and hold-out
 
-- Development years: 2021, 2022, 2023 and 2024.
+- Development years: 2021, 2022, 2023 and 2024. The dev walk-forward book is
+  continuous across those year boundaries even though the lookback used for
+  new decisions changes by year.
 - 2021 uses `L=7` because no prior development year exists.
 - Each later development year uses the lookback with the highest net Sharpe
   over prior development years only. Ties are broken by lower annual turnover,
-  then by the longer lookback.
+  then by the longer lookback. Candidate calibration windows start in cash at
+  the first dev year.
 - The hold-out starts 2025-01-01 and ends at the latest published funding data.
-  Its lookback is selected using 2021-2024 only. It is scored once.
-- The dev and holdout JSON files are once-only: the runner refuses to score a
-  stage whose output already exists.
+  Its lookback is selected using 2021-2024 only. It is scored once, starting
+  in cash at the hold-out boundary.
+- The combined scores JSON is once-only: the runner refuses to score the
+  experiment when `results/phase20/scores.json` already exists.
 
 Stress tests are sensitivity checks, not new strategy trials:
 
@@ -178,10 +184,11 @@ Stress tests are sensitivity checks, not new strategy trials:
    latest non-flat base-cost holdout book. The report states the estimated
    liquidation threshold under a fixed 5% maintenance-margin approximation,
    whether the 3x isolated short is liquidated, the isolated margin at risk,
-   and the same-price hedged P&L/friction separately. The mark-to-market gain
-   on the long spot leg is not hidden: a simultaneous equal spot move offsets
-   the directional perp loss, so the meaningful risk is forced liquidation,
-   margin segregation and friction, not ordinary directional exposure.
+   forced-close friction, and an operational-loss total (margin at risk plus
+   forced-close friction). The mark-to-market gain on the long spot leg is
+   not hidden: a simultaneous equal spot move offsets the directional perp
+   loss, so the meaningful risk is forced liquidation, margin segregation and
+   friction, not ordinary directional exposure.
 
 ## Trials
 
@@ -200,7 +207,8 @@ Kill the experiment if **any** of these is true:
    two of the four dev years;
 2. dev net Sharpe excluding 2021 < 0.5;
 3. funding captured < 1.5 x costs paid at base costs or at 2x costs;
-4. |beta| > 0.2 against BTC or against the equal-weight alt index;
+4. |beta| > 0.2 against BTC or against the equal-weight alt index (a beta
+   that cannot be computed is treated as a failure of the check, not a pass);
 5. hold-out net Sharpe <= 0. If 0 < hold-out net Sharpe < 0.3, that is not an
    automatic kill but must be flagged as weak.
 
@@ -213,14 +221,19 @@ covariance/variance slope of daily net returns. The alt index is the
 equal-weight mean spot return of eligible non-BTC pairs on days with at least
 five such pairs.
 
-The report must include, for every dev year and for the hold-out: net Sharpe,
-funding captured / costs paid, beta vs BTC and vs the alt index, worst month,
-annual turnover, concentration of absolute pair-level P&L in the top one,
-three and five names, and the stress outputs. The final verdict is PASS only
-if no kill rule fires; otherwise KILL with the rule(s) named.
+Daily Sharpe ratios annualise with 365 periods because the crypto market is
+open every calendar day; the repo's equity 252-day convention is not used for
+that statistic. The report must include, for every dev year and for the
+hold-out: net Sharpe, funding captured / costs paid, beta vs BTC and vs the
+alt index, worst month, annual turnover, concentration of absolute pair-level
+P&L in the top one, three and five names, and the stress outputs. The final
+verdict is PASS only if no kill rule fires; otherwise KILL with the rule(s)
+named.
 
 ## Results
 
 Not computed yet. This section is intentionally blank in the declaration
-commit. The manual GitHub Actions workflow fills the report and verdict as an
-artifact; committing those results is a later, separately reviewable step.
+commit. The manual GitHub Actions workflow fills the report and verdict,
+uploads them as an artifact, appends the scored windows to
+`results/holdout_log.jsonl`, and commits those output files to the branch it
+was dispatched on.

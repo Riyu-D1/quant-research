@@ -6,7 +6,7 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-from quant_research import live as LV  # noqa: E402
+from quant_research import live as LV
 
 
 def fake_pages(*_args, **_kwargs):
