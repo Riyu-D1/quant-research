@@ -1,0 +1,56 @@
+prior_trials: 1911
+spec_tag: phase20_funding_carry.yaml
+
+data:
+  start: "2020-01-01"
+  end: null
+  base_url: "https://data.binance.vision"
+  s3_url: "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
+  workers: 8
+  request_timeout: 60
+  retries: 3
+
+universe:
+  quote: USDT
+  min_adv30_usd: 5.0e+7
+  adv_days: 30
+  multiplier_prefixes: ["1000000", "10000", "1000"]
+
+strategy:
+  lookbacks: [3, 7, 14]
+  k: 5
+  leverage: 3.0
+  rebalance_band: 0.0
+  cash_return: 0.0
+  entry_cost_multiplier: 2.0
+  selection:
+    default_lookback: 7
+    metric: sharpe
+    ties: [lower_turnover, longer_lookback]
+
+costs:
+  perp_taker_bps: 5.0
+  spot_taker_bps: 10.0
+  slippage:
+    top_adv_usd: 1.0e+8
+    mid_adv_usd: 5.0e+7
+    top_bps: 2.0
+    mid_bps: 5.0
+    low_bps: 10.0
+  stress_multiplier: 2.0
+
+windows:
+  dev_years: [2021, 2022, 2023, 2024]
+  holdout_start: "2025-01-01"
+
+stress:
+  move: 0.50
+  maintenance_margin_rate: 0.05
+
+kill:
+  dev_sharpe: 0.5
+  max_negative_dev_years: 1
+  funding_to_costs: 1.5
+  beta_cap: 0.2
+  holdout_sharpe: 0.0
+  holdout_flag_sharpe: 0.3

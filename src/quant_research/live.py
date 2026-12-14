@@ -84,9 +84,13 @@ def _bar_pages(key: str, secret: str, symbols: list[str], start: str,
 def alpaca_bars(key: str, secret: str, symbols: list[str],
                 start: pd.Timestamp, end: pd.Timestamp,
                 timeframe: str = "1Day", feed: str = "iex",
-                pause: float = 0.35, batch: int = 100) -> pd.DataFrame:
+                pause: float = 0.35, batch: int = 100,
+                now: pd.Timestamp | None = None) -> pd.DataFrame:
     """Daily closes for `symbols` between start/end -> (symbol, date) frame.
-    Missing rows -> NaN."""
+    Missing rows -> NaN. Daily-bar timestamps are normalised to their
+    US/Eastern trading date (Alpaca stamps them in UTC, e.g. 05:00Z in
+    winter). When `end` is today's date, today's bar is dropped until the
+    16:00 ET regular close: before then it is still being built."""
     frames = []
     for bars in _bar_pages(key, secret, symbols, start.strftime("%Y-%m-%d"),
                            end.strftime("%Y-%m-%d"), timeframe, feed, pause,
@@ -98,9 +102,21 @@ def alpaca_bars(key: str, secret: str, symbols: list[str],
     if not frames:
         return pd.DataFrame(columns=["close"])
     df = pd.concat(frames, ignore_index=True)
-    df["date"] = pd.to_datetime(df["date"]).dt.tz_localize(None)
+    df["date"] = pd.to_datetime(df["date"], utc=True).dt.tz_convert(
+        "America/New_York").dt.tz_localize(None).dt.normalize()
     wide = df.pivot(index="date", columns="symbol", values="close") \
              .sort_index()
+    n = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    if n.tzinfo is None:
+        n = n.tz_localize("UTC")
+    n_et = n.tz_convert("America/New_York")
+    today = n_et.normalize().tz_localize(None)
+    regular_close = n_et.normalize() + pd.Timedelta(hours=16)
+    end_day = pd.Timestamp(end)
+    if end_day.tzinfo is not None:
+        end_day = end_day.tz_convert("America/New_York").tz_localize(None)
+    if end_day.normalize() >= today and n_et < regular_close:
+        wide = wide[wide.index < today]
     # Alpaca uses dots in class shares (BRK.B); canon uses dashes (BRK-B)
     wide.columns = [str(c).replace(".", "-") for c in wide.columns]
     return wide

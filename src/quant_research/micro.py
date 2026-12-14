@@ -163,16 +163,24 @@ def liquidity_cost_map(closes_long: pd.DataFrame,
                        volumes_long: pd.DataFrame,
                        flat_bps: float = 10.0) -> dict:
     """(datetime, instrument) -> per-side fractional cost = half-spread +
-    flat_bps, bucketed by that day's dollar volume.
+    flat_bps, bucketed by the PRIOR trading day's dollar volume. Same-day
+    volume is not known when a close-fill decision is made, so using it
+    leaks liquidity information into the fill.
 
     closes_long/volumes_long: (datetime, instrument)-indexed frames with a
-    'close'/'volume' column (load_bars output). Missing volume -> tightest
-    bucket (names with no reported volume print as liquid on most feeds —
-    documented approximation, still conservative via the flat bps)."""
-    dv = (closes_long["close"] * volumes_long["volume"]).dropna()
+    'close'/'volume' column (load_bars output). A traded row with no prior
+    dollar-volume observation (the first row in the dump, or a return after
+    a gap) pays the widest bucket rather than being treated as liquid. A
+    row whose own volume is missing is still omitted (names with no
+    reported volume print as liquid on most feeds — documented
+    approximation, still conservative via the flat bps)."""
+    dv = closes_long["close"] * volumes_long["volume"]
+    cur = dv.unstack().sort_index()
+    prior = cur.shift(1).stack()
     cost = {}
-    for (d, s), v in dv.items():
-        cost[(d, s)] = (half_spread_bps(float(v)) + flat_bps) / 1e4
+    for key in cur.stack().index:
+        v = float(prior.get(key, 0.0))
+        cost[key] = (half_spread_bps(v) + flat_bps) / 1e4
     return cost
 
 
