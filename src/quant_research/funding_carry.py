@@ -524,7 +524,9 @@ def carry_targets(panels: Panels, lookback: int, spec: dict, multiplier: float =
     base_df = pd.DataFrame(base, index=mean.index, columns=mean.columns)
     median = mean.where(base_df).median(axis=1)
     score = mean.sub(median, axis=0)
-    allowed = base & (score.to_numpy() > 0.0) & (mean.to_numpy() > threshold.to_numpy())
+    allowed = base & (score.to_numpy() > 0.0)
+    if bool(spec["strategy"].get("absolute_threshold", True)):
+        allowed &= mean.to_numpy() > threshold.to_numpy()
     days64 = mean.index.to_numpy(dtype="datetime64[ns]")
     last = pd.to_datetime(panels.last_valid.reindex(mean.columns), errors="coerce")
     lv = last.to_numpy(dtype="datetime64[ns]")

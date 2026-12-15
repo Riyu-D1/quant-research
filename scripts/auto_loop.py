@@ -53,6 +53,12 @@ PHASE20_VARIANTS = {
         "lookback": 7,
         "entry_cost_multiplier": 1.0,
     },
+    "phase20_cross_sectional_l7": {
+        "hypothesis": "Continuously holding the highest-ranked hedged funding-carry pairs captures a persistent cross-sectional funding spread after costs",
+        "lookback": 7,
+        "entry_cost_multiplier": 1.0,
+        "absolute_threshold": False,
+    },
 }
 
 TRIAL_CONFIGS = {
@@ -306,13 +312,16 @@ def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> 
     eval_start = "2021-01-01"
     tid = ledger.preregister(spec_override["hypothesis"], {
         "trial": name, "base_spec": "phase20_funding_carry.yaml", "lookback": spec_override["lookback"],
-        "entry_cost_multiplier": spec_override["entry_cost_multiplier"], "cost_model": "unchanged perp 5bps/spot 10bps + tiered slippage",
+        "entry_cost_multiplier": spec_override["entry_cost_multiplier"],
+        "absolute_threshold": spec_override.get("absolute_threshold", True),
+        "cost_model": "unchanged perp 5bps/spot 10bps + tiered slippage",
     }, data_start, data_end)
     try:
         daily = pd.read_parquet(REPO / "data" / "phase20" / "daily.parquet")
         funding = pd.read_parquet(REPO / "data" / "phase20" / "funding.parquet")
         spec = copy.deepcopy(yaml.safe_load((REPO / "configs" / "experiments" / "phase20_funding_carry.yaml").read_text()))
         spec["strategy"]["entry_cost_multiplier"] = float(spec_override["entry_cost_multiplier"])
+        spec["strategy"]["absolute_threshold"] = bool(spec_override.get("absolute_threshold", True))
         panels = FC.build_panels(daily, funding, spec)
         L = int(spec_override["lookback"])
         targets = FC.carry_targets(panels, L, spec, multiplier=1.0)[0]
