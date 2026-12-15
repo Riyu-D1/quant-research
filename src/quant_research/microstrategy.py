@@ -29,6 +29,7 @@ class MicroConfig:
     refit_every_days: int = 365
     embargo_days: int = 2
     top_bottom: int = 5
+    rebalance_days: int = 1
     min_adv30_usd: float = 5.0e7
     train_min_adv30_usd: float = 2.0e7
     cost_multiplier: float = 1.0
@@ -230,6 +231,82 @@ def evaluate_predictions(pred: pd.DataFrame, cfg: MicroConfig, *, cost_multiplie
     }
 
 
+def evaluate_predictions_holding(pred: pd.DataFrame, cfg: MicroConfig, *, cost_multiplier: float = 1.0) -> dict:
+    """Evaluate signed targets with positions allowed to drift between rebalances.
+
+    A rebalance at day D uses information available at that open and is charged
+    for the full delta from the drifted book. No hedge resizing cost is charged
+    on non-rebalance days. Symbols missing on a day are frozen at zero forward
+    return until the next rebalance; this is a documented approximation for
+    rare sudden delistings inside a short holding interval.
+    """
+    q = int(cfg.top_bottom)
+    dates = pd.DatetimeIndex(sorted(pd.to_datetime(pred["date"].unique())))
+    if len(dates) == 0:
+        raise RuntimeError("no prediction rows")
+    rebalance_every = max(1, int(cfg.rebalance_days))
+    rows, contrib_parts = [], []
+    cur_w = pd.Series(dtype=float)
+    last_adv = {}
+    first = dates[0]
+    for day in dates:
+        g = pred[pred["date"] == day].dropna(subset=["prediction", "adv30", "fwd_funding"]).copy()
+        g = g[g["adv30"] >= float(cfg.min_adv30_usd)]
+        target = cur_w.copy()
+        if (pd.Timestamp(day) - first).days % rebalance_every == 0 and len(g) >= 2 * q:
+            ranked = g.sort_values("prediction")
+            shorts = ranked.head(q).copy()
+            longs = ranked.tail(q).copy()
+            shorts["weight"] = -0.5 / q
+            longs["weight"] = 0.5 / q
+            target = pd.concat([shorts, longs]).set_index("perp")["weight"]
+        all_idx = target.index.union(cur_w.index)
+        desired = target.reindex(all_idx).fillna(0.0)
+        before = cur_w.reindex(all_idx).fillna(0.0)
+        bysym = g.set_index("perp")
+        for sym, val in bysym["adv30"].items():
+            last_adv[sym] = float(val)
+        adv = pd.Series({sym: last_adv.get(sym, float(cfg.min_adv30_usd)) for sym in all_idx})
+        delta = desired - before
+        turnover_vec = delta.abs()
+        costs = float((turnover_vec * tiered_perp_cost(adv, cost_multiplier)).sum())
+        fwd = bysym["fwd_ret"].reindex(all_idx).fillna(0.0)
+        ffun = bysym["fwd_funding"].reindex(all_idx).fillna(0.0)
+        w = desired
+        price_pl = float((w * fwd).sum())
+        funding_pl = float((-w * ffun).sum())
+        gross = price_pl + funding_pl
+        net = gross - costs
+        rows.append({"date": pd.Timestamp(day), "gross": gross, "net": net, "costs": costs,
+                     "turnover": float(turnover_vec.sum()), "price_pl": price_pl, "funding_pl": funding_pl})
+        contrib_parts.append((w * (fwd - ffun)).rename(pd.Timestamp(day)))
+        # Drift signed notionals relative to equity after the day's price move.
+        # Funding and costs affect cash equity but not contract quantity; using
+        # gross in the denominator is a first-order approximation.
+        denom = 1.0 + gross
+        cur_w = (w * (1.0 + fwd) / denom) if denom > 0 else w
+        cur_w = cur_w[cur_w.abs() > 1e-12]
+    daily = pd.DataFrame(rows).set_index("date")
+    contrib = pd.DataFrame(contrib_parts).fillna(0.0)
+    btc = pred[pred["perp"] == "BTCUSDT"].set_index("date")["fwd_ret"].reindex(daily.index)
+    ret = daily["net"]
+    eq = (1.0 + ret).cumprod()
+    positive = contrib.sum().clip(lower=0.0)
+    pos_sum = float(positive.sum())
+    yearly = {str(y): sharpe365(g) for y, g in ret.groupby(ret.index.year)}
+    best_year = max(yearly, key=yearly.get) if yearly else None
+    ex = ret[ret.index.year != int(best_year)] if best_year else ret
+    return {
+        "daily": daily, "contrib": contrib, "net_sharpe": sharpe365(ret),
+        "gross_sharpe": sharpe365(daily["gross"]), "sharpe_ex_best_year": sharpe365(ex),
+        "best_year": best_year, "yearly_sharpe": yearly, "mdd": float((eq / eq.cummax() - 1.0).min()),
+        "turnover_ann": float(daily["turnover"].mean() * PERIODS_PER_YEAR),
+        "costs": float(daily["costs"].sum()), "funding": float(daily["funding_pl"].sum()),
+        "beta_btc": beta(ret, btc), "top_symbol_pnl_share": float(positive.max() / pos_sum) if pos_sum > 0 else float("nan"),
+        "n_days": len(ret), "start": str(ret.index.min().date()), "end": str(ret.index.max().date()),
+    }
+
+
 def run_micro_factor_trial(daily: pd.DataFrame, cfg: MicroConfig, factor: str, direction: int) -> dict:
     """Causal fixed-factor long/short trial on the same dates, universe and costs as the ML trials."""
     frame = build_feature_frame(daily)
@@ -239,8 +316,9 @@ def run_micro_factor_trial(daily: pd.DataFrame, cfg: MicroConfig, factor: str, d
     if pred.empty:
         raise RuntimeError("no fixed-factor prediction rows")
     pred["prediction"] = float(direction) * pred[factor].astype(float)
-    base = evaluate_predictions(pred, cfg, cost_multiplier=1.0)
-    stress = evaluate_predictions(pred, cfg, cost_multiplier=2.0)
+    evaluator = evaluate_predictions_holding if int(cfg.rebalance_days) > 1 else evaluate_predictions
+    base = evaluator(pred, cfg, cost_multiplier=1.0)
+    stress = evaluator(pred, cfg, cost_multiplier=2.0)
     kills = []
     if base["net_sharpe"] < 0.7:
         kills.append("net Sharpe < 0.7 on walk-forward")

@@ -71,6 +71,15 @@ MICRO_FACTOR_TRIALS = {
     "micro_ret30_momentum": ("ret_30", 1, "Crypto thirty-day momentum persists cross-sectionally after liquidity and cost filters"),
 }
 
+MICRO_HOLDING_TRIALS = {
+    "micro_taker_momentum_7d": ("taker_z30", 1, {"rebalance_days": 7},
+        "Weekly rebalancing lets positive gross crypto taker-flow momentum survive lower turnover costs"),
+    "micro_ret30_momentum_7d": ("ret_30", 1, {"rebalance_days": 7},
+        "Weekly rebalancing lets positive gross crypto thirty-day momentum survive lower turnover costs"),
+    "micro_ret30_momentum_7d_q10": ("ret_30", 1, {"rebalance_days": 7, "top_bottom": 10},
+        "A wider weekly crypto momentum basket reduces concentration and turnover while retaining gross momentum"),
+}
+
 FX_TRIALS = {
     "fx_carry": "Publication-lagged FX carry top-vs-bottom basket survives 3bps execution costs",
     "fx_carry_trend": "Publication-lagged FX carry filtered by six-month momentum survives 3bps execution costs",
@@ -205,13 +214,17 @@ def run_fx_candidate(name: str, hypothesis: str, ledger: TrialLedger) -> dict:
 
 
 def run_micro_factor_candidate(name: str, spec_tuple: tuple, ledger: TrialLedger) -> dict:
-    factor, direction, hypothesis = spec_tuple
+    if len(spec_tuple) == 3:
+        factor, direction, hypothesis = spec_tuple
+        overrides = {}
+    else:
+        factor, direction, overrides, hypothesis = spec_tuple
     spec = load_spec()
-    cfg = MicroConfig(hypothesis=hypothesis, feature_set=(factor,))
+    cfg = MicroConfig(hypothesis=hypothesis, feature_set=(factor,), **overrides)
     tid = ledger.preregister(hypothesis, {
         "trial": name, "model": "fixed causal cross-sectional factor", "factor": factor, "direction": direction,
         "top_bottom": cfg.top_bottom, "min_adv30_usd": cfg.min_adv30_usd,
-        "cost_model": "perp 5bps taker + tiered slippage",
+        "cost_model": "perp 5bps taker + tiered slippage", "rebalance_days": cfg.rebalance_days,
     }, "2020-01-01", cfg.test_end)
     try:
         daily = load_micro_daily(spec, "2020-01-01", cfg.test_end)
@@ -363,7 +376,7 @@ def update_doc(ledger: TrialLedger) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("command", choices=["run-trial", "run-next", "update-doc"])
-    p.add_argument("--trial", choices=sorted([*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *MICRO_FACTOR_TRIALS]))
+    p.add_argument("--trial", choices=sorted([*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *MICRO_FACTOR_TRIALS, *MICRO_HOLDING_TRIALS]))
     args = p.parse_args()
     ledger = TrialLedger(LEDGER_PATH, AUTO_LOOP_BASE_TRIALS)
     if args.command == "update-doc":
@@ -379,7 +392,7 @@ def main() -> None:
         elif args.trial in FX_TRIALS:
             run_fx_candidate(args.trial, FX_TRIALS[args.trial], ledger)
         else:
-            run_micro_factor_candidate(args.trial, MICRO_FACTOR_TRIALS[args.trial], ledger)
+            run_micro_factor_candidate(args.trial, {**MICRO_FACTOR_TRIALS, **MICRO_HOLDING_TRIALS}[args.trial], ledger)
         update_doc(ledger)
         return
     existing = set()
@@ -390,7 +403,7 @@ def main() -> None:
                 existing.add(params["trial"])
         except json.JSONDecodeError:
             pass
-    todo = [name for name in [*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *MICRO_FACTOR_TRIALS] if name not in existing]
+    todo = [name for name in [*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *MICRO_FACTOR_TRIALS, *MICRO_HOLDING_TRIALS] if name not in existing]
     if not todo:
         log("no predeclared untested microstructure trials remain")
         update_doc(ledger)
@@ -404,7 +417,7 @@ def main() -> None:
     elif name in FX_TRIALS:
         run_fx_candidate(name, FX_TRIALS[name], ledger)
     else:
-        run_micro_factor_candidate(name, MICRO_FACTOR_TRIALS[name], ledger)
+        run_micro_factor_candidate(name, {**MICRO_FACTOR_TRIALS, **MICRO_HOLDING_TRIALS}[name], ledger)
     update_doc(ledger)
 
 

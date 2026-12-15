@@ -12,6 +12,7 @@ from quant_research.microstrategy import (
     MicroConfig,
     build_feature_frame,
     evaluate_predictions,
+    evaluate_predictions_holding,
     walk_forward_splits,
 )
 
@@ -79,3 +80,19 @@ def test_evaluate_predictions_costs_beta_and_concentration():
     assert np.isfinite(out["beta_btc"]) or np.isnan(out["beta_btc"])
     stress = evaluate_predictions(pred, cfg, cost_multiplier=2.0)
     assert stress["costs"] == pytest.approx(2 * out["costs"])
+
+
+def test_holding_evaluation_does_not_charge_between_rebalances():
+    days = pd.date_range("2024-01-01", periods=8, freq="D")
+    syms = [f"S{i}USDT" for i in range(12)] + ["BTCUSDT"]
+    rows = []
+    for d in days:
+        for i, sym in enumerate(syms):
+            rows.append({"date": d, "perp": sym, "prediction": float(i), "fwd_ret": 0.001 * (i - 5),
+                         "fwd_funding": 0.0001, "adv30": 1e8})
+    cfg = MicroConfig("x", ("ret_1",), top_bottom=2, rebalance_days=3, min_adv30_usd=1e7)
+    out = evaluate_predictions_holding(pd.DataFrame(rows), cfg)
+    assert out["daily"]["costs"].iloc[0] > 0
+    assert out["daily"]["costs"].iloc[1] == 0
+    assert out["daily"]["turnover"].iloc[1] == 0
+    assert out["daily"]["costs"].iloc[3] > 0
