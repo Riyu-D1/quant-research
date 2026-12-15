@@ -506,7 +506,7 @@ def update_doc(ledger: TrialLedger) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("command", choices=["run-trial", "run-next", "update-doc"])
-    p.add_argument("--trial", choices=sorted([*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *MICRO_FACTOR_TRIALS, *MICRO_HOLDING_TRIALS]))
+    p.add_argument("--trial", choices=sorted([*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *PHASE20_VARIANTS, *MICRO_FACTOR_TRIALS, *MICRO_HOLDING_TRIALS]))
     args = p.parse_args()
     ledger = TrialLedger(LEDGER_PATH, AUTO_LOOP_BASE_TRIALS)
     if args.command == "update-doc":
