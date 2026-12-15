@@ -24,6 +24,7 @@ import pandas as pd
 import requests
 
 from quant_research import leaderboard as LB
+from quant_research.holdout_guard import assert_frame_before_holdout, clamp_research_end
 
 CASH = "CASH"
 PERIODS_PER_YEAR = 365.0
@@ -320,6 +321,7 @@ def download_dataset(spec: dict, data_dir: Path, start: str | None = None, end: 
         raise RuntimeError("no funding archives found")
     requested_end = pd.Timestamp(end) if end else month_end(latest_funding)
     data_end = min(requested_end, month_end(latest_funding))
+    data_end = clamp_research_end(data_end)
     data_start = pd.Timestamp(start or d["start"])
     if data_end < data_start:
         raise RuntimeError(f"empty download range {data_start.date()}..{data_end.date()}")
@@ -390,10 +392,15 @@ def contiguous_calendar(frames: list[pd.DataFrame]) -> pd.DatetimeIndex:
     return pd.date_range(lo, hi, freq="D")
 
 
-def build_panels(daily: pd.DataFrame, funding_events: pd.DataFrame, spec: dict) -> Panels:
+def build_panels(daily: pd.DataFrame, funding_events: pd.DataFrame, spec: dict,
+                 *, final_holdout: bool = False) -> Panels:
     u = spec["universe"]
     daily = daily.copy()
     daily["date"] = pd.to_datetime(daily["date"])
+    assert_frame_before_holdout(daily, "phase20 daily panels", date_col="date",
+                                final_holdout=final_holdout)
+    assert_frame_before_holdout(funding_events, "phase20 funding events", date_col="time",
+                                final_holdout=final_holdout)
     frames = {f: _wide(daily, f) for f in ("perp_open", "spot_open", "perp_quote_volume", "spot_quote_volume")}
     days = contiguous_calendar(list(frames.values()))
     frames = {k: v.reindex(days) for k, v in frames.items()}

@@ -1,0 +1,1 @@
+event,trial_id,timestamp,hypothesis,params_json,data_start,data_end,final_holdout,status,net_sharpe,gross_sharpe,max_drawdown,turnover,costs,beta,top_symbol_pnl_share,trial_count,error,results_json
