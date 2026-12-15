@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import math
+import time
 from pathlib import Path
 
 import numpy as np
@@ -30,8 +31,17 @@ def fred_series(series_id: str, cache_dir: Path) -> pd.Series:
         assert_frame_before_holdout(out.to_frame("rate"), f"FRED {series_id} cache")
         return out
     url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
-    r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
-    r.raise_for_status()
+    r = None
+    for attempt in range(4):
+        try:
+            r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+            r.raise_for_status()
+            break
+        except requests.RequestException:
+            if attempt == 3:
+                raise
+            time.sleep(1.0 + attempt)
+    assert r is not None
     df = pd.read_csv(io.StringIO(r.text))
     df.columns = ["date", "rate"]
     df["date"] = pd.to_datetime(df["date"])
