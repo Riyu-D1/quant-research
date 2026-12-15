@@ -1,0 +1,77 @@
+{
+ "passed": false,
+ "kill_rules": [
+  "net Sharpe < 0.7 on walk-forward",
+  "Sharpe < 0.5 excluding the single best year",
+  "edge disappears at 2x costs"
+ ],
+ "config": {
+  "hypothesis": "Crypto daily order-flow/microstructure features predict next-day cross-sectional returns with LightGBM",
+  "feature_set": [
+   "ret_1",
+   "ret_3",
+   "ret_7",
+   "ret_30",
+   "vol_20",
+   "taker_ratio",
+   "taker_z30",
+   "volume_z30",
+   "count_z30",
+   "adv_log"
+  ],
+  "horizon_days": 1,
+  "train_start": "2020-01-01",
+  "test_start": "2023-01-01",
+  "test_end": "2026-05-31",
+  "min_train_days": 365,
+  "refit_every_days": 365,
+  "embargo_days": 2,
+  "top_bottom": 5,
+  "min_adv30_usd": 50000000.0,
+  "train_min_adv30_usd": 20000000.0,
+  "cost_multiplier": 1.0,
+  "lgbm_params": null
+ },
+ "base": {
+  "net_sharpe": -0.6598908674520607,
+  "gross_sharpe": 0.015652591652181812,
+  "sharpe_ex_best_year": -1.0317219950800927,
+  "best_year": "2026",
+  "yearly_sharpe": {
+   "2023": -0.3683186203129012,
+   "2024": -1.9345063689860473,
+   "2025": -0.8559133152220643,
+   "2026": 2.857096403180436
+  },
+  "mdd": -0.9768517795110981,
+  "turnover_ann": 505.44415318737316,
+  "costs": 1.4056583540612844,
+  "funding": -0.35836551499999997,
+  "beta_btc": -0.03935689510754322,
+  "top_symbol_pnl_share": 0.03012991473087808,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ },
+ "stress_2x": {
+  "net_sharpe": -1.3354676410767943,
+  "gross_sharpe": 0.015652591652181812,
+  "sharpe_ex_best_year": -1.690460337297066,
+  "best_year": "2026",
+  "yearly_sharpe": {
+   "2023": -1.4500668305606284,
+   "2024": -2.686977501068891,
+   "2025": -1.3211566226038176,
+   "2026": 1.989300894184164
+  },
+  "mdd": -0.9895726962491441,
+  "turnover_ann": 505.44415318737316,
+  "costs": 2.8113167081225687,
+  "funding": -0.35836551499999997,
+  "beta_btc": -0.03915195473398706,
+  "top_symbol_pnl_share": 0.03012991473087808,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ }
+}
