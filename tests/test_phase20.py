@@ -424,3 +424,23 @@ def test_monthly_rebalance_freezes_membership_but_removes_invalid_pair():
     assert set(targets[idx[1]]) == {"A", "B"}
     assert "A" not in targets[idx[2]]
     assert set(targets[idx[3]]) == {"B", "D"}
+
+
+def test_cost_amortization_lowers_daily_entry_threshold():
+    idx = pd.date_range("2024-01-01", periods=2, freq="D")
+    cols = ["A"]
+    funding = pd.DataFrame(0.0004, index=idx, columns=cols)
+    zero = pd.DataFrame(0.0, index=idx, columns=cols)
+    adv = pd.DataFrame(1e8, index=idx, columns=cols)
+    eligible = pd.DataFrame(True, index=idx, columns=cols)
+    last_valid = pd.Series(pd.Timestamp("2024-12-31"), index=cols)
+    p = FC.Panels(funding=funding, spot_ret=zero, perp_ret=zero,
+                  spot_adv=adv, perp_adv=adv, eligible=eligible, last_valid=last_valid)
+    spec = copy.deepcopy(SPEC)
+    spec["strategy"].update({"k": 1, "entry_cost_multiplier": 1.0,
+                             "absolute_threshold": True, "positive_score_required": False})
+    strict, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    spec["strategy"]["cost_amortization_days"] = 30.0
+    amortized, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    assert strict[idx[0]] == {}
+    assert set(amortized[idx[0]]) == {"A"}

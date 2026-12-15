@@ -89,6 +89,16 @@ PHASE20_VARIANTS = {
         "rebalance_days": 30,
         "rebalance_band": 0.02,
     },
+    "phase20_amortized_l30_monthly": {
+        "hypothesis": "Amortizing round-trip cost over the monthly holding period selects economically positive funding-carry trades without continuous churn",
+        "lookback": 30,
+        "entry_cost_multiplier": 1.0,
+        "absolute_threshold": True,
+        "positive_score_required": False,
+        "rebalance_days": 30,
+        "rebalance_band": 0.02,
+        "cost_amortization_days": 30,
+    },
 }
 
 TRIAL_CONFIGS = {
@@ -349,6 +359,7 @@ def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> 
         "positive_score_required": spec_override.get("positive_score_required", True),
         "exit_rank": spec_override.get("exit_rank", 0),
         "rebalance_days": spec_override.get("rebalance_days", 1),
+        "cost_amortization_days": spec_override.get("cost_amortization_days", 1),
         "cost_model": "unchanged perp 5bps/spot 10bps + tiered slippage",
     }, data_start, data_end)
     try:
@@ -361,6 +372,7 @@ def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> 
         spec["strategy"]["positive_score_required"] = bool(spec_override.get("positive_score_required", True))
         spec["strategy"]["exit_rank"] = int(spec_override.get("exit_rank", 0))
         spec["strategy"]["rebalance_days"] = int(spec_override.get("rebalance_days", 1))
+        spec["strategy"]["cost_amortization_days"] = float(spec_override.get("cost_amortization_days", 1))
         panels = FC.build_panels(daily, funding, spec)
         L = int(spec_override["lookback"])
         targets = FC.carry_targets(panels, L, spec, multiplier=1.0)[0]

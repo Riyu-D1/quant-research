@@ -518,7 +518,8 @@ def carry_targets(panels: Panels, lookback: int, spec: dict, multiplier: float =
     k = int(spec["strategy"]["k"])
     mean = trailing_mean_funding(panels.funding, lookback)
     combined = combined_costs(panels, spec, multiplier)
-    threshold = 2.0 * float(spec["strategy"]["entry_cost_multiplier"]) * combined
+    amortize = float(spec["strategy"].get("cost_amortization_days", 1.0))
+    threshold = 2.0 * float(spec["strategy"]["entry_cost_multiplier"]) * combined / amortize
     base = (panels.eligible.reindex_like(mean).fillna(False).to_numpy(bool)
             & mean.notna().to_numpy() & combined.notna().to_numpy())
     base_df = pd.DataFrame(base, index=mean.index, columns=mean.columns)
