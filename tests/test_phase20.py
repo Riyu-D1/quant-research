@@ -1,4 +1,6 @@
+import copy
 import io
+import itertools
 import json
 import sys
 import zipfile
@@ -137,6 +139,56 @@ def test_panels_use_completed_prior_day_volume_and_include_delisted_history():
     assert p.perp_adv.loc[days[30], "XUSDT"] == pytest.approx(1.0e8)
     assert p.perp_adv.loc[days[31], "XUSDT"] < 1.0e8
     assert p.last_valid["XUSDT"] == days[30]
+
+
+def test_one_day_spot_archive_gap_does_not_lock_out_liquidity_for_30_days():
+    days = pd.date_range("2020-01-01", periods=50, freq="D")
+    rows = []
+    for d in days:
+        row = {
+            "date": d, "perp": "XUSDT", "spot_symbol": "XUSDT", "perp_open": 100.0,
+            "spot_open": 100.0, "perp_quote_volume": 1.0e8, "spot_quote_volume": 8.0e7,
+        }
+        if d != pd.Timestamp("2020-02-10"):
+            rows.append(row)
+        else:
+            row.pop("spot_open")
+            row["spot_quote_volume"] = float("nan")
+            rows.append(row)
+    funding = pd.DataFrame([
+        {"time": d + pd.Timedelta(hours=h), "rate": 0.001, "interval_hours": 8, "perp": "XUSDT"}
+        for d in days for h in (0, 8, 16)
+    ])
+    p = FC.build_panels(pd.DataFrame(rows), funding, SPEC)
+    assert not bool(p.eligible.loc[pd.Timestamp("2020-02-10"), "XUSDT"])
+    assert not bool(p.eligible.loc[pd.Timestamp("2020-02-11"), "XUSDT"])
+    assert bool(p.eligible.loc[pd.Timestamp("2020-02-12"), "XUSDT"])
+
+
+def test_positions_open_on_real_shaped_data_after_isolated_spot_gap():
+    days = pd.date_range("2020-01-01", periods=50, freq="D")
+    rows, funding_rows = [], []
+    for sym, rate in (("XUSDT", 0.003), ("YUSDT", 0.0)):
+        for d in days:
+            missing_spot = sym == "XUSDT" and d == pd.Timestamp("2020-02-10")
+            rows.append({
+                "date": d, "perp": sym, "spot_symbol": sym, "perp_open": 100.0,
+                "spot_open": float("nan") if missing_spot else 100.0,
+                "perp_quote_volume": 1.0e8,
+                "spot_quote_volume": float("nan") if missing_spot else 8.0e7,
+            })
+            for h in (0, 8, 16):
+                funding_rows.append({"time": d + pd.Timedelta(hours=h), "rate": rate,
+                                     "interval_hours": 8, "perp": sym})
+    p = FC.build_panels(pd.DataFrame(rows), pd.DataFrame(funding_rows), SPEC)
+    targets, mean, score = FC.carry_targets(p, 3, SPEC, 1.0)
+    day = pd.Timestamp("2020-02-12")
+    assert "XUSDT" in targets[day]
+    assert mean.loc[day, "XUSDT"] > 0.008
+    assert score.loc[day, "XUSDT"] > 0.0
+    ev = FC.evaluate_targets(p, targets, SPEC, day, day + pd.Timedelta(days=3), 1.0)
+    assert ev["weights"].loc[day, "XUSDT"] == pytest.approx(0.2)
+    assert ev["funding"].iloc[1] > 0.0
 
 
 def test_targets_enter_only_above_two_roundtrips_and_positive_score():
@@ -317,3 +369,86 @@ def test_score_median_uses_only_the_point_in_time_eligible_universe():
     first_day, first_tg = next((d, tg) for d, tg in targets.items() if tg)
     assert set(first_tg) == {"A1USDT"}
     assert score.loc[first_day, "A2USDT"] < 0.0
+
+
+def test_exit_rank_hysteresis_reduces_target_switching():
+    idx = pd.date_range("2024-01-01", periods=4, freq="D")
+    cols = ["A", "B", "C", "D", "E", "F", "G"]
+    funding = pd.DataFrame(0.001, index=idx, columns=cols)
+    # A/B are persistent leaders. C sits near the boundary while D/E rotate
+    # through the last top-three slot, so a plain top-three book churns while
+    # a top-three/exit-at-six book keeps the near-boundary incumbent.
+    funding["A"] = 0.010; funding["B"] = 0.009; funding["C"] = 0.0065
+    funding["D"] = [0.007, 0.002, 0.007, 0.002]
+    funding["E"] = [0.002, 0.007, 0.002, 0.007]
+    funding["F"] = 0.006
+    spot_ret = pd.DataFrame(0.0, index=idx, columns=cols)
+    perp_ret = pd.DataFrame(0.0, index=idx, columns=cols)
+    adv = pd.DataFrame(1e8, index=idx, columns=cols)
+    eligible = pd.DataFrame(True, index=idx, columns=cols)
+    last_valid = pd.Series(pd.Timestamp("2024-12-31"), index=cols)
+    p = FC.Panels(funding=funding, spot_ret=spot_ret, perp_ret=perp_ret,
+                  spot_adv=adv, perp_adv=adv, eligible=eligible, last_valid=last_valid)
+    spec = copy.deepcopy(SPEC)
+    spec["strategy"]["k"] = 3
+    spec["strategy"]["absolute_threshold"] = False
+    spec["strategy"]["positive_score_required"] = False
+    plain, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    spec["strategy"]["exit_rank"] = 6
+    sticky, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    def switches(targets):
+        return sum(len(set(targets[a]) ^ set(targets[b])) for a, b in itertools.pairwise(idx))
+    assert switches(sticky) < switches(plain)
+    assert set(sticky[idx[-1]]) == {"A", "B", "D"}
+
+
+def test_monthly_rebalance_freezes_membership_but_removes_invalid_pair():
+    idx = pd.date_range("2024-01-01", periods=5, freq="D")
+    cols = ["A", "B", "C", "D"]
+    funding = pd.DataFrame(0.001, index=idx, columns=cols)
+    funding["A"] = 0.010; funding["B"] = 0.009
+    funding["C"] = [0.008, 0.001, 0.001, 0.001, 0.001]
+    funding["D"] = [0.001, 0.008, 0.008, 0.008, 0.008]
+    zero = pd.DataFrame(0.0, index=idx, columns=cols)
+    adv = pd.DataFrame(1e8, index=idx, columns=cols)
+    eligible = pd.DataFrame(True, index=idx, columns=cols)
+    eligible.loc[idx[2]:, "A"] = False
+    last_valid = pd.Series(pd.Timestamp("2024-12-31"), index=cols)
+    p = FC.Panels(funding=funding, spot_ret=zero, perp_ret=zero,
+                  spot_adv=adv, perp_adv=adv, eligible=eligible, last_valid=last_valid)
+    spec = copy.deepcopy(SPEC)
+    spec["strategy"].update({"k": 2, "absolute_threshold": False,
+                             "positive_score_required": False, "rebalance_days": 3})
+    targets, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    assert set(targets[idx[0]]) == {"A", "B"}
+    assert set(targets[idx[1]]) == {"A", "B"}
+    assert "A" not in targets[idx[2]]
+    assert set(targets[idx[3]]) == {"B", "D"}
+
+
+def test_cost_amortization_lowers_daily_entry_threshold():
+    idx = pd.date_range("2024-01-01", periods=2, freq="D")
+    cols = ["A"]
+    funding = pd.DataFrame(0.0004, index=idx, columns=cols)
+    zero = pd.DataFrame(0.0, index=idx, columns=cols)
+    adv = pd.DataFrame(1e8, index=idx, columns=cols)
+    eligible = pd.DataFrame(True, index=idx, columns=cols)
+    last_valid = pd.Series(pd.Timestamp("2024-12-31"), index=cols)
+    p = FC.Panels(funding=funding, spot_ret=zero, perp_ret=zero,
+                  spot_adv=adv, perp_adv=adv, eligible=eligible, last_valid=last_valid)
+    spec = copy.deepcopy(SPEC)
+    spec["strategy"].update({"k": 1, "entry_cost_multiplier": 1.0,
+                             "absolute_threshold": True, "positive_score_required": False})
+    strict, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    spec["strategy"]["cost_amortization_days"] = 30.0
+    amortized, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    assert strict[idx[0]] == {}
+    assert set(amortized[idx[0]]) == {"A"}
+
+
+def test_parse_daily_kline_zip_schema():
+    row = "1767225600000,100.0,101.0,99.0,100.5,12.0,1767311999999,1200.0,5,0,0,0\n"
+    parsed = FC.parse_daily_kline_zip(zip_bytes(row, "BTCUSDT-1d-2026-01.csv"))
+    assert list(parsed.index) == [pd.Timestamp("2026-01-01")]
+    assert parsed.iloc[0]["open"] == pytest.approx(100.0)
+    assert parsed.iloc[0]["quote_volume"] == pytest.approx(1200.0)

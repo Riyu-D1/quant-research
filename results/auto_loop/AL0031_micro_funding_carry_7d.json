@@ -1,0 +1,71 @@
+{
+ "passed": false,
+ "kill_rules": [
+  "net Sharpe < 0.7 on walk-forward",
+  "Sharpe < 0.5 excluding the single best year",
+  "edge disappears at 2x costs"
+ ],
+ "config": {
+  "hypothesis": "Shorting high-funding perps and long low-funding perps captures weekly cross-sectional funding carry after one-leg costs",
+  "feature_set": [
+   "funding_7"
+  ],
+  "horizon_days": 1,
+  "train_start": "2020-01-01",
+  "test_start": "2023-01-01",
+  "test_end": "2026-05-31",
+  "min_train_days": 365,
+  "refit_every_days": 365,
+  "embargo_days": 2,
+  "top_bottom": 5,
+  "rebalance_days": 7,
+  "min_adv30_usd": 50000000.0,
+  "train_min_adv30_usd": 20000000.0,
+  "cost_multiplier": 1.0,
+  "lgbm_params": null,
+  "factor": "funding_7",
+  "direction": -1
+ },
+ "base": {
+  "net_sharpe": -0.16199696720835646,
+  "gross_sharpe": -0.058624562996431394,
+  "sharpe_ex_best_year": -0.7345953401939734,
+  "best_year": "2025",
+  "yearly_sharpe": {
+   "2023": 0.8262448163997717,
+   "2024": -1.7873637796272315,
+   "2025": 0.8562111433515208,
+   "2026": -0.37497455736380836
+  },
+  "mdd": -0.861527927969027,
+  "turnover_ann": 64.70544742836427,
+  "costs": 0.18726576800190656,
+  "funding": 2.1843425067254456,
+  "beta_btc": -0.13038846030443685,
+  "top_symbol_pnl_share": 0.06314417535778664,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ },
+ "stress_2x": {
+  "net_sharpe": -0.2653208405343264,
+  "gross_sharpe": -0.058624562996431394,
+  "sharpe_ex_best_year": -0.850965211462168,
+  "best_year": "2025",
+  "yearly_sharpe": {
+   "2023": 0.656621434039376,
+   "2024": -1.8820588770165383,
+   "2025": 0.7725601603411639,
+   "2026": -0.4843732129806793
+  },
+  "mdd": -0.8755931503284657,
+  "turnover_ann": 64.70544742836427,
+  "costs": 0.3745315360038131,
+  "funding": 2.1843425067254456,
+  "beta_btc": -0.13047739048436485,
+  "top_symbol_pnl_share": 0.06314417535778664,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ }
+}

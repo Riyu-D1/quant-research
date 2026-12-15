@@ -1,0 +1,71 @@
+{
+ "passed": false,
+ "kill_rules": [
+  "net Sharpe < 0.7 on walk-forward",
+  "Sharpe < 0.5 excluding the single best year",
+  "edge disappears at 2x costs"
+ ],
+ "config": {
+  "hypothesis": "Weekly rebalancing lets positive gross crypto taker-flow momentum survive lower turnover costs",
+  "feature_set": [
+   "taker_z30"
+  ],
+  "horizon_days": 1,
+  "train_start": "2020-01-01",
+  "test_start": "2023-01-01",
+  "test_end": "2026-05-31",
+  "min_train_days": 365,
+  "refit_every_days": 365,
+  "embargo_days": 2,
+  "top_bottom": 5,
+  "rebalance_days": 7,
+  "min_adv30_usd": 50000000.0,
+  "train_min_adv30_usd": 20000000.0,
+  "cost_multiplier": 1.0,
+  "lgbm_params": null,
+  "factor": "taker_z30",
+  "direction": 1
+ },
+ "base": {
+  "net_sharpe": -0.13297861782693868,
+  "gross_sharpe": 0.08603428044044054,
+  "sharpe_ex_best_year": -1.108466179370932,
+  "best_year": "2025",
+  "yearly_sharpe": {
+   "2023": -1.167290830014674,
+   "2024": -1.191305258411772,
+   "2025": 1.525273723545893,
+   "2026": -0.69425853415761
+  },
+  "mdd": -0.7403951166109106,
+  "turnover_ann": 98.44790495454464,
+  "costs": 0.2791033302575928,
+  "funding": 0.16880485332255454,
+  "beta_btc": 0.004649015762297641,
+  "top_symbol_pnl_share": 0.0768226434400796,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ },
+ "stress_2x": {
+  "net_sharpe": -0.351370358945063,
+  "gross_sharpe": 0.08603428044044054,
+  "sharpe_ex_best_year": -1.3570641462123962,
+  "best_year": "2025",
+  "yearly_sharpe": {
+   "2023": -1.4006200053742226,
+   "2024": -1.4436536564775164,
+   "2025": 1.3487631436848069,
+   "2026": -0.9911784030570309
+  },
+  "mdd": -0.7774643868740486,
+  "turnover_ann": 98.44790495454464,
+  "costs": 0.5582066605151856,
+  "funding": 0.16880485332255454,
+  "beta_btc": 0.004423271710382891,
+  "top_symbol_pnl_share": 0.0768226434400796,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ }
+}

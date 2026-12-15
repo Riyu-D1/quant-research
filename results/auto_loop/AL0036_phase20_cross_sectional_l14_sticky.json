@@ -1,0 +1,21 @@
+{
+ "net_sharpe": 1.0452410591636274,
+ "gross_sharpe": 7.181204259976381,
+ "sharpe_ex_best_year": -2.035716545019665,
+ "mdd": -0.1626488860995715,
+ "turnover_ann": 58.297025779360354,
+ "costs": 0.6481816967652804,
+ "beta_btc": 0.0024599710373461882,
+ "top_symbol_pnl_share": 0.042855461334109654,
+ "n_days": 1977,
+ "start": "2021-01-01",
+ "end": "2026-05-31",
+ "time_in_market": 0.992412746585736,
+ "funding": 0.7900087275000001,
+ "stress_2x_net_sharpe": -3.2275647004161017,
+ "kill_rules": [
+  "Sharpe < 0.5 excluding the single best year",
+  "edge disappears at 2x costs"
+ ],
+ "passed": false
+}

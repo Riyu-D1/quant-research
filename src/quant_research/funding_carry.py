@@ -24,6 +24,7 @@ import pandas as pd
 import requests
 
 from quant_research import leaderboard as LB
+from quant_research.holdout_guard import FINAL_HOLDOUT_START, assert_frame_before_holdout, clamp_research_end
 
 CASH = "CASH"
 PERIODS_PER_YEAR = 365.0
@@ -204,6 +205,25 @@ def parse_kline_zip(content: bytes) -> pd.DataFrame:
     return out.loc[complete, ["open", "high", "low", "close", "volume", "quote_volume", "bars"]]
 
 
+def parse_daily_kline_zip(content: bytes) -> pd.DataFrame:
+    """Parse a monthly 1d kline archive into the same columns as the 1h parser."""
+    raw = zip_csv_bytes(content)
+    df = pd.read_csv(io.BytesIO(raw), header=None, names=KLINE_COLUMNS, dtype=str)
+    df["open_time"] = pd.to_numeric(df["open_time"], errors="coerce")
+    df = df.dropna(subset=["open_time"])
+    for c in ("open", "high", "low", "close", "volume", "quote_volume"):
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    df = df.dropna(subset=["open", "high", "low", "close", "quote_volume"])
+    if df.empty:
+        return pd.DataFrame(columns=["open", "high", "low", "close", "volume", "quote_volume", "bars"])
+    df["day"] = epoch_to_utc_naive(df["open_time"])
+    df = df[df["day"] == df["day"].dt.floor("D")]
+    out = df.set_index("day")[["open", "high", "low", "close", "volume", "quote_volume"]].sort_index()
+    out = out.groupby(level=0).first()
+    out["bars"] = 1
+    return out
+
+
 def _header_indices(first: list[str], ncols: int) -> tuple[int, int, int | None]:
     norm = [str(x).strip().lower().replace("_", "") for x in first]
     def find(candidates: list[str], default: int | None) -> int | None:
@@ -264,8 +284,8 @@ def fetch_bytes(url: str, timeout: int, retries: int) -> bytes | None:
     raise RuntimeError(f"download failed after {retries} tries: {url}")
 
 
-def kline_url(market: str, symbol: str, month: str, base: str) -> str:
-    return f"{base}/data/{market}/monthly/klines/{symbol}/1h/{symbol}-1h-{month}.zip"
+def kline_url(market: str, symbol: str, month: str, base: str, interval: str = "1h") -> str:
+    return f"{base}/data/{market}/monthly/klines/{symbol}/{interval}/{symbol}-{interval}-{month}.zip"
 
 
 def funding_url(symbol: str, month: str, base: str) -> str:
@@ -320,6 +340,7 @@ def download_dataset(spec: dict, data_dir: Path, start: str | None = None, end: 
         raise RuntimeError("no funding archives found")
     requested_end = pd.Timestamp(end) if end else month_end(latest_funding)
     data_end = min(requested_end, month_end(latest_funding))
+    data_end = clamp_research_end(data_end)
     data_start = pd.Timestamp(start or d["start"])
     if data_end < data_start:
         raise RuntimeError(f"empty download range {data_start.date()}..{data_end.date()}")
@@ -330,8 +351,50 @@ def download_dataset(spec: dict, data_dir: Path, start: str | None = None, end: 
         if months:
             plans.append((m, months))
     daily_parts, funding_parts, errors = [], [], {}
+    pair_cache = data_dir / "pairs"
+    pair_cache.mkdir(parents=True, exist_ok=True)
+
+    def cache_paths(perp: str) -> tuple[Path, Path, Path]:
+        return (pair_cache / f"{perp}-daily.pkl", pair_cache / f"{perp}-funding.pkl",
+                pair_cache / f"{perp}-meta.json")
+
+    def read_cache(perp: str, months: list[str]) -> dict | None:
+        dp, fp, mp = cache_paths(perp)
+        if not (dp.exists() and fp.exists() and mp.exists()):
+            return None
+        try:
+            meta = json.loads(mp.read_text())
+            if meta.get("months") != months:
+                return None
+            return {"perp": perp, "daily": pd.read_pickle(dp), "funding": pd.read_pickle(fp),
+                    "errors": meta.get("errors", [])}
+        except (OSError, ValueError, KeyError, json.JSONDecodeError, EOFError):
+            return None
+
+    def write_cache(part: dict, months: list[str]) -> None:
+        perp = part["perp"]
+        dp, fp, mp = cache_paths(perp)
+        if len(part["daily"]):
+            part["daily"].to_pickle(dp)
+        else:
+            pd.DataFrame().to_pickle(dp)
+        if len(part["funding"]):
+            part["funding"].to_pickle(fp)
+        else:
+            pd.DataFrame().to_pickle(fp)
+        mp.write_text(json.dumps({"months": months, "errors": part["errors"]}, default=str))
+
+    def one_plan(item: tuple[dict, list[str]]) -> dict:
+        m, months = item
+        cached = read_cache(m["perp"], months)
+        if cached is not None:
+            return cached
+        part = download_pair(m, months, spec)
+        write_cache(part, months)
+        return part
+
     with ThreadPoolExecutor(max_workers=int(d["workers"])) as ex:
-        futs = {ex.submit(download_pair, m, months, spec): m["perp"] for m, months in plans}
+        futs = {ex.submit(one_plan, item): item[0]["perp"] for item in plans}
         for n, fut in enumerate(as_completed(futs), 1):
             sym = futs[fut]
             try:
@@ -352,7 +415,8 @@ def download_dataset(spec: dict, data_dir: Path, start: str | None = None, end: 
     daily = pd.concat(daily_parts, ignore_index=True).drop_duplicates(["perp", "date"], keep="last")
     funding = pd.concat(funding_parts, ignore_index=True).drop_duplicates(["perp", "time"], keep="last")
     daily = daily[pd.to_datetime(daily["date"]) <= data_end].copy()
-    funding = funding[pd.to_datetime(funding["time"]) <= data_end].copy()
+    funding_cutoff = min(data_end + pd.Timedelta(days=1), FINAL_HOLDOUT_START)
+    funding = funding[pd.to_datetime(funding["time"]) < funding_cutoff].copy()
     data_dir.mkdir(parents=True, exist_ok=True)
     daily.to_parquet(data_dir / "daily.parquet", index=False)
     funding.to_parquet(data_dir / "funding.parquet", index=False)
@@ -390,26 +454,43 @@ def contiguous_calendar(frames: list[pd.DataFrame]) -> pd.DatetimeIndex:
     return pd.date_range(lo, hi, freq="D")
 
 
-def build_panels(daily: pd.DataFrame, funding_events: pd.DataFrame, spec: dict) -> Panels:
+def build_panels(daily: pd.DataFrame, funding_events: pd.DataFrame, spec: dict,
+                 *, final_holdout: bool = False) -> Panels:
     u = spec["universe"]
     daily = daily.copy()
     daily["date"] = pd.to_datetime(daily["date"])
+    assert_frame_before_holdout(daily, "phase20 daily panels", date_col="date",
+                                final_holdout=final_holdout)
+    assert_frame_before_holdout(funding_events, "phase20 funding events", date_col="time",
+                                final_holdout=final_holdout)
     frames = {f: _wide(daily, f) for f in ("perp_open", "spot_open", "perp_quote_volume", "spot_quote_volume")}
     days = contiguous_calendar(list(frames.values()))
     frames = {k: v.reindex(days) for k, v in frames.items()}
     spot_ret = frames["spot_open"] / frames["spot_open"].shift(1) - 1.0
     perp_ret = frames["perp_open"] / frames["perp_open"].shift(1) - 1.0
-    perp_vol_end = frames["perp_quote_volume"].shift(1)
-    spot_vol_end = frames["spot_quote_volume"].shift(1)
+    # Missing post-launch archive days are zero-volume days for the trailing
+    # calendar-day liquidity mean. Days before a pair's first archive bar stay
+    # missing, so a new listing still needs a 30-observation trading history.
+    def zero_fill_after_start(x: pd.DataFrame) -> pd.DataFrame:
+        out = x.copy()
+        for c in out.columns:
+            valid = out[c].notna()
+            if valid.any():
+                first = valid.idxmax()
+                out.loc[first:, c] = out.loc[first:, c].fillna(0.0)
+        return out
+
+    perp_vol_end = zero_fill_after_start(frames["perp_quote_volume"]).shift(1)
+    spot_vol_end = zero_fill_after_start(frames["spot_quote_volume"]).shift(1)
     n = int(u["adv_days"])
     perp_adv = perp_vol_end.rolling(n, min_periods=n).mean()
     spot_adv = spot_vol_end.rolling(n, min_periods=n).mean()
     funding = funding_by_day(funding_events).reindex(days)
     cols = frames["perp_open"].columns
     funding = funding.reindex(columns=cols)
-    eligible = ((perp_adv >= float(u["min_adv30_usd"])) & spot_adv.notna()
+    eligible = ((perp_adv >= float(u["min_adv30_usd"]))
                 & funding.notna() & spot_ret.notna() & perp_ret.notna())
-    basic = funding.notna() & spot_ret.notna() & perp_ret.notna() & perp_adv.notna() & spot_adv.notna()
+    basic = funding.notna() & spot_ret.notna() & perp_ret.notna()
     last = {}
     for c in cols:
         idx = basic.index[basic[c].fillna(False)]
@@ -456,29 +537,57 @@ def carry_targets(panels: Panels, lookback: int, spec: dict, multiplier: float =
     k = int(spec["strategy"]["k"])
     mean = trailing_mean_funding(panels.funding, lookback)
     combined = combined_costs(panels, spec, multiplier)
-    threshold = 2.0 * float(spec["strategy"]["entry_cost_multiplier"]) * combined
+    amortize = float(spec["strategy"].get("cost_amortization_days", 1.0))
+    threshold = 2.0 * float(spec["strategy"]["entry_cost_multiplier"]) * combined / amortize
     base = (panels.eligible.reindex_like(mean).fillna(False).to_numpy(bool)
             & mean.notna().to_numpy() & combined.notna().to_numpy())
     base_df = pd.DataFrame(base, index=mean.index, columns=mean.columns)
     median = mean.where(base_df).median(axis=1)
     score = mean.sub(median, axis=0)
-    allowed = base & (score.to_numpy() > 0.0) & (mean.to_numpy() > threshold.to_numpy())
+    allowed = base.copy()
+    if bool(spec["strategy"].get("positive_score_required", True)):
+        allowed &= score.to_numpy() > 0.0
+    if bool(spec["strategy"].get("absolute_threshold", True)):
+        allowed &= mean.to_numpy() > threshold.to_numpy()
     days64 = mean.index.to_numpy(dtype="datetime64[ns]")
     last = pd.to_datetime(panels.last_valid.reindex(mean.columns), errors="coerce")
     lv = last.to_numpy(dtype="datetime64[ns]")
     has_last = ~np.isnat(lv)
     forced = np.zeros_like(allowed, dtype=bool)
     forced[:, has_last] = days64[:, None] >= lv[has_last][None, :]
-    arr = mean.to_numpy(dtype=float).copy()
+    arr = score.to_numpy(dtype=float).copy()
     arr[~allowed | forced] = np.nan
     targets = {}
     cols = mean.columns.to_numpy()
+    exit_rank = int(spec["strategy"].get("exit_rank", 0))
+    rebalance_days = int(spec["strategy"].get("rebalance_days", 1))
+    held: set[int] = set()
     for i, day in enumerate(mean.index):
         finite = np.flatnonzero(np.isfinite(arr[i]))
         if len(finite):
-            order = finite[np.argsort(-arr[i, finite], kind="mergesort")][:k]
-            targets[day] = {str(cols[j]): 1.0 / k for j in order}
+            order = finite[np.argsort(-arr[i, finite], kind="mergesort")]
+            ranks = {int(j): n + 1 for n, j in enumerate(order)}
+            if rebalance_days > 1:
+                # Membership changes only on scheduled rebalance days. A pair
+                # that ceases to be valid is still removed immediately.
+                valid = {int(j) for j in finite}
+                held &= valid
+                if i % rebalance_days == 0:
+                    held = {int(j) for j in order[:k]}
+                chosen = sorted(held, key=lambda j: ranks.get(j, len(order) + 1))
+            elif exit_rank > k and held:
+                held = {j for j in held if ranks.get(j, exit_rank + 1) <= exit_rank}
+                for j in order:
+                    if len(held) >= k:
+                        break
+                    held.add(int(j))
+                chosen = sorted(held, key=lambda j: ranks.get(j, exit_rank + 1))[:k]
+            else:
+                chosen = [int(j) for j in order[:k]]
+                held = set(chosen)
+            targets[day] = {str(cols[j]): 1.0 / k for j in chosen}
         else:
+            held = set()
             targets[day] = {}
     return targets, mean, score
 
