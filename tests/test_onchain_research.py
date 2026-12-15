@@ -61,21 +61,6 @@ def test_mvrv_targets_are_capped_and_ineligible_rows_are_flat():
     assert (x[x.score == 0].weight == 0.0).all()
 
 
-def test_no_rebalance_no_cost_after_entry():
-    dates = pd.date_range("2020-01-01", periods=3, freq="D")
-    rows = []
-    for d in dates:
-        rows.append({
-            "date": d, "symbol": "BTCUSDT", "asset": "btc", "open": 100.0, "mvrv_known": 1.5,
-            "score": 2, "adv30": 2e8, "fwd_ret": 0.0 if d != dates[-1] else None,
-            "eligible": True, "raw_weight": 0.1, "weight": 0.1,
-        })
-    frame = pd.DataFrame(rows).dropna(subset=["fwd_ret"])
-    result = oc.evaluate_mvrv_targets(frame)
-    assert result["daily"].loc[dates[0], "costs"] > 0
-    assert result["daily"].loc[dates[1], "costs"] == 0
-
-
 def test_onchain_family_research_end_is_clamped_before_seal():
     assert clamp_research_end("2025-12-31", family="crypto_onchain_timing") == pd.Timestamp("2025-12-14")
 
@@ -107,3 +92,24 @@ def test_weekly_rebalance_blocks_nonMonday_trades():
     assert result["daily"].iloc[0]["turnover"] == 0.0  # Sunday is not a rebalance day
     assert result["daily"].iloc[1]["turnover"] > 0.0   # Monday entry
     assert result["daily"].iloc[2]["turnover"] == 0.0  # Tuesday exit signal is deferred
+
+
+
+def test_position_drift_denominator_includes_costs():
+    dates = pd.date_range("2020-01-06", periods=2, freq="D")
+    rows = []
+    for d in dates:
+        rows.append({
+            "date": d, "symbol": "BTCUSDT", "asset": "btc", "open": 100.0, "mvrv_known": 1.5,
+            "score": 2, "adv30": 2e8, "fwd_ret": 0.0, "eligible": True,
+            "raw_weight": 0.1, "weight": 0.1,
+        })
+    frame = pd.DataFrame(rows)
+    result = oc.evaluate_mvrv_targets(frame)
+    cost = result["daily"].iloc[0]["costs"]
+    assert cost > 0.0
+    # With zero asset return, the position is a slightly larger fraction of
+    # post-cost equity than the pre-cost target.
+    # The tiny cost payment reduces cash and therefore makes next day's
+    # fixed-target rebalance nonzero even though the asset return is zero.
+    assert result["daily"].iloc[1]["costs"] > 0.0

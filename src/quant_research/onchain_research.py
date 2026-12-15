@@ -225,7 +225,7 @@ def evaluate_mvrv_targets(frame: pd.DataFrame, *, cost_multiplier: float = 1.0,
         rows.append({"date": pd.Timestamp(day), "gross": gross, "net": net, "costs": cost, "turnover": turnover})
         contrib_parts.append((w * fwd).rename(pd.Timestamp(day)))
         weight_parts.append(w.rename(pd.Timestamp(day)))
-        denom = 1.0 + gross
+        denom = 1.0 + net
         cur_w = (w * (1.0 + fwd) / denom) if denom > 0 else w
         cur_w = cur_w[cur_w.abs() > 1e-12]
     if not rows:
