@@ -56,12 +56,20 @@ Started: 2026-12-15, branch `research/auto-loop`.
 
 ## Plain-English running notes
 
-The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.
-Best-candidate deflated Sharpe probability: 0.000 (benchmark Sharpe 5.878, true total trials 1956; trial-Sharpe dispersion uses this loop's completed candidates because inherited per-trial Sharpes are unavailable).
-Registered but unfinished trials: AL0001, AL0005, AL0006, AL0041.
+The sealed 2026-06-01+ hold-out was read once, only for the final survivor(s). Results above the final verdict are research-window results only.
+Best-candidate deflated Sharpe probability: 2.311e-11 (benchmark Sharpe 5.878, true total trials 1956; trial-Sharpe dispersion uses this loop's completed candidates because inherited per-trial Sharpes are unavailable).
+Registered but unfinished trials: AL0001, AL0005, AL0006.
 Phase-20 repaired verdict: KILL under the unchanged predeclared spec. The original all-flat bug is fixed (positions opened on six 2021 decision days), but the strict funding/cost entry threshold left 2022-2024 and the 2025+ validation window flat. See docs/PHASE20_FUNDING_CARRY.md.
 Non-decision trials: AL0001 failed in the reporting harness; AL0002 used raw rather than cash-excess multi-asset Sharpe and is superseded by AL0003.
 
 ## Final verdict
 
-Not reached. The sealed 2026-06-01+ hold-out has not been read.
+**Verdict: no tested model is worth paper trading.** The only walk-forward survivor failed the sealed hold-out; the result is reported as-is and was not tuned or rerun.
+
+| candidate | walk-forward net Sharpe | hold-out net Sharpe | hold-out return | hold-out max drawdown | annualized turnover | hold-out costs | hold-out funding |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| AL0039 | 3.041 | -2.820 | -1.34% | -1.45% | 21.15 | 2.20% | 0.49% |
+
+Hold-out window: 2026-06-01 through 2026-11-30 (183 end-labelled days). Gross Sharpe before trading costs was 3.441, but net Sharpe was -2.820; costs were 2.20% of capital while funding collected was only 0.49%. BTC beta was 0.0006, time in market 93.4%, and top-symbol positive-P&L share 23.1%. Holdout data download had 0 symbols with errors.
+
+The research-window pass was therefore not confirmed out of sample. Combined with the near-zero deflated Sharpe probability after the true trial count, the honest conclusion is that this loop did **not** find a genuinely good after-cost trading model. No paper-bot wiring or order path was created.

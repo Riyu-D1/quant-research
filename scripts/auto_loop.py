@@ -462,10 +462,15 @@ def ledger_table_rows(ledger: TrialLedger) -> list[dict]:
     rows = []
     for tid, endrow in last.items():
         startrow = first[tid]
+        try:
+            start_params = json.loads(startrow.get("params_json") or "{}")
+        except json.JSONDecodeError:
+            start_params = {}
         if endrow.get("event") != "result" or endrow.get("status") != "completed":
             status = endrow.get("status", "registered")
             rows.append({"tid": tid, "hypothesis": startrow.get("hypothesis", ""), "status": status,
-                     "final_holdout": startrow.get("final_holdout") == "true"})
+                     "final_holdout": startrow.get("final_holdout") == "true",
+                     "source_trial": start_params.get("source_trial", "")})
             continue
         try:
             details = json.loads(endrow.get("results_json") or "{}")
@@ -479,7 +484,9 @@ def ledger_table_rows(ledger: TrialLedger) -> list[dict]:
             "beta": float(endrow.get("beta") or 0.0),
             "passed": details.get("passed"), "kill_rules": details.get("kill_rules", []),
             "stage": details.get("stage", ""), "cost_multiplier": details.get("cost_multiplier"),
+            "artifact": details.get("artifact", ""),
             "final_holdout": startrow.get("final_holdout") == "true",
+            "source_trial": start_params.get("source_trial", ""),
         })
     return rows
 
@@ -552,19 +559,55 @@ def update_doc(ledger: TrialLedger) -> None:
             why = "no pass flag"
         lines.append(f"| {i} | {r['tid']} | {idea} | {r['sharpe']:.3f} | {status} | {why}; mdd {r['mdd']:.1%}, beta {r['beta']:.2f} |")
     pending = [r for r in rows if r["status"] != "completed"]
+    final_done = [r for r in rows if r["status"] == "completed" and r.get("final_holdout")]
     lines += ["", "## Plain-English running notes", ""]
-    lines.append("The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.")
+    if final_done:
+        lines.append("The sealed 2026-06-01+ hold-out was read once, only for the final survivor(s). Results above the final verdict are research-window results only.")
+    else:
+        lines.append("The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.")
     if dsr is not None:
+        dsr_text = f"{dsr['DSR']:.3f}" if dsr["DSR"] >= 0.001 else f"{dsr['DSR']:.3e}"
         lines.append(
             "Best-candidate deflated Sharpe probability: "
-            f"{dsr['DSR']:.3f} (benchmark Sharpe {dsr['SR_star']:.3f}, true total trials {dsr['n_trials']}; "
+            f"{dsr_text} (benchmark Sharpe {dsr['SR_star']:.3f}, true total trials {dsr['n_trials']}; "
             "trial-Sharpe dispersion uses this loop's completed candidates because inherited per-trial Sharpes are unavailable)."
         )
     if pending:
         lines.append(f"Registered but unfinished trials: {', '.join(r['tid'] for r in pending)}.")
     lines.append("Phase-20 repaired verdict: KILL under the unchanged predeclared spec. The original all-flat bug is fixed (positions opened on six 2021 decision days), but the strict funding/cost entry threshold left 2022-2024 and the 2025+ validation window flat. See docs/PHASE20_FUNDING_CARRY.md.")
     lines.append("Non-decision trials: AL0001 failed in the reporting harness; AL0002 used raw rather than cash-excess multi-asset Sharpe and is superseded by AL0003.")
-    lines += ["", "## Final verdict", "", "Not reached. The sealed 2026-06-01+ hold-out has not been read.", ""]
+    if final_done:
+        lines += [
+            "", "## Final verdict", "",
+            "**Verdict: no tested model is worth paper trading.** The only walk-forward survivor failed the sealed hold-out; the result is reported as-is and was not tuned or rerun.", "",
+            "| candidate | walk-forward net Sharpe | hold-out net Sharpe | hold-out return | hold-out max drawdown | annualized turnover | hold-out costs | hold-out funding |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for row in final_done:
+            fm = json.loads((REPO / row["artifact"]).read_text())
+            source_id = row.get("source_trial") or row["tid"]
+            source_row = next((x for x in done if x["tid"] == source_id), None)
+            wf = source_row["sharpe"] if source_row else float("nan")
+            lines.append(
+                f"| {source_id} | {wf:.3f} | {fm['net_sharpe']:.3f} | {fm['total_return']:.2%} | "
+                f"{fm['mdd']:.2%} | {fm['turnover_ann']:.2f} | {fm['costs']:.2%} | {fm['funding']:.2%} |"
+            )
+            holdout_note = (
+                f"Hold-out window: {fm['start']} through {fm['end']} ({fm['n_days']} end-labelled days). "
+                f"Gross Sharpe before trading costs was {fm['gross_sharpe']:.3f}, but net Sharpe was {fm['net_sharpe']:.3f}; "
+                f"costs were {fm['costs']:.2%} of capital while funding collected was only {fm['funding']:.2%}. "
+                f"BTC beta was {fm['beta_btc']:.4f}, time in market {fm['time_in_market']:.1%}, and top-symbol positive-P&L share {fm['top_symbol_pnl_share']:.1%}. "
+                f"Holdout data download had {fm['download_error_symbols']} symbols with errors."
+            )
+            lines += [
+                "",
+                holdout_note,
+                "",
+                "The research-window pass was therefore not confirmed out of sample. Combined with the near-zero deflated Sharpe probability after the true trial count, the honest conclusion is that this loop did **not** find a genuinely good after-cost trading model. No paper-bot wiring or order path was created.",
+                "",
+            ]
+    else:
+        lines += ["", "## Final verdict", "", "Not reached. The sealed 2026-06-01+ hold-out has not been read.", ""]
     DOC_PATH.write_text("\n".join(lines))
 
 
