@@ -27,7 +27,7 @@ from quant_research.crypto_microstructure import download_perp_daily, merge_dail
 from quant_research.deflated import deflated_sharpe
 from quant_research.fx_research import load_fx_data, run_fx_trial
 from quant_research.microstrategy import MicroConfig, run_micro_factor_trial, run_microstructure_trial
-from quant_research.multiasset_research import load_etf_panel, run_etf_trend
+from quant_research.multiasset_research import WIDE_ETF_UNIVERSE, load_etf_panel, run_etf_trend
 
 LEDGER_PATH = REPO / "results" / "auto_loop" / "trials.csv"
 ARTIFACT_DIR = REPO / "results" / "auto_loop"
@@ -139,6 +139,7 @@ TRIAL_CONFIGS = {
 ETF_TRIALS = {
     "etf_trend_vote_voltarget": "Multi-asset vote trend with inverse-vol sizing and 10% vol target survives ETF trading costs",
     "etf_tsmom12_voltarget": "Multi-asset 12-month time-series momentum with inverse-vol sizing and 10% vol target survives ETF trading costs",
+    "etf_trend_vote_wide": "A wider pre-2008-inception multi-asset ETF universe adds enough breadth for vote trend to survive costs",
 }
 
 MICRO_FACTOR_TRIALS = {
@@ -242,7 +243,8 @@ def run_etf_trial(name: str, hypothesis: str, ledger: TrialLedger) -> dict:
         "cost_model": "7.5bps per side plus sell fee; stress 15bps",
     }, data_start, data_end)
     try:
-        ret = load_etf_panel(data_start, data_end, CACHE_DIR / "etf_yahoo")
+        ret = load_etf_panel(data_start, data_end, CACHE_DIR / "etf_yahoo",
+                             tickers=WIDE_ETF_UNIVERSE if name == "etf_trend_vote_wide" else None)
         result = run_etf_trend(ret, name)
         result["config"] = {"kind": name, "data_start": data_start, "data_end": data_end}
         artifact = ARTIFACT_DIR / f"{tid}_{name}.json"

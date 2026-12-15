@@ -17,6 +17,11 @@ CASH = "CASH"
 PERIODS_PER_YEAR = 252.0
 
 ETF_UNIVERSE = ["SPY", "EFA", "EEM", "TLT", "IEF", "LQD", "HYG", "GLD", "DBC", "VNQ", "BIL"]
+WIDE_ETF_UNIVERSE = [
+    "SPY", "EFA", "EEM", "TLT", "IEF", "LQD", "HYG", "GLD", "DBC", "VNQ",
+    "TIP", "EMB", "XLE", "XLF", "XLK", "XLV", "XLP", "XLY", "XLI", "XLB",
+    "XLU", "EWJ", "EWG", "EWU", "EWC", "EWA", "SLV", "USO", "UUP", "FXE", "FXY", "BIL",
+]
 RISKY_ASSETS = [x for x in ETF_UNIVERSE if x != "BIL"]
 
 
@@ -201,7 +206,7 @@ def kill_result(base: dict, stress: dict) -> list[str]:
 def run_etf_trend(ret: pd.DataFrame, kind: str) -> dict:
     assert_frame_before_holdout(ret, "multi-asset trend returns")
     assets = [c for c in ret.columns if c != CASH]
-    if kind == "etf_trend_vote_voltarget":
+    if kind in {"etf_trend_vote_voltarget", "etf_trend_vote_wide"}:
         targets = trend_vote_targets(ret, assets)
     elif kind == "etf_tsmom12_voltarget":
         targets = tsmom_targets(ret, assets)
