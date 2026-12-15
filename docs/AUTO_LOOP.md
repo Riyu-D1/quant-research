@@ -71,5 +71,6 @@ Non-decision trials: AL0001 failed in the reporting harness; AL0002 used raw rat
 | AL0039 | 3.041 | -2.820 | -1.34% | -1.45% | 21.15 | 2.20% | 0.49% |
 
 Hold-out window: 2026-06-01 through 2026-11-30 (183 end-labelled days). Gross Sharpe before trading costs was 3.441, but net Sharpe was -2.820; costs were 2.20% of capital while funding collected was only 0.49%. BTC beta was 0.0006, time in market 93.4%, and top-symbol positive-P&L share 23.1%. Holdout data download had 0 symbols with errors.
+Research-window companion metrics for AL0039: max drawdown -2.30%, annualized turnover 17.43, costs 19.00%, funding 44.25%, 2x-cost net Sharpe 1.879, and ex-best-year net Sharpe 1.424.
 
 The research-window pass was therefore not confirmed out of sample. Combined with the near-zero deflated Sharpe probability after the true trial count, the honest conclusion is that this loop did **not** find a genuinely good after-cost trading model. No paper-bot wiring or order path was created.

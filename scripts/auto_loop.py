@@ -599,9 +599,20 @@ def update_doc(ledger: TrialLedger) -> None:
                 f"BTC beta was {fm['beta_btc']:.4f}, time in market {fm['time_in_market']:.1%}, and top-symbol positive-P&L share {fm['top_symbol_pnl_share']:.1%}. "
                 f"Holdout data download had {fm['download_error_symbols']} symbols with errors."
             )
+            research_note = ""
+            source_files = sorted(ARTIFACT_DIR.glob(f"{source_id}_*.json"))
+            if source_files:
+                sm = json.loads(source_files[0].read_text())
+                research_note = (
+                    f"Research-window companion metrics for {source_id}: max drawdown {sm['mdd']:.2%}, "
+                    f"annualized turnover {sm['turnover_ann']:.2f}, costs {sm['costs']:.2%}, "
+                    f"funding {sm['funding']:.2%}, 2x-cost net Sharpe {sm['stress_2x_net_sharpe']:.3f}, "
+                    f"and ex-best-year net Sharpe {sm['sharpe_ex_best_year']:.3f}."
+                )
             lines += [
                 "",
                 holdout_note,
+                research_note,
                 "",
                 "The research-window pass was therefore not confirmed out of sample. Combined with the near-zero deflated Sharpe probability after the true trial count, the honest conclusion is that this loop did **not** find a genuinely good after-cost trading model. No paper-bot wiring or order path was created.",
                 "",
