@@ -15,6 +15,14 @@
       "reason": "New family: cross-sectional crypto signals using Binance USD-M open-interest/metrics histories. Seal the last 12 months of currently available free data before any family evaluation.",
       "start": "2025-12-15",
       "status": "active"
+    },
+    {
+      "created_at": "2026-12-15T16:39:29.810890",
+      "end": "2026-12-14",
+      "family": "prediction_market_calibration",
+      "reason": "New market/family: Polymarket calibration and favorite-longshot execution. Seal the default last 12 months before any family evaluation; if the selected free dataset ends earlier, research will end before this seal regardless.",
+      "start": "2025-12-15",
+      "status": "active"
     }
   ],
   "version": 1
