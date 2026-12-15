@@ -65,6 +65,13 @@ PHASE20_VARIANTS = {
         "entry_cost_multiplier": 1.0,
         "absolute_threshold": False,
     },
+    "phase20_cross_sectional_l14_band2": {
+        "hypothesis": "A 2% rebalance band cuts economically unnecessary daily hedge rebalancing enough for continuous fourteen-day funding carry to survive costs",
+        "lookback": 14,
+        "entry_cost_multiplier": 1.0,
+        "absolute_threshold": False,
+        "rebalance_band": 0.02,
+    },
 }
 
 TRIAL_CONFIGS = {
@@ -320,6 +327,7 @@ def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> 
         "trial": name, "base_spec": "phase20_funding_carry.yaml", "lookback": spec_override["lookback"],
         "entry_cost_multiplier": spec_override["entry_cost_multiplier"],
         "absolute_threshold": spec_override.get("absolute_threshold", True),
+        "rebalance_band": spec_override.get("rebalance_band", 0.0),
         "cost_model": "unchanged perp 5bps/spot 10bps + tiered slippage",
     }, data_start, data_end)
     try:
@@ -328,6 +336,7 @@ def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> 
         spec = copy.deepcopy(yaml.safe_load((REPO / "configs" / "experiments" / "phase20_funding_carry.yaml").read_text()))
         spec["strategy"]["entry_cost_multiplier"] = float(spec_override["entry_cost_multiplier"])
         spec["strategy"]["absolute_threshold"] = bool(spec_override.get("absolute_threshold", True))
+        spec["strategy"]["rebalance_band"] = float(spec_override.get("rebalance_band", 0.0))
         panels = FC.build_panels(daily, funding, spec)
         L = int(spec_override["lookback"])
         targets = FC.carry_targets(panels, L, spec, multiplier=1.0)[0]
