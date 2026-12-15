@@ -36,6 +36,9 @@ DOC_PATH = REPO / "docs" / "AUTO_LOOP.md"
 # AL0002 scored multi-asset Sharpe without subtracting the cash return. Both
 # rows stay in the immutable ledger and in the true trial count.
 NON_DECISION_TRIALS = {"AL0001", "AL0002"}
+# The repaired phase-20 run is a killed fixed-spec experiment; its stress rows
+# and flat hold-out rows count toward the total but are not alpha candidates.
+PHASE20_TRIALS = {f"AL{n:04d}" for n in range(18, 26)}
 
 BASE_FEATURES = (
     "ret_1", "ret_3", "ret_7", "ret_30", "vol_20", "taker_ratio", "taker_z30",
@@ -302,12 +305,18 @@ def ledger_table_rows(ledger: TrialLedger) -> list[dict]:
             status = endrow.get("status", "registered")
             rows.append({"tid": tid, "hypothesis": startrow.get("hypothesis", ""), "status": status})
             continue
+        try:
+            details = json.loads(endrow.get("results_json") or "{}")
+        except json.JSONDecodeError:
+            details = {}
         rows.append({
             "tid": tid, "hypothesis": startrow.get("hypothesis", ""), "status": "completed",
             "sharpe": float(endrow.get("net_sharpe") or 0.0),
             "mdd": float(endrow.get("max_drawdown") or 0.0),
             "turnover": float(endrow.get("turnover") or 0.0),
             "beta": float(endrow.get("beta") or 0.0),
+            "passed": details.get("passed"), "kill_rules": details.get("kill_rules", []),
+            "stage": details.get("stage", ""), "cost_multiplier": details.get("cost_multiplier"),
         })
     return rows
 
@@ -330,8 +339,9 @@ def update_doc(ledger: TrialLedger) -> None:
     rows = ledger_table_rows(ledger)
     done = [r for r in rows if r["status"] == "completed" and "sharpe" in r and r["tid"] not in NON_DECISION_TRIALS]
     done.sort(key=lambda r: r["sharpe"], reverse=True)
+    candidate_done = [r for r in done if r["tid"] not in PHASE20_TRIALS]
     total = ledger.total_trials()
-    dsr = best_dsr(ledger, done)
+    dsr = best_dsr(ledger, candidate_done)
     lines = [
         "# Auto-loop research ledger",
         "",
@@ -357,7 +367,19 @@ def update_doc(ledger: TrialLedger) -> None:
         lines.append("| — | — | — | — | — | no completed auto-loop trials yet |")
     for i, r in enumerate(done, 1):
         idea = (r["hypothesis"][:90] + "…") if len(r["hypothesis"]) > 90 else r["hypothesis"]
-        lines.append(f"| {i} | {r['tid']} | {idea} | {r['sharpe']:.3f} | completed | mdd {r['mdd']:.1%}, beta {r['beta']:.2f} |")
+        if r["tid"] in PHASE20_TRIALS:
+            status = "phase20 KILL"
+            why = "frozen spec mostly flat; validation/holdout zero"
+        elif r.get("passed") is False:
+            status = "killed"
+            why = "; ".join(r.get("kill_rules", [])[:2]) or "kill rule"
+        elif r.get("passed") is True:
+            status = "passed walk-forward kills"
+            why = "candidate"
+        else:
+            status = "completed"
+            why = "no pass flag"
+        lines.append(f"| {i} | {r['tid']} | {idea} | {r['sharpe']:.3f} | {status} | {why}; mdd {r['mdd']:.1%}, beta {r['beta']:.2f} |")
     pending = [r for r in rows if r["status"] != "completed"]
     lines += ["", "## Plain-English running notes", ""]
     lines.append("The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.")
@@ -368,6 +390,7 @@ def update_doc(ledger: TrialLedger) -> None:
         )
     if pending:
         lines.append(f"Registered but unfinished trials: {', '.join(r['tid'] for r in pending)}.")
+    lines.append("Phase-20 repaired verdict: KILL under the unchanged predeclared spec. The original all-flat bug is fixed (positions opened on six 2021 decision days), but the strict funding/cost entry threshold left 2022-2024 and the 2025+ validation window flat. See docs/PHASE20_FUNDING_CARRY.md.")
     lines.append("Non-decision trials: AL0001 failed in the reporting harness; AL0002 used raw rather than cash-excess multi-asset Sharpe and is superseded by AL0003.")
     lines += ["", "## Final verdict", "", "Not reached. The sealed 2026-06-01+ hold-out has not been read.", ""]
     DOC_PATH.write_text("\n".join(lines))
