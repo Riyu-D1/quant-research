@@ -27,15 +27,17 @@ High-level reading: most repeatable published edges either are already dead in t
 
 ## Leaderboard
 
-No deep-loop trial has run yet. Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survivor failed its sealed hold-out and is not a candidate for paper trading.
+Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survivor failed its sealed hold-out and is not a candidate for paper trading.
 
 | rank | trial | family | research net Sharpe | status | notes |
 |---:|---|---|---:|---|---|
-| — | — | — | — | — | no deep-loop trials yet |
+| 1 | AL0042 | crypto_onchain_timing | 1.029 | KILL | 2x-cost Sharpe 0.993 and ex-best-year 0.696, but BTC beta 0.327 exceeded the fixed 0.30 cap |
 
 ## Iteration log
 
-- 2026-12-15: deep-loop branch and draft PR opened; prior phase/auto-loop dead ends reviewed; initial literature review and queue written; GPU driver verified. No strategy data evaluated yet.
+- 2026-12-15: deep-loop branch and draft PR opened; prior phase/auto-loop dead ends reviewed; initial literature review and queue written; GPU driver verified.
+- 2026-12-15 AL0042 (`crypto_onchain_timing`): sealed family hold-out remained untouched. The predeclared seven-asset lagged-MVRV spot basket had net Sharpe **1.029**, gross Sharpe 1.066, max drawdown -34.55%, annualized turnover 6.50, costs 5.61% of capital over about six years, 2x-cost net Sharpe **0.993**, ex-best-year Sharpe **0.696**, and top-symbol positive-P&L share 21.8%. It nevertheless failed because BTC beta was **0.327**, above the fixed 0.30 kill threshold. Failure mechanism: the long/cash valuation basket still carries a little too much outright crypto market beta; this is the exact predeclared trigger for one volatility-scaled low-exposure follow-up, not a survivor.
+
 
 ## Blocked or skipped paid/unfree work
 
@@ -43,6 +45,6 @@ None yet.
 
 ## Next planned items
 
-1. Implement family-specific seal metadata and guard support with unit tests.
-2. Seal `crypto_onchain_timing` and run the first CoinMetrics timing trial.
+1. Predeclare and run the single volatility-scaled low-exposure MVRV follow-up justified by AL0042's beta-only failure.
+2. If that fails, do not keep reparameterising MVRV; move to the open-interest cross-section family.
 3. Commit/push every iteration and update this file plus the queue.
