@@ -66,6 +66,13 @@ TRIAL_CONFIGS = {
         horizon_days=7,
         rebalance_days=7,
     ),
+    "micro_orderflow_lgbm_1d_q3_hold7": MicroConfig(
+        hypothesis="The stronger concentrated daily crypto order-flow signal persists enough over weekly holding to survive lower turnover costs",
+        feature_set=BASE_FEATURES + FUNDING_FEATURES,
+        horizon_days=1,
+        rebalance_days=7,
+        top_bottom=3,
+    ),
     "micro_orderflow_funding_lgbm_7d_hold7": MicroConfig(
         hypothesis="Funding features improve a seven-day funding-aware crypto order-flow LightGBM label with weekly holding",
         feature_set=BASE_FEATURES + FUNDING_FEATURES,
