@@ -24,7 +24,7 @@ import pandas as pd
 import requests
 
 from quant_research import leaderboard as LB
-from quant_research.holdout_guard import assert_frame_before_holdout, clamp_research_end
+from quant_research.holdout_guard import FINAL_HOLDOUT_START, assert_frame_before_holdout, clamp_research_end
 
 CASH = "CASH"
 PERIODS_PER_YEAR = 365.0
@@ -332,8 +332,50 @@ def download_dataset(spec: dict, data_dir: Path, start: str | None = None, end: 
         if months:
             plans.append((m, months))
     daily_parts, funding_parts, errors = [], [], {}
+    pair_cache = data_dir / "pairs"
+    pair_cache.mkdir(parents=True, exist_ok=True)
+
+    def cache_paths(perp: str) -> tuple[Path, Path, Path]:
+        return (pair_cache / f"{perp}-daily.pkl", pair_cache / f"{perp}-funding.pkl",
+                pair_cache / f"{perp}-meta.json")
+
+    def read_cache(perp: str, months: list[str]) -> dict | None:
+        dp, fp, mp = cache_paths(perp)
+        if not (dp.exists() and fp.exists() and mp.exists()):
+            return None
+        try:
+            meta = json.loads(mp.read_text())
+            if meta.get("months") != months:
+                return None
+            return {"perp": perp, "daily": pd.read_pickle(dp), "funding": pd.read_pickle(fp),
+                    "errors": meta.get("errors", [])}
+        except (OSError, ValueError, KeyError, json.JSONDecodeError, EOFError):
+            return None
+
+    def write_cache(part: dict, months: list[str]) -> None:
+        perp = part["perp"]
+        dp, fp, mp = cache_paths(perp)
+        if len(part["daily"]):
+            part["daily"].to_pickle(dp)
+        else:
+            pd.DataFrame().to_pickle(dp)
+        if len(part["funding"]):
+            part["funding"].to_pickle(fp)
+        else:
+            pd.DataFrame().to_pickle(fp)
+        mp.write_text(json.dumps({"months": months, "errors": part["errors"]}, default=str))
+
+    def one_plan(item: tuple[dict, list[str]]) -> dict:
+        m, months = item
+        cached = read_cache(m["perp"], months)
+        if cached is not None:
+            return cached
+        part = download_pair(m, months, spec)
+        write_cache(part, months)
+        return part
+
     with ThreadPoolExecutor(max_workers=int(d["workers"])) as ex:
-        futs = {ex.submit(download_pair, m, months, spec): m["perp"] for m, months in plans}
+        futs = {ex.submit(one_plan, item): item[0]["perp"] for item in plans}
         for n, fut in enumerate(as_completed(futs), 1):
             sym = futs[fut]
             try:
@@ -354,7 +396,8 @@ def download_dataset(spec: dict, data_dir: Path, start: str | None = None, end: 
     daily = pd.concat(daily_parts, ignore_index=True).drop_duplicates(["perp", "date"], keep="last")
     funding = pd.concat(funding_parts, ignore_index=True).drop_duplicates(["perp", "time"], keep="last")
     daily = daily[pd.to_datetime(daily["date"]) <= data_end].copy()
-    funding = funding[pd.to_datetime(funding["time"]) <= data_end].copy()
+    funding_cutoff = min(data_end + pd.Timedelta(days=1), FINAL_HOLDOUT_START)
+    funding = funding[pd.to_datetime(funding["time"]) < funding_cutoff].copy()
     data_dir.mkdir(parents=True, exist_ok=True)
     daily.to_parquet(data_dir / "daily.parquet", index=False)
     funding.to_parquet(data_dir / "funding.parquet", index=False)

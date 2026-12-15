@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Auto-loop research runner.
+
+All strategy trials are preregistered in results/auto_loop/trials.csv before
+any model fitting or backtest evaluation. Research data is hard-capped before
+2026-06-01 by quant_research.holdout_guard.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import pandas as pd
+import yaml
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "src"))
+
+from quant_research import funding_carry as FC
+from quant_research.auto_loop import TrialLedger, prior_trial_count
+from quant_research.crypto_microstructure import download_perp_daily, merge_daily_funding
+from quant_research.deflated import deflated_sharpe
+from quant_research.microstrategy import MicroConfig, run_microstructure_trial
+
+LEDGER_PATH = REPO / "results" / "auto_loop" / "trials.csv"
+ARTIFACT_DIR = REPO / "results" / "auto_loop"
+CACHE_DIR = REPO / "data" / "cache"
+DOC_PATH = REPO / "docs" / "AUTO_LOOP.md"
+
+BASE_FEATURES = (
+    "ret_1", "ret_3", "ret_7", "ret_30", "vol_20", "taker_ratio", "taker_z30",
+    "volume_z30", "count_z30", "adv_log",
+)
+FUNDING_FEATURES = ("funding_1", "funding_3", "funding_7")
+
+TRIAL_CONFIGS = {
+    "micro_orderflow_lgbm_1d": MicroConfig(
+        hypothesis="Crypto daily order-flow/microstructure features predict next-day cross-sectional returns with LightGBM",
+        feature_set=BASE_FEATURES,
+    ),
+    "micro_orderflow_funding_lgbm_1d": MicroConfig(
+        hypothesis="Adding settled funding history improves daily crypto microstructure cross-sectional predictions",
+        feature_set=BASE_FEATURES + FUNDING_FEATURES,
+    ),
+    "micro_orderflow_lgbm_1d_q3": MicroConfig(
+        hypothesis="A smaller top/bottom basket raises conviction but may concentrate the crypto microstructure edge",
+        feature_set=BASE_FEATURES + FUNDING_FEATURES,
+        top_bottom=3,
+    ),
+}
+
+
+def log(msg: str) -> None:
+    print(f"[auto-loop {time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def jsonable(obj):
+    if isinstance(obj, dict):
+        return {str(k): jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [jsonable(v) for v in obj]
+    if obj is None or isinstance(obj, (str, bool, int)):
+        return obj
+    try:
+        x = float(obj)
+    except (TypeError, ValueError):
+        return str(obj)
+    return x if math.isfinite(x) else None
+
+
+def write_json(path: Path, obj: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(jsonable(obj), indent=1, allow_nan=False))
+
+
+def load_spec() -> dict:
+    return yaml.safe_load((REPO / "configs" / "experiments" / "phase20_funding_carry.yaml").read_text())
+
+
+def universe_symbols(spec: dict) -> list[str]:
+    path = CACHE_DIR / "micro_universe.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    scan = CACHE_DIR / "funding_scan" / "funding.parquet"
+    if scan.exists():
+        syms = sorted(pd.read_parquet(scan)["perp"].unique())
+    else:
+        syms = sorted(FC.discover_mappings(spec))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(syms))
+    return syms
+
+
+def load_funding_events() -> pd.DataFrame:
+    scan = CACHE_DIR / "funding_scan" / "funding.parquet"
+    if scan.exists():
+        return pd.read_parquet(scan)
+    raise FileNotFoundError("funding scan cache is not ready yet")
+
+
+def load_micro_daily(spec: dict, start: str = "2020-01-01", end: str = "2026-05-31") -> pd.DataFrame:
+    merged_path = CACHE_DIR / "micro_daily_merged.pkl"
+    meta_path = CACHE_DIR / "micro_daily_merged.json"
+    want = {"start": start, "end": end}
+    if merged_path.exists() and meta_path.exists() and json.loads(meta_path.read_text()) == want:
+        return pd.read_pickle(merged_path)
+    syms = universe_symbols(spec)
+    log(f"downloading/loading daily perp klines for {len(syms)} symbols")
+    daily = download_perp_daily(
+        syms, start, end, CACHE_DIR / "micro_daily", workers=int(spec["data"]["workers"]),
+        base_url=spec["data"]["base_url"], s3_url=spec["data"]["s3_url"],
+        timeout=int(spec["data"]["request_timeout"]), retries=int(spec["data"]["retries"]),
+    )
+    funding = load_funding_events()
+    merged = merge_daily_funding(daily, funding)
+    merged.to_pickle(merged_path)
+    meta_path.write_text(json.dumps(want))
+    return merged
+
+
+def compact_result(result: dict) -> dict:
+    out = {"passed": result["passed"], "kill_rules": result["kill_rules"], "config": result["config"]}
+    for key in ("base", "stress_2x"):
+        r = result[key]
+        out[key] = {k: v for k, v in r.items() if k not in {"daily", "contrib"}}
+    return out
+
+
+def run_trial(name: str, cfg: MicroConfig, ledger: TrialLedger) -> dict:
+    spec = load_spec()
+    data_start, data_end = "2020-01-01", cfg.test_end
+    tid = ledger.preregister(cfg.hypothesis, {
+        "trial": name, "features": list(cfg.feature_set), "horizon_days": cfg.horizon_days,
+        "top_bottom": cfg.top_bottom, "min_adv30_usd": cfg.min_adv30_usd,
+        "train_min_adv30_usd": cfg.train_min_adv30_usd, "embargo_days": cfg.embargo_days,
+        "model": "LightGBM", "cost_model": "perp 5bps taker + tiered slippage",
+    }, data_start, data_end)
+    try:
+        daily = load_micro_daily(spec, data_start, data_end)
+        result = run_microstructure_trial(daily, cfg)
+        artifact = ARTIFACT_DIR / f"{tid}_{name}.json"
+        write_json(artifact, compact_result(result))
+        daily_ret = result["base"]["daily"]["net"]
+        daily_ret.to_frame("net").to_csv(ARTIFACT_DIR / f"{tid}_{name}_daily.csv")
+        metrics = {k: result["base"][k] for k in (
+            "net_sharpe", "gross_sharpe", "sharpe_ex_best_year", "mdd", "turnover_ann", "costs",
+            "beta_btc", "top_symbol_pnl_share", "n_days", "start", "end")}
+        metrics.update({
+            "passed": result["passed"], "kill_rules": result["kill_rules"],
+            "stress_2x_net_sharpe": result["stress_2x"]["net_sharpe"],
+            "artifact": str(artifact.relative_to(REPO)),
+        })
+        ledger.complete(tid, metrics)
+        log(f"{name} complete: net Sharpe {metrics['net_sharpe']:.3f}, passed={result['passed']}")
+        return result
+    except Exception as e:
+        ledger.fail(tid, e)
+        raise
+
+
+def ledger_table_rows(ledger: TrialLedger) -> list[dict]:
+    first, last = {}, {}
+    for row in ledger.rows():
+        tid = row.get("trial_id")
+        if not tid:
+            continue
+        first.setdefault(tid, row)
+        last[tid] = row
+    rows = []
+    for tid, endrow in last.items():
+        startrow = first[tid]
+        if endrow.get("event") != "result" or endrow.get("status") != "completed":
+            status = endrow.get("status", "registered")
+            rows.append({"tid": tid, "hypothesis": startrow.get("hypothesis", ""), "status": status})
+            continue
+        rows.append({
+            "tid": tid, "hypothesis": startrow.get("hypothesis", ""), "status": "completed",
+            "sharpe": float(endrow.get("net_sharpe") or 0.0),
+            "mdd": float(endrow.get("max_drawdown") or 0.0),
+            "turnover": float(endrow.get("turnover") or 0.0),
+            "beta": float(endrow.get("beta") or 0.0),
+        })
+    return rows
+
+
+def best_dsr(ledger: TrialLedger, done: list[dict]) -> dict | None:
+    if not done:
+        return None
+    best = max(done, key=lambda r: r["sharpe"])
+    files = sorted(ARTIFACT_DIR.glob(f"{best['tid']}_*_daily.csv"))
+    if not files:
+        return None
+    ret = pd.read_csv(files[0], index_col=0, parse_dates=True)["net"]
+    return deflated_sharpe(ret, ledger.total_trials(), [r["sharpe"] for r in done], periods_per_year=365.0)
+
+
+def update_doc(ledger: TrialLedger) -> None:
+    rows = ledger_table_rows(ledger)
+    done = [r for r in rows if r["status"] == "completed" and "sharpe" in r]
+    done.sort(key=lambda r: r["sharpe"], reverse=True)
+    total = ledger.total_trials()
+    dsr = best_dsr(ledger, done)
+    lines = [
+        "# Auto-loop research ledger",
+        "",
+        "Started: 2026-12-15, branch `research/auto-loop`.",
+        "",
+        "## Fixed rules",
+        "",
+        "- Final hold-out is sealed from **2026-06-01 inclusive** through the latest available data.",
+        "- Research, training, walk-forward selection and feature exploration end no later than **2026-05-31**.",
+        "- Only the final one-shot evaluation may read the sealed window, once per candidate, for at most three candidates.",
+        "- Every backtest/configuration is appended to `results/auto_loop/trials.csv` before it runs; rows are never deleted.",
+        f"- Inherited trial count before this loop: **1,915**. Current true total including this loop: **{total}**.",
+        "- Kill rules: net Sharpe < 0.7; Sharpe < 0.5 excluding the best year; edge gone at 2x costs; |beta| > 0.3; or >50% of P&L from one symbol.",
+        "- No paper trading, meta bot, live trading, real orders, paper orders, paid data, or workflow enablement.",
+        "",
+        "## Leaderboard",
+        "",
+        "| rank | trial | idea | walk-forward net Sharpe | status | notes |",
+        "|---:|---|---|---:|---|---|",
+    ]
+    if not done:
+        lines.append("| — | — | — | — | — | no completed auto-loop trials yet |")
+    for i, r in enumerate(done, 1):
+        idea = (r["hypothesis"][:90] + "…") if len(r["hypothesis"]) > 90 else r["hypothesis"]
+        lines.append(f"| {i} | {r['tid']} | {idea} | {r['sharpe']:.3f} | completed | mdd {r['mdd']:.1%}, beta {r['beta']:.2f} |")
+    pending = [r for r in rows if r["status"] != "completed"]
+    lines += ["", "## Plain-English running notes", ""]
+    lines.append("The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.")
+    if dsr is not None:
+        lines.append(
+            "Best-candidate deflated Sharpe probability: "
+            f"{dsr['DSR']:.3f} (benchmark Sharpe {dsr['SR_star']:.3f}, true total trials {dsr['n_trials']})."
+        )
+    if pending:
+        lines.append(f"Registered but unfinished trials: {', '.join(r['tid'] for r in pending)}.")
+    lines += ["", "## Final verdict", "", "Not reached. The sealed 2026-06-01+ hold-out has not been read.", ""]
+    DOC_PATH.write_text("\n".join(lines))
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("command", choices=["run-trial", "run-next", "update-doc"])
+    p.add_argument("--trial", choices=sorted(TRIAL_CONFIGS))
+    args = p.parse_args()
+    ledger = TrialLedger(LEDGER_PATH, prior_trial_count(REPO))
+    if args.command == "update-doc":
+        update_doc(ledger)
+        return
+    if args.command == "run-trial":
+        if not args.trial:
+            sys.exit("--trial is required")
+        run_trial(args.trial, TRIAL_CONFIGS[args.trial], ledger)
+        update_doc(ledger)
+        return
+    existing = set()
+    for r in ledger.rows():
+        try:
+            params = json.loads(r.get("params_json") or "{}")
+            if params.get("trial"):
+                existing.add(params["trial"])
+        except json.JSONDecodeError:
+            pass
+    todo = [name for name in TRIAL_CONFIGS if name not in existing]
+    if not todo:
+        log("no predeclared untested microstructure trials remain")
+        update_doc(ledger)
+        return
+    name = todo[0]
+    log(f"running next predeclared trial {name}; remaining {todo}")
+    run_trial(name, TRIAL_CONFIGS[name], ledger)
+    update_doc(ledger)
+
+
+if __name__ == "__main__":
+    main()
