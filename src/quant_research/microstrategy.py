@@ -167,7 +167,7 @@ def evaluate_predictions(pred: pd.DataFrame, cfg: MicroConfig, *, cost_multiplie
     prev_w = pd.Series(dtype=float)
     last_adv = {}
     for day, g in pred.groupby("date", sort=True):
-        g = g.dropna(subset=["prediction", "adv30"]).copy()
+        g = g.dropna(subset=["prediction", "adv30", "fwd_funding"]).copy()
         g = g[g["adv30"] >= float(cfg.min_adv30_usd)]
         if len(g) < 2 * q:
             prev_w = pd.Series(dtype=float)
