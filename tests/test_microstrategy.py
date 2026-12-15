@@ -46,6 +46,13 @@ def test_price_volume_features_do_not_use_future_rows():
     pd.testing.assert_frame_equal(a, b)
 
 
+def test_same_day_funding_is_not_a_feature():
+    feat = build_feature_frame(synthetic_daily())
+    first_date = feat["date"].min()
+    first = feat[feat["date"] == first_date]
+    assert first["funding_1"].isna().all()
+
+
 def test_walkforward_purges_embargoed_rows(monkeypatch):
     days = pd.date_range("2020-01-01", "2025-12-31", freq="D")
     cfg = MicroConfig("x", ("ret_1",), test_start="2023-01-01", embargo_days=2)

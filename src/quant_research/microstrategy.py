@@ -72,9 +72,10 @@ def build_feature_frame(daily: pd.DataFrame) -> pd.DataFrame:
         out["volume_z30"] = quote.shift(1) / vm - 1.0
         cm = count.rolling(30, min_periods=30).mean().shift(1)
         out["count_z30"] = count.shift(1) / cm - 1.0
-        out["funding_1"] = funding
-        out["funding_3"] = funding.rolling(3, min_periods=3).mean()
-        out["funding_7"] = funding.rolling(7, min_periods=7).mean()
+        funding_known = funding.shift(1)
+        out["funding_1"] = funding_known
+        out["funding_3"] = funding_known.rolling(3, min_periods=3).mean()
+        out["funding_7"] = funding_known.rolling(7, min_periods=7).mean()
         adv = quote.shift(1).rolling(30, min_periods=30).mean()
         out["adv30"] = adv
         out["adv_log"] = np.log10(adv.replace(0.0, np.nan))

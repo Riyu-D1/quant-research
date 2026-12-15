@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import math
+import subprocess
 import time
 from pathlib import Path
 
@@ -31,18 +32,22 @@ def fred_series(series_id: str, cache_dir: Path) -> pd.Series:
         assert_frame_before_holdout(out.to_frame("rate"), f"FRED {series_id} cache")
         return out
     url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
-    r = None
-    for attempt in range(4):
+    text = None
+    for attempt in range(2):
         try:
-            r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+            r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
             r.raise_for_status()
+            text = r.text
             break
         except requests.RequestException:
-            if attempt == 3:
-                raise
-            time.sleep(1.0 + attempt)
-    assert r is not None
-    df = pd.read_csv(io.StringIO(r.text))
+            time.sleep(0.5 + attempt)
+    if text is None:
+        # Python HTTPS connections to FRED intermittently stall on this VM while
+        # curl succeeds; keep the same public endpoint and fail loudly if both do.
+        cp = subprocess.run(["curl", "-L", "--max-time", "60", "-sS", url], check=True,
+                            capture_output=True, text=True, timeout=70)
+        text = cp.stdout
+    df = pd.read_csv(io.StringIO(text))
     df.columns = ["date", "rate"]
     df["date"] = pd.to_datetime(df["date"])
     out = pd.to_numeric(df["rate"], errors="coerce").dropna()
