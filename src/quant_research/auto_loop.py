@@ -9,6 +9,9 @@ import pandas as pd
 
 from quant_research.holdout_guard import assert_research_window
 
+AUTO_LOOP_BASE_TRIALS = 1915
+
+
 FIELDS = [
     "event", "trial_id", "timestamp", "hypothesis", "params_json", "data_start", "data_end",
     "final_holdout", "status", "net_sharpe", "gross_sharpe", "max_drawdown", "turnover",

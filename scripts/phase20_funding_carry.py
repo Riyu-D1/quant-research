@@ -27,7 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
 from quant_research import funding_carry as FC
-from quant_research.auto_loop import TrialLedger, prior_trial_count
+from quant_research.auto_loop import AUTO_LOOP_BASE_TRIALS, TrialLedger
 
 SPEC_PATH = REPO / "configs" / "experiments" / "phase20_funding_carry.yaml"
 DATA_DIR = REPO / "data" / "phase20"
@@ -88,7 +88,7 @@ def run_experiment(spec: dict, data_dir: Path, out_dir: Path, log_path: Path,
     panels = load_panels(data_dir, spec)
     log(f"panels: {len(panels.funding.columns)} pairs, {len(panels.funding)} end-days")
     manifest = load_manifest(data_dir)
-    ledger = TrialLedger(Path(trial_ledger_path), prior_trial_count(REPO)) if trial_ledger_path else None
+    ledger = TrialLedger(Path(trial_ledger_path), AUTO_LOOP_BASE_TRIALS) if trial_ledger_path else None
     prereg = []
     if ledger:
         data_start, data_end = manifest.get("start", "2020-01-01"), manifest.get("end")
@@ -162,8 +162,9 @@ def cmd_report(args, spec: dict) -> None:
     output = json.loads(score_path.read_text())
     if output.get("spec_sha256") != spec["_sha256"]:
         sys.exit("phase20 spec hash changed after scoring; refusing to render stale results")
-    FC.write_report(output, DOC_PATH, Path(args.out_dir) / "report.md")
-    log(f"report written to {Path(args.out_dir) / 'report.md'}")
+    report_name = "report.md" if getattr(args, "score_name", "scores.json") == "scores.json" else Path(args.score_name).with_suffix(".md").name
+    FC.write_report(output, DOC_PATH, Path(args.out_dir) / report_name)
+    log(f"report written to {Path(args.out_dir) / report_name}")
 
 
 def main() -> None:

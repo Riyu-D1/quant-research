@@ -21,7 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
 from quant_research import funding_carry as FC
-from quant_research.auto_loop import TrialLedger, prior_trial_count
+from quant_research.auto_loop import AUTO_LOOP_BASE_TRIALS, TrialLedger
 from quant_research.crypto_microstructure import download_perp_daily, merge_daily_funding
 from quant_research.deflated import deflated_sharpe
 from quant_research.microstrategy import MicroConfig, run_microstructure_trial
@@ -248,7 +248,7 @@ def main() -> None:
     p.add_argument("command", choices=["run-trial", "run-next", "update-doc"])
     p.add_argument("--trial", choices=sorted(TRIAL_CONFIGS))
     args = p.parse_args()
-    ledger = TrialLedger(LEDGER_PATH, prior_trial_count(REPO))
+    ledger = TrialLedger(LEDGER_PATH, AUTO_LOOP_BASE_TRIALS)
     if args.command == "update-doc":
         update_doc(ledger)
         return
