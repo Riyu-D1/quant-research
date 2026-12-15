@@ -6,8 +6,7 @@ For a new family/market, seal the last 12 months before evaluation. Current late
 
 ## Queue
 
-1. **Volatility-scaled low-exposure MVRV follow-up** — family `crypto_onchain_timing` already sealed. Exactly one follow-up is allowed by the predeclared trigger below because AL0042 failed only on BTC beta; document the mechanism, predeclare exact sizing/rebalancing, then no further MVRV reparameterisations if it fails.
-2. **Open-interest/price quadrant cross-sectional crypto** — family `crypto_open_interest_cross_section`; seal 2025-12-15..2026-12-14. Predeclared top liquid USD-M perp universe; 4h or daily causal quadrant/momentum features; market-neutral cross-sectional book.
+1. **Open-interest/price quadrant cross-sectional crypto** — family `crypto_open_interest_cross_section`; seal 2025-12-15..2026-12-14. Predeclared top liquid USD-M perp universe; 4h or daily causal quadrant/momentum features; market-neutral cross-sectional book.
 3. **Polymarket calibration/favorite-longshot execution test** — family `prediction_market_calibration`; seal the last 12 months available in the selected dataset/API. Conservative spread/fees, volume/liquidity constraints, resolved point-in-time universe. Expected result is negative; run because it is a genuinely new market.
 4. **Crypto long-horizon reversal** — family already partially explored as `crypto_cross_section`; because the old 2026-06+ window is consumed there is no untouched holdout for this family. Research-only trial: 30-90 day loser-minus-winner reversal, market-neutral, existing Binance archive, explicit new reason = literature horizon differs from failed 7-day tests.
 5. **Daily crypto cointegration/pairs** — same consumed crypto family, research-only. Predeclared BTC/ETH/major-pair distance or cointegration rule, slow daily z-score entry/exit, realistic perp costs.
