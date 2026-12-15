@@ -1,0 +1,81 @@
+{
+ "passed": false,
+ "kill_rules": [
+  "net Sharpe < 0.7 on walk-forward",
+  "Sharpe < 0.5 excluding the single best year",
+  "edge disappears at 2x costs"
+ ],
+ "config": {
+  "hypothesis": "The stronger concentrated daily crypto order-flow signal persists enough over weekly holding to survive lower turnover costs",
+  "feature_set": [
+   "ret_1",
+   "ret_3",
+   "ret_7",
+   "ret_30",
+   "vol_20",
+   "taker_ratio",
+   "taker_z30",
+   "volume_z30",
+   "count_z30",
+   "adv_log",
+   "funding_1",
+   "funding_3",
+   "funding_7"
+  ],
+  "horizon_days": 1,
+  "train_start": "2020-01-01",
+  "test_start": "2023-01-01",
+  "test_end": "2026-05-31",
+  "min_train_days": 365,
+  "refit_every_days": 365,
+  "embargo_days": 2,
+  "top_bottom": 3,
+  "rebalance_days": 7,
+  "min_adv30_usd": 50000000.0,
+  "train_min_adv30_usd": 20000000.0,
+  "cost_multiplier": 1.0,
+  "lgbm_params": null
+ },
+ "base": {
+  "net_sharpe": -0.05324366529158982,
+  "gross_sharpe": 0.04381654494565995,
+  "sharpe_ex_best_year": -0.3214625610568958,
+  "best_year": "2026",
+  "yearly_sharpe": {
+   "2023": -1.3276812032334653,
+   "2024": -0.033979094981834636,
+   "2025": -0.03815906306231065,
+   "2026": 2.384314755060848
+  },
+  "mdd": -0.9555929244774197,
+  "turnover_ann": 90.75983162202242,
+  "costs": 0.25362078977202107,
+  "funding": 0.48431485622463155,
+  "beta_btc": -0.005397866209278253,
+  "top_symbol_pnl_share": 0.07051185136680378,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ },
+ "stress_2x": {
+  "net_sharpe": -0.15031517784009113,
+  "gross_sharpe": 0.04381654494565995,
+  "sharpe_ex_best_year": -0.4168319118033242,
+  "best_year": "2026",
+  "yearly_sharpe": {
+   "2023": -1.4749947576882174,
+   "2024": -0.13920424829205338,
+   "2025": -0.10909353098286993,
+   "2026": 2.267964609278524
+  },
+  "mdd": -0.9628889852599309,
+  "turnover_ann": 90.75983162202242,
+  "costs": 0.5072415795440421,
+  "funding": 0.48431485622463155,
+  "beta_btc": -0.005415350323030367,
+  "top_symbol_pnl_share": 0.07051185136680378,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ }
+}

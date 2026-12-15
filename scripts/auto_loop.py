@@ -8,6 +8,7 @@ any model fitting or backtest evaluation. Research data is hard-capped before
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 import sys
@@ -45,6 +46,14 @@ BASE_FEATURES = (
     "volume_z30", "count_z30", "adv_log",
 )
 FUNDING_FEATURES = ("funding_1", "funding_3", "funding_7")
+
+PHASE20_VARIANTS = {
+    "phase20_relaxed_entry_l7": {
+        "hypothesis": "The hedged funding-carry structure trades often enough at the still cost-aware 2x one-way entry threshold to retain net edge with fixed seven-day funding ranking",
+        "lookback": 7,
+        "entry_cost_multiplier": 1.0,
+    },
+}
 
 TRIAL_CONFIGS = {
     "micro_orderflow_lgbm_1d": MicroConfig(
@@ -279,6 +288,75 @@ def compact_result(result: dict) -> dict:
     return out
 
 
+def sharpe_excluding_best_year_simple(r: pd.Series, periods: float = 365.0) -> float:
+    best_year = r.groupby(r.index.year).sum().idxmax()
+    x = r[r.index.year != best_year].dropna()
+    sd = float(x.std())
+    return float(x.mean() / sd * math.sqrt(periods)) if len(x) > 1 and sd > 0 else 0.0
+
+
+def positive_symbol_share(contrib: pd.DataFrame) -> float:
+    total = contrib.sum(axis=0)
+    den = float(total.clip(lower=0.0).sum())
+    return float(total.max() / den) if den > 0 and len(total) else 0.0
+
+
+def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> dict:
+    data_start, data_end = "2020-01-01", "2026-05-31"
+    eval_start = "2021-01-01"
+    tid = ledger.preregister(spec_override["hypothesis"], {
+        "trial": name, "base_spec": "phase20_funding_carry.yaml", "lookback": spec_override["lookback"],
+        "entry_cost_multiplier": spec_override["entry_cost_multiplier"], "cost_model": "unchanged perp 5bps/spot 10bps + tiered slippage",
+    }, data_start, data_end)
+    try:
+        daily = pd.read_parquet(REPO / "data" / "phase20" / "daily.parquet")
+        funding = pd.read_parquet(REPO / "data" / "phase20" / "funding.parquet")
+        spec = copy.deepcopy(yaml.safe_load((REPO / "configs" / "experiments" / "phase20_funding_carry.yaml").read_text()))
+        spec["strategy"]["entry_cost_multiplier"] = float(spec_override["entry_cost_multiplier"])
+        panels = FC.build_panels(daily, funding, spec)
+        L = int(spec_override["lookback"])
+        targets = FC.carry_targets(panels, L, spec, multiplier=1.0)[0]
+        ev = FC.evaluate_targets(panels, targets, spec, eval_start, data_end, multiplier=1.0)
+        gross_frames = FC.pair_frames(panels, spec, multiplier=0.0)
+        ev_gross = FC.evaluate_targets(panels, targets, spec, eval_start, data_end, multiplier=1.0, frames=gross_frames)
+        stress_targets = FC.carry_targets(panels, L, spec, multiplier=2.0)[0]
+        ev_stress = FC.evaluate_targets(panels, stress_targets, spec, eval_start, data_end, multiplier=2.0)
+        benches = FC.benchmark_returns(panels)
+        summ = FC.summarize(ev, eval_start, data_end, benches)
+        r = ev["daily"].loc[eval_start:data_end].dropna()
+        rg = ev_gross["daily"].loc[eval_start:data_end].dropna()
+        rs = ev_stress["daily"].loc[eval_start:data_end].dropna()
+        metrics = {
+            "net_sharpe": float(summ["sharpe"]), "gross_sharpe": float(FC.sharpe365(rg)),
+            "sharpe_ex_best_year": float(sharpe_excluding_best_year_simple(r)),
+            "mdd": float(summ["mdd"]), "turnover_ann": float(summ["turnover_ann"]),
+            "costs": float(summ["costs"]), "beta_btc": float(summ["beta_btc"]),
+            "top_symbol_pnl_share": positive_symbol_share(ev["contrib"].loc[eval_start:data_end]),
+            "n_days": int(summ["n_days"]), "start": summ["start"], "end": summ["end"],
+            "time_in_market": float(summ["time_in_market"]), "funding": float(summ["funding"]),
+            "stress_2x_net_sharpe": float(FC.sharpe365(rs)),
+        }
+        kill = []
+        if metrics["net_sharpe"] < 0.7: kill.append("net Sharpe < 0.7 on walk-forward")
+        if metrics["sharpe_ex_best_year"] < 0.5: kill.append("Sharpe < 0.5 excluding the single best year")
+        if metrics["stress_2x_net_sharpe"] <= 0.0: kill.append("edge disappears at 2x costs")
+        if abs(metrics["beta_btc"]) > 0.3: kill.append("|beta| > 0.3 to BTC")
+        if metrics["top_symbol_pnl_share"] > 0.5: kill.append("more than 50% of P&L from one symbol")
+        metrics["kill_rules"] = kill
+        metrics["passed"] = not kill
+        artifact = ARTIFACT_DIR / f"{tid}_{name}.json"
+        write_json(artifact, metrics)
+        r.to_frame("net").to_csv(ARTIFACT_DIR / f"{tid}_{name}_daily.csv")
+        out_metrics = {k: metrics[k] for k in ("net_sharpe", "gross_sharpe", "mdd", "turnover_ann", "costs", "beta_btc", "top_symbol_pnl_share")}
+        out_metrics.update({"passed": metrics["passed"], "kill_rules": kill, "artifact": str(artifact.relative_to(REPO))})
+        ledger.complete(tid, out_metrics)
+        log(f"{name} complete: net Sharpe {metrics['net_sharpe']:.3f}, passed={metrics['passed']}")
+        return metrics
+    except Exception as e:
+        ledger.fail(tid, e)
+        raise
+
+
 def run_trial(name: str, cfg: MicroConfig, ledger: TrialLedger) -> dict:
     spec = load_spec()
     data_start, data_end = "2020-01-01", cfg.test_end
@@ -443,6 +521,8 @@ def main() -> None:
             run_etf_trial(args.trial, ETF_TRIALS[args.trial], ledger)
         elif args.trial in FX_TRIALS:
             run_fx_candidate(args.trial, FX_TRIALS[args.trial], ledger)
+        elif args.trial in PHASE20_VARIANTS:
+            run_phase20_variant(args.trial, PHASE20_VARIANTS[args.trial], ledger)
         else:
             run_micro_factor_candidate(args.trial, {**MICRO_FACTOR_TRIALS, **MICRO_HOLDING_TRIALS}[args.trial], ledger)
         update_doc(ledger)
@@ -455,7 +535,7 @@ def main() -> None:
                 existing.add(params["trial"])
         except json.JSONDecodeError:
             pass
-    todo = [name for name in [*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *MICRO_FACTOR_TRIALS, *MICRO_HOLDING_TRIALS] if name not in existing]
+    todo = [name for name in [*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *PHASE20_VARIANTS, *MICRO_FACTOR_TRIALS, *MICRO_HOLDING_TRIALS] if name not in existing]
     if not todo:
         log("no predeclared untested microstructure trials remain")
         update_doc(ledger)
@@ -468,6 +548,8 @@ def main() -> None:
         run_etf_trial(name, ETF_TRIALS[name], ledger)
     elif name in FX_TRIALS:
         run_fx_candidate(name, FX_TRIALS[name], ledger)
+    elif name in PHASE20_VARIANTS:
+        run_phase20_variant(name, PHASE20_VARIANTS[name], ledger)
     else:
         run_micro_factor_candidate(name, {**MICRO_FACTOR_TRIALS, **MICRO_HOLDING_TRIALS}[name], ledger)
     update_doc(ledger)

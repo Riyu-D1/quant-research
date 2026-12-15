@@ -8,7 +8,7 @@ Started: 2026-12-15, branch `research/auto-loop`.
 - Research, training, walk-forward selection and feature exploration end no later than **2026-05-31**.
 - Only the final one-shot evaluation may read the sealed window, once per candidate, for at most three candidates.
 - Every backtest/configuration is appended to `results/auto_loop/trials.csv` before it runs; rows are never deleted.
-- Inherited trial count before this loop: **1,915**. Current true total including this loop: **1942**.
+- Inherited trial count before this loop: **1,915**. Current true total including this loop: **1945**.
 - Kill rules: net Sharpe < 0.7; Sharpe < 0.5 excluding the best year; edge gone at 2x costs; |beta| > 0.3; or >50% of P&L from one symbol.
 - No paper trading, meta bot, live trading, real orders, paper orders, paid data, or workflow enablement.
 - GPU status: the T4 is attached but the NVIDIA driver is not installed; no GPU model has run because the user has not yet chosen session-only installation versus a blueprint update.
@@ -33,18 +33,21 @@ Started: 2026-12-15, branch `research/auto-loop`.
 | 14 | AL0024 | phase20 funding carry dev candidate | 0.000 | phase20 KILL | frozen spec mostly flat; validation/holdout zero; mdd 0.0%, beta 0.00 |
 | 15 | AL0025 | phase20 funding carry holdout selected lookback | 0.000 | phase20 KILL | frozen spec mostly flat; validation/holdout zero; mdd 0.0%, beta 0.00 |
 | 16 | AL0009 | Six-month FX time-series momentum without carry survives 3bps execution costs | -0.020 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -26.2%, beta -0.04 |
-| 17 | AL0017 | A wider weekly crypto momentum basket reduces concentration and turnover while retaining g… | -0.096 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -43.6%, beta -0.02 |
-| 18 | AL0015 | Weekly rebalancing lets positive gross crypto taker-flow momentum survive lower turnover c… | -0.133 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -74.0%, beta 0.00 |
-| 19 | AL0010 | Crypto daily order-flow/microstructure features predict next-day cross-sectional returns w… | -0.660 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -97.7%, beta -0.04 |
-| 20 | AL0026 | Adding settled funding history improves daily crypto microstructure cross-sectional predic… | -0.698 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -96.9%, beta -0.02 |
-| 21 | AL0013 | Crypto seven-day winners and losers mean-revert cross-sectionally after liquidity and cost… | -0.934 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -95.6%, beta 0.06 |
-| 22 | AL0012 | Crypto taker-flow imbalance persists cross-sectionally after liquidity and cost filters | -0.961 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -80.3%, beta -0.02 |
-| 23 | AL0011 | Crypto taker-flow extremes mean-revert cross-sectionally after liquidity and cost filters | -2.015 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -93.8%, beta 0.02 |
+| 17 | AL0030 | The stronger concentrated daily crypto order-flow signal persists enough over weekly holdi… | -0.053 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -95.6%, beta -0.01 |
+| 18 | AL0017 | A wider weekly crypto momentum basket reduces concentration and turnover while retaining g… | -0.096 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -43.6%, beta -0.02 |
+| 19 | AL0015 | Weekly rebalancing lets positive gross crypto taker-flow momentum survive lower turnover c… | -0.133 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -74.0%, beta 0.00 |
+| 20 | AL0028 | A seven-day funding-aware crypto order-flow LightGBM label with weekly holding reduces tur… | -0.346 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -83.7%, beta -0.09 |
+| 21 | AL0029 | Funding features improve a seven-day funding-aware crypto order-flow LightGBM label with w… | -0.350 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -87.1%, beta -0.11 |
+| 22 | AL0010 | Crypto daily order-flow/microstructure features predict next-day cross-sectional returns w… | -0.660 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -97.7%, beta -0.04 |
+| 23 | AL0026 | Adding settled funding history improves daily crypto microstructure cross-sectional predic… | -0.698 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -96.9%, beta -0.02 |
+| 24 | AL0013 | Crypto seven-day winners and losers mean-revert cross-sectionally after liquidity and cost… | -0.934 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -95.6%, beta 0.06 |
+| 25 | AL0012 | Crypto taker-flow imbalance persists cross-sectionally after liquidity and cost filters | -0.961 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -80.3%, beta -0.02 |
+| 26 | AL0011 | Crypto taker-flow extremes mean-revert cross-sectionally after liquidity and cost filters | -2.015 | killed | net Sharpe < 0.7 on walk-forward; Sharpe < 0.5 excluding the single best year; mdd -93.8%, beta 0.02 |
 
 ## Plain-English running notes
 
 The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.
-Best-candidate deflated Sharpe probability: 0.000 (benchmark Sharpe 2.400, true total trials 1942).
+Best-candidate deflated Sharpe probability: 0.000 (benchmark Sharpe 2.187, true total trials 1945; trial-Sharpe dispersion uses this loop's completed candidates because inherited per-trial Sharpes are unavailable).
 Registered but unfinished trials: AL0001, AL0005, AL0006.
 Phase-20 repaired verdict: KILL under the unchanged predeclared spec. The original all-flat bug is fixed (positions opened on six 2021 decision days), but the strict funding/cost entry threshold left 2022-2024 and the 2025+ validation window flat. See docs/PHASE20_FUNDING_CARRY.md.
 Non-decision trials: AL0001 failed in the reporting harness; AL0002 used raw rather than cash-excess multi-asset Sharpe and is superseded by AL0003.
