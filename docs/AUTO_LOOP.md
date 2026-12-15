@@ -5,26 +5,24 @@ Started: 2026-12-15, branch `research/auto-loop`.
 ## Fixed rules
 
 - Final hold-out is sealed from **2026-06-01 inclusive** through the latest available data.
-- Research, training, walk-forward selection and feature exploration must end no later than **2026-05-31**.
+- Research, training, walk-forward selection and feature exploration end no later than **2026-05-31**.
 - Only the final one-shot evaluation may read the sealed window, once per candidate, for at most three candidates.
-- Every backtest/configuration is appended to `results/auto_loop/trials.csv` before it runs; result rows are appended afterward and rows are never deleted.
-- The inherited trial count from `results/holdout_log.jsonl` is **1,915** before this loop. New ledger trial IDs increment the true count used for deflated Sharpe reporting.
-- Kill rules are fixed: walk-forward net Sharpe below 0.7; Sharpe below 0.5 excluding the single best year; edge gone at 2x costs; absolute beta above 0.3 to BTC for crypto or SPY otherwise; or more than half of P&L from one symbol.
+- Every backtest/configuration is appended to `results/auto_loop/trials.csv` before it runs; rows are never deleted.
+- Inherited trial count before this loop: **1,915**. Current true total including this loop: **1918**.
+- Kill rules: net Sharpe < 0.7; Sharpe < 0.5 excluding the best year; edge gone at 2x costs; |beta| > 0.3; or >50% of P&L from one symbol.
 - No paper trading, meta bot, live trading, real orders, paper orders, paid data, or workflow enablement.
 
 ## Leaderboard
 
-No auto-loop trials have completed yet.
-
 | rank | trial | idea | walk-forward net Sharpe | status | notes |
-|---|---|---|---:|---|---|
-| — | — | — | — | — | infrastructure and phase-20 bug fix in progress |
+|---:|---|---|---:|---|---|
+| 1 | AL0003 | Multi-asset vote trend with inverse-vol sizing and 10% vol target survives ETF trading cos… | 0.515 | completed | mdd -15.1%, beta 0.13 |
 
 ## Plain-English running notes
 
-The first task is not a new alpha trial: phase 20 produced an impossible/bug-shaped result in which the predeclared funding-carry books effectively never held positions. The immediate work is to reproduce the data pipeline, identify the implementation defect, prove position opening with a regression test, and rerun exactly the declared phase-20 lookbacks and kill rules. That rerun is logged as trials because every run counts, even when it repairs a bug.
-
-The GPU was requested because this session image started without one despite the task brief expecting a T4. CPU-only work is proceeding while that approval is pending.
+The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.
+Registered but unfinished trials: AL0001.
+Non-decision trials: AL0001 failed in the reporting harness; AL0002 used raw rather than cash-excess multi-asset Sharpe and is superseded by AL0003.
 
 ## Final verdict
 

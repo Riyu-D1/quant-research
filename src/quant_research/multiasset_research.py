@@ -164,10 +164,18 @@ def evaluate_etf_book(ret: pd.DataFrame, targets: dict, *, cost_bps: float = 7.5
     yearly = {str(y): sharpe252(g) for y, g in r.groupby(r.index.year)}
     best = max(yearly, key=yearly.get) if yearly else None
     ex = r[r.index.year != int(best)] if best else r
+    cash = ret[CASH].reindex(r.index).fillna(0.0)
+    excess = r - cash
+    gross = r + sim["cost"].reindex(r.index).fillna(0.0)
+    gross_excess = gross - cash
+    yearly_x = {str(y): sharpe252(g - cash.reindex(g.index).fillna(0.0)) for y, g in excess.groupby(excess.index.year)}
+    best_x = max(yearly_x, key=yearly_x.get) if yearly_x else None
+    ex = excess[excess.index.year != int(best_x)] if best_x else excess
     return {
         "daily": pd.DataFrame({"net": r, "cost": sim["cost"], "turnover": sim["turnover"]}),
-        "net_sharpe": sharpe252(r), "gross_sharpe": sharpe252(r + sim["cost"].reindex(r.index).fillna(0.0)),
-        "sharpe_ex_best_year": sharpe252(ex), "best_year": best, "yearly_sharpe": yearly,
+        "net_sharpe": sharpe252(excess), "net_sharpe_rf0": sharpe252(r),
+        "gross_sharpe": sharpe252(gross_excess), "gross_sharpe_rf0": sharpe252(gross),
+        "sharpe_ex_best_year": sharpe252(ex), "best_year": best_x, "yearly_sharpe": yearly_x,
         "mdd": float((eq / eq.cummax() - 1.0).min()), "turnover_ann": float(sim["turnover"].mean() * PERIODS_PER_YEAR),
         "costs": float(sim["cost"].sum()), "beta_spy": beta_to(r, ret["SPY"]),
         "top_symbol_pnl_share": float(positive.max() / possum) if possum > 0 else float("nan"),

@@ -31,6 +31,10 @@ LEDGER_PATH = REPO / "results" / "auto_loop" / "trials.csv"
 ARTIFACT_DIR = REPO / "results" / "auto_loop"
 CACHE_DIR = REPO / "data" / "cache"
 DOC_PATH = REPO / "docs" / "AUTO_LOOP.md"
+# Completed but not decision-eligible: AL0001 crashed in the reporting harness;
+# AL0002 scored multi-asset Sharpe without subtracting the cash return. Both
+# rows stay in the immutable ledger and in the true trial count.
+NON_DECISION_TRIALS = {"AL0001", "AL0002"}
 
 BASE_FEATURES = (
     "ret_1", "ret_3", "ret_7", "ret_30", "vol_20", "taker_ratio", "taker_z30",
@@ -224,6 +228,8 @@ def ledger_table_rows(ledger: TrialLedger) -> list[dict]:
 
 
 def best_dsr(ledger: TrialLedger, done: list[dict]) -> dict | None:
+    if len(done) < 5:
+        return None
     if not done:
         return None
     best = max(done, key=lambda r: r["sharpe"])
@@ -231,12 +237,13 @@ def best_dsr(ledger: TrialLedger, done: list[dict]) -> dict | None:
     if not files:
         return None
     ret = pd.read_csv(files[0], index_col=0, parse_dates=True)["net"]
-    return deflated_sharpe(ret, ledger.total_trials(), [r["sharpe"] for r in done], periods_per_year=365.0)
+    periods = 252.0 if "etf_" in files[0].name else 365.0
+    return deflated_sharpe(ret, ledger.total_trials(), [r["sharpe"] for r in done], periods_per_year=periods)
 
 
 def update_doc(ledger: TrialLedger) -> None:
     rows = ledger_table_rows(ledger)
-    done = [r for r in rows if r["status"] == "completed" and "sharpe" in r]
+    done = [r for r in rows if r["status"] == "completed" and "sharpe" in r and r["tid"] not in NON_DECISION_TRIALS]
     done.sort(key=lambda r: r["sharpe"], reverse=True)
     total = ledger.total_trials()
     dsr = best_dsr(ledger, done)
@@ -275,6 +282,7 @@ def update_doc(ledger: TrialLedger) -> None:
         )
     if pending:
         lines.append(f"Registered but unfinished trials: {', '.join(r['tid'] for r in pending)}.")
+    lines.append("Non-decision trials: AL0001 failed in the reporting harness; AL0002 used raw rather than cash-excess multi-asset Sharpe and is superseded by AL0003.")
     lines += ["", "## Final verdict", "", "Not reached. The sealed 2026-06-01+ hold-out has not been read.", ""]
     DOC_PATH.write_text("\n".join(lines))
 
