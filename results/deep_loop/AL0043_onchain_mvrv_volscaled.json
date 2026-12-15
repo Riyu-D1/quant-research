@@ -1,0 +1,124 @@
+{
+  "base": {
+    "best_year": "2021",
+    "beta_btc": 0.17470248343568795,
+    "costs": 0.015110978340778299,
+    "end": "2025-11-30",
+    "gross_sharpe": 0.9811073164703399,
+    "mdd": -0.2373554524048309,
+    "mean_gross_exposure": 0.1954916108388722,
+    "n_days": 2161,
+    "net_sharpe": 0.9632739601606111,
+    "sharpe_ex_best_year": 0.7668466719391356,
+    "start": "2020-01-01",
+    "top_symbol_pnl_share": 0.29729286612474215,
+    "turnover_ann": 1.7128485884369469,
+    "yearly_sharpe": {
+      "2020": 1.0890635388023038,
+      "2021": 2.213113450863124,
+      "2022": -0.5118441648451018,
+      "2023": 1.5780797649587486,
+      "2024": 1.862350829404815,
+      "2025": -0.06789878585618249
+    }
+  },
+  "data_rows": {
+    "aligned": 15127,
+    "binance_spot": 15344,
+    "coinmetrics": 15344
+  },
+  "hypothesis": "The beta-only failure of AL0042 is caused by unscaled outright crypto exposure; conservative realized-volatility scaling with weekly rebalancing can reduce market beta while preserving the slow MVRV regime allocation after costs.",
+  "kill_reasons": [],
+  "params": {
+    "costs": {
+      "slippage_bps_per_side": {
+        "adv30_gte_100m": 2.0,
+        "adv30_gte_50m": 5.0,
+        "otherwise": 10.0
+      },
+      "spot_fee_bps_per_side": 10.0,
+      "stress_multiplier": 2.0
+    },
+    "data": {
+      "assets": [
+        "btc",
+        "eth",
+        "ltc",
+        "bch",
+        "xrp",
+        "doge",
+        "etc"
+      ],
+      "end": "2025-11-30",
+      "metric": "CapMVRVCur",
+      "start": "2019-12-01",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "LTCUSDT",
+        "BCHUSDT",
+        "XRPUSDT",
+        "DOGEUSDT",
+        "ETCUSDT"
+      ]
+    },
+    "evaluation": {
+      "end": "2025-11-30",
+      "execution": "same decision-day open on Mondays only, using only metric data lagged two calendar days and open-to-open returns completed before that open",
+      "model": "fixed causal rule; no fitted parameters",
+      "rebalance_weekday": 0,
+      "return_convention": "open-to-open spot returns; positions drift between Monday rebalances",
+      "start": "2020-01-01"
+    },
+    "family": "crypto_onchain_timing",
+    "hypothesis": "The beta-only failure of AL0042 is caused by unscaled outright crypto exposure; conservative realized-volatility scaling with weekly rebalancing can reduce market beta while preserving the slow MVRV regime allocation after costs.",
+    "kill_rules": {
+      "ex_best_year_sharpe_minimum": 0.5,
+      "max_abs_beta_btc": 0.3,
+      "max_top_symbol_pnl_share": 0.5,
+      "net_sharpe_minimum": 0.7,
+      "stress_edge_must_survive": true
+    },
+    "name": "onchain_mvrv_volscaled_weekly_spot_basket",
+    "signal": {
+      "gross_exposure_cap": 0.3,
+      "min_adv30_usd": 10000000,
+      "per_score_weight": 0.05,
+      "publication_lag_calendar_days": 2,
+      "score_bands": {
+        "mvrv_lt_1": 3,
+        "mvrv_lt_2": 2,
+        "mvrv_lt_3": 1,
+        "otherwise": 0
+      },
+      "volatility_lookback_days": 60,
+      "volatility_scale_cap": 1.0,
+      "volatility_target_annual": 0.2
+    }
+  },
+  "stress_2x": {
+    "best_year": "2021",
+    "beta_btc": 0.17467846889922703,
+    "costs": 0.030221956681556597,
+    "end": "2025-11-30",
+    "gross_sharpe": 0.9811073164703399,
+    "mdd": -0.23835673761722675,
+    "mean_gross_exposure": 0.1954916108388722,
+    "n_days": 2161,
+    "net_sharpe": 0.945427667664986,
+    "sharpe_ex_best_year": 0.7483869354249869,
+    "start": "2020-01-01",
+    "top_symbol_pnl_share": 0.29729286612474215,
+    "turnover_ann": 1.7128485884369469,
+    "yearly_sharpe": {
+      "2020": 1.0726181955743292,
+      "2021": 2.198472139639645,
+      "2022": -0.5260007130295716,
+      "2023": 1.554625086715127,
+      "2024": 1.8407045063430874,
+      "2025": -0.08507690769842685
+    }
+  },
+  "trial_id": "AL0043",
+  "verdict": "SURVIVES_WALK_FORWARD"
+}
