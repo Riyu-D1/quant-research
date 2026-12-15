@@ -164,6 +164,7 @@ def evaluate_predictions(pred: pd.DataFrame, cfg: MicroConfig, *, cost_multiplie
     q = int(cfg.top_bottom)
     rows, contrib_parts = [], []
     prev_w = pd.Series(dtype=float)
+    last_adv = {}
     for day, g in pred.groupby("date", sort=True):
         g = g.dropna(subset=["prediction", "adv30"]).copy()
         g = g[g["adv30"] >= float(cfg.min_adv30_usd)]
@@ -178,17 +179,27 @@ def evaluate_predictions(pred: pd.DataFrame, cfg: MicroConfig, *, cost_multiplie
         book = pd.concat([shorts, longs])
         w = book.set_index("perp")["weight"]
         all_idx = w.index.union(prev_w.index)
-        delta = w.reindex(all_idx).fillna(0.0) - prev_w.reindex(all_idx).fillna(0.0)
-        adv = book.set_index("perp")["adv30"].reindex(all_idx).ffill().fillna(float(cfg.min_adv30_usd))
-        costs = (delta.abs() * tiered_perp_cost(adv, cost_multiplier)).sum()
+        target_delta = w.reindex(all_idx).fillna(0.0) - prev_w.reindex(all_idx).fillna(0.0)
         fwd = book.set_index("perp")["fwd_ret"].fillna(0.0)
         ffun = book.set_index("perp")["fwd_funding"].fillna(0.0)
+        # Daily band-zero rebalancing also undoes notional drift inside a
+        # position. Use the first-order dollar move |w*r| for both long and
+        # short notionals; this is approximate but materially more honest than
+        # charging only name/weight changes.
+        drift = (w * fwd).abs()
+        for sym, val in book.set_index("perp")["adv30"].items():
+            last_adv[sym] = float(val)
+        adv_vals = pd.Series({sym: last_adv.get(sym, float(cfg.min_adv30_usd)) for sym in all_idx})
+        turnover_vec = target_delta.abs()
+        turnover_vec.loc[drift.index] = turnover_vec.loc[drift.index].fillna(0.0) + drift
+        adv = adv_vals.reindex(turnover_vec.index).fillna(float(cfg.min_adv30_usd))
+        costs = float((turnover_vec * tiered_perp_cost(adv, cost_multiplier)).sum())
         price_pl = float((w * fwd).sum())
         funding_pl = float((-w * ffun).sum())
         gross = price_pl + funding_pl
-        net = gross - float(costs)
-        rows.append({"date": pd.Timestamp(day), "gross": gross, "net": net, "costs": float(costs),
-                     "turnover": float(delta.abs().sum()), "price_pl": price_pl, "funding_pl": funding_pl})
+        net = gross - costs
+        rows.append({"date": pd.Timestamp(day), "gross": gross, "net": net, "costs": costs,
+                     "turnover": float(turnover_vec.sum()), "price_pl": price_pl, "funding_pl": funding_pl})
         contrib_parts.append((w * (fwd.fillna(0.0) - ffun.fillna(0.0))).rename(pd.Timestamp(day)))
         prev_w = w
     if not rows:
