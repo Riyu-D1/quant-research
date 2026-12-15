@@ -100,6 +100,8 @@ MICRO_HOLDING_TRIALS = {
         "Weekly rebalancing lets positive gross crypto thirty-day momentum survive lower turnover costs"),
     "micro_ret30_momentum_7d_q10": ("ret_30", 1, {"rebalance_days": 7, "top_bottom": 10},
         "A wider weekly crypto momentum basket reduces concentration and turnover while retaining gross momentum"),
+    "micro_funding_carry_7d": ("funding_7", -1, {"rebalance_days": 7},
+        "Shorting high-funding perps and long low-funding perps captures weekly cross-sectional funding carry after one-leg costs"),
 }
 
 FX_TRIALS = {
