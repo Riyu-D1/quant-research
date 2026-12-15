@@ -25,7 +25,7 @@ from quant_research.auto_loop import AUTO_LOOP_BASE_TRIALS, TrialLedger
 from quant_research.crypto_microstructure import download_perp_daily, merge_daily_funding
 from quant_research.deflated import deflated_sharpe
 from quant_research.fx_research import load_fx_data, run_fx_trial
-from quant_research.microstrategy import MicroConfig, run_microstructure_trial
+from quant_research.microstrategy import MicroConfig, run_micro_factor_trial, run_microstructure_trial
 from quant_research.multiasset_research import load_etf_panel, run_etf_trend
 
 LEDGER_PATH = REPO / "results" / "auto_loop" / "trials.csv"
@@ -62,6 +62,13 @@ TRIAL_CONFIGS = {
 ETF_TRIALS = {
     "etf_trend_vote_voltarget": "Multi-asset vote trend with inverse-vol sizing and 10% vol target survives ETF trading costs",
     "etf_tsmom12_voltarget": "Multi-asset 12-month time-series momentum with inverse-vol sizing and 10% vol target survives ETF trading costs",
+}
+
+MICRO_FACTOR_TRIALS = {
+    "micro_taker_reversal": ("taker_z30", -1, "Crypto taker-flow extremes mean-revert cross-sectionally after liquidity and cost filters"),
+    "micro_taker_momentum": ("taker_z30", 1, "Crypto taker-flow imbalance persists cross-sectionally after liquidity and cost filters"),
+    "micro_ret7_reversal": ("ret_7", -1, "Crypto seven-day winners and losers mean-revert cross-sectionally after liquidity and cost filters"),
+    "micro_ret30_momentum": ("ret_30", 1, "Crypto thirty-day momentum persists cross-sectionally after liquidity and cost filters"),
 }
 
 FX_TRIALS = {
@@ -186,6 +193,36 @@ def run_fx_candidate(name: str, hypothesis: str, ledger: TrialLedger) -> dict:
             "net_sharpe", "gross_sharpe", "sharpe_ex_best_year", "mdd", "turnover_ann", "costs",
             "top_symbol_pnl_share", "n_days", "start", "end")}
         metrics["beta"] = result["base"]["beta_spy"]
+        metrics.update({"passed": result["passed"], "kill_rules": result["kill_rules"],
+                        "stress_2x_net_sharpe": result["stress_2x"]["net_sharpe"],
+                        "artifact": str(artifact.relative_to(REPO))})
+        ledger.complete(tid, metrics)
+        log(f"{name} complete: net Sharpe {metrics['net_sharpe']:.3f}, passed={result['passed']}")
+        return result
+    except Exception as e:
+        ledger.fail(tid, e)
+        raise
+
+
+def run_micro_factor_candidate(name: str, spec_tuple: tuple, ledger: TrialLedger) -> dict:
+    factor, direction, hypothesis = spec_tuple
+    spec = load_spec()
+    cfg = MicroConfig(hypothesis=hypothesis, feature_set=(factor,))
+    tid = ledger.preregister(hypothesis, {
+        "trial": name, "model": "fixed causal cross-sectional factor", "factor": factor, "direction": direction,
+        "top_bottom": cfg.top_bottom, "min_adv30_usd": cfg.min_adv30_usd,
+        "cost_model": "perp 5bps taker + tiered slippage",
+    }, "2020-01-01", cfg.test_end)
+    try:
+        daily = load_micro_daily(spec, "2020-01-01", cfg.test_end)
+        result = run_micro_factor_trial(daily, cfg, factor, direction)
+        artifact = ARTIFACT_DIR / f"{tid}_{name}.json"
+        write_json(artifact, compact_result(result))
+        result["base"]["daily"]["net"].to_frame("net").to_csv(ARTIFACT_DIR / f"{tid}_{name}_daily.csv")
+        metrics = {k: result["base"][k] for k in (
+            "net_sharpe", "gross_sharpe", "sharpe_ex_best_year", "mdd", "turnover_ann", "costs",
+            "beta_btc", "top_symbol_pnl_share", "n_days", "start", "end")}
+        metrics["beta"] = metrics.pop("beta_btc")
         metrics.update({"passed": result["passed"], "kill_rules": result["kill_rules"],
                         "stress_2x_net_sharpe": result["stress_2x"]["net_sharpe"],
                         "artifact": str(artifact.relative_to(REPO))})
@@ -325,7 +362,7 @@ def update_doc(ledger: TrialLedger) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("command", choices=["run-trial", "run-next", "update-doc"])
-    p.add_argument("--trial", choices=sorted([*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS]))
+    p.add_argument("--trial", choices=sorted([*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *MICRO_FACTOR_TRIALS]))
     args = p.parse_args()
     ledger = TrialLedger(LEDGER_PATH, AUTO_LOOP_BASE_TRIALS)
     if args.command == "update-doc":
@@ -338,8 +375,10 @@ def main() -> None:
             run_trial(args.trial, TRIAL_CONFIGS[args.trial], ledger)
         elif args.trial in ETF_TRIALS:
             run_etf_trial(args.trial, ETF_TRIALS[args.trial], ledger)
-        else:
+        elif args.trial in FX_TRIALS:
             run_fx_candidate(args.trial, FX_TRIALS[args.trial], ledger)
+        else:
+            run_micro_factor_candidate(args.trial, MICRO_FACTOR_TRIALS[args.trial], ledger)
         update_doc(ledger)
         return
     existing = set()
@@ -350,7 +389,7 @@ def main() -> None:
                 existing.add(params["trial"])
         except json.JSONDecodeError:
             pass
-    todo = [name for name in [*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS] if name not in existing]
+    todo = [name for name in [*TRIAL_CONFIGS, *ETF_TRIALS, *FX_TRIALS, *MICRO_FACTOR_TRIALS] if name not in existing]
     if not todo:
         log("no predeclared untested microstructure trials remain")
         update_doc(ledger)
@@ -361,8 +400,10 @@ def main() -> None:
         run_trial(name, TRIAL_CONFIGS[name], ledger)
     elif name in ETF_TRIALS:
         run_etf_trial(name, ETF_TRIALS[name], ledger)
-    else:
+    elif name in FX_TRIALS:
         run_fx_candidate(name, FX_TRIALS[name], ledger)
+    else:
+        run_micro_factor_candidate(name, MICRO_FACTOR_TRIALS[name], ledger)
     update_doc(ledger)
 
 

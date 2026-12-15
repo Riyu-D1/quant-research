@@ -230,6 +230,32 @@ def evaluate_predictions(pred: pd.DataFrame, cfg: MicroConfig, *, cost_multiplie
     }
 
 
+def run_micro_factor_trial(daily: pd.DataFrame, cfg: MicroConfig, factor: str, direction: int) -> dict:
+    """Causal fixed-factor long/short trial on the same dates, universe and costs as the ML trials."""
+    frame = build_feature_frame(daily)
+    frame["date"] = pd.to_datetime(frame["date"])
+    pred = frame[(frame["date"] >= pd.Timestamp(cfg.test_start)) & (frame["date"] <= pd.Timestamp(cfg.test_end))].copy()
+    pred = pred.dropna(subset=[factor, "fwd_ret", "adv30"])
+    if pred.empty:
+        raise RuntimeError("no fixed-factor prediction rows")
+    pred["prediction"] = float(direction) * pred[factor].astype(float)
+    base = evaluate_predictions(pred, cfg, cost_multiplier=1.0)
+    stress = evaluate_predictions(pred, cfg, cost_multiplier=2.0)
+    kills = []
+    if base["net_sharpe"] < 0.7:
+        kills.append("net Sharpe < 0.7 on walk-forward")
+    if base["sharpe_ex_best_year"] < 0.5:
+        kills.append("Sharpe < 0.5 excluding the single best year")
+    if stress["net_sharpe"] <= 0.0:
+        kills.append("edge disappears at 2x costs")
+    if not np.isfinite(base["beta_btc"]) or abs(base["beta_btc"]) > 0.3:
+        kills.append("|beta| > 0.3 to BTC")
+    if not np.isfinite(base["top_symbol_pnl_share"]) or base["top_symbol_pnl_share"] > 0.5:
+        kills.append("more than 50% of P&L from one symbol")
+    return {"config": {**cfg.__dict__, "factor": factor, "direction": direction}, "base": base,
+            "stress_2x": stress, "kill_rules": kills, "passed": not kills, "predictions": pred}
+
+
 def run_microstructure_trial(daily: pd.DataFrame, cfg: MicroConfig) -> dict:
     frame = build_feature_frame(daily)
     pred = fit_predict(frame, cfg)
