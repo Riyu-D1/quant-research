@@ -1,4 +1,6 @@
+import copy
 import io
+import itertools
 import json
 import sys
 import zipfile
@@ -367,3 +369,34 @@ def test_score_median_uses_only_the_point_in_time_eligible_universe():
     first_day, first_tg = next((d, tg) for d, tg in targets.items() if tg)
     assert set(first_tg) == {"A1USDT"}
     assert score.loc[first_day, "A2USDT"] < 0.0
+
+
+def test_exit_rank_hysteresis_reduces_target_switching():
+    idx = pd.date_range("2024-01-01", periods=4, freq="D")
+    cols = ["A", "B", "C", "D", "E", "F", "G"]
+    funding = pd.DataFrame(0.001, index=idx, columns=cols)
+    # A/B are persistent leaders. C sits near the boundary while D/E rotate
+    # through the last top-three slot, so a plain top-three book churns while
+    # a top-three/exit-at-six book keeps the near-boundary incumbent.
+    funding["A"] = 0.010; funding["B"] = 0.009; funding["C"] = 0.0065
+    funding["D"] = [0.007, 0.002, 0.007, 0.002]
+    funding["E"] = [0.002, 0.007, 0.002, 0.007]
+    funding["F"] = 0.006
+    spot_ret = pd.DataFrame(0.0, index=idx, columns=cols)
+    perp_ret = pd.DataFrame(0.0, index=idx, columns=cols)
+    adv = pd.DataFrame(1e8, index=idx, columns=cols)
+    eligible = pd.DataFrame(True, index=idx, columns=cols)
+    last_valid = pd.Series(pd.Timestamp("2024-12-31"), index=cols)
+    p = FC.Panels(funding=funding, spot_ret=spot_ret, perp_ret=perp_ret,
+                  spot_adv=adv, perp_adv=adv, eligible=eligible, last_valid=last_valid)
+    spec = copy.deepcopy(SPEC)
+    spec["strategy"]["k"] = 3
+    spec["strategy"]["absolute_threshold"] = False
+    spec["strategy"]["positive_score_required"] = False
+    plain, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    spec["strategy"]["exit_rank"] = 6
+    sticky, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    def switches(targets):
+        return sum(len(set(targets[a]) ^ set(targets[b])) for a, b in itertools.pairwise(idx))
+    assert switches(sticky) < switches(plain)
+    assert set(sticky[idx[-1]]) == {"A", "B", "D"}

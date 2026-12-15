@@ -72,6 +72,14 @@ PHASE20_VARIANTS = {
         "absolute_threshold": False,
         "rebalance_band": 0.02,
     },
+    "phase20_cross_sectional_l14_sticky": {
+        "hypothesis": "Top-five entry with top-ten exit hysteresis cuts funding-carry membership churn enough for the gross hedged spread to survive costs",
+        "lookback": 14,
+        "entry_cost_multiplier": 1.0,
+        "absolute_threshold": False,
+        "positive_score_required": False,
+        "exit_rank": 10,
+    },
 }
 
 TRIAL_CONFIGS = {
@@ -328,6 +336,8 @@ def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> 
         "entry_cost_multiplier": spec_override["entry_cost_multiplier"],
         "absolute_threshold": spec_override.get("absolute_threshold", True),
         "rebalance_band": spec_override.get("rebalance_band", 0.0),
+        "positive_score_required": spec_override.get("positive_score_required", True),
+        "exit_rank": spec_override.get("exit_rank", 0),
         "cost_model": "unchanged perp 5bps/spot 10bps + tiered slippage",
     }, data_start, data_end)
     try:
@@ -337,6 +347,8 @@ def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> 
         spec["strategy"]["entry_cost_multiplier"] = float(spec_override["entry_cost_multiplier"])
         spec["strategy"]["absolute_threshold"] = bool(spec_override.get("absolute_threshold", True))
         spec["strategy"]["rebalance_band"] = float(spec_override.get("rebalance_band", 0.0))
+        spec["strategy"]["positive_score_required"] = bool(spec_override.get("positive_score_required", True))
+        spec["strategy"]["exit_rank"] = int(spec_override.get("exit_rank", 0))
         panels = FC.build_panels(daily, funding, spec)
         L = int(spec_override["lookback"])
         targets = FC.carry_targets(panels, L, spec, multiplier=1.0)[0]

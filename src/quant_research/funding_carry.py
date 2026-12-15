@@ -524,7 +524,9 @@ def carry_targets(panels: Panels, lookback: int, spec: dict, multiplier: float =
     base_df = pd.DataFrame(base, index=mean.index, columns=mean.columns)
     median = mean.where(base_df).median(axis=1)
     score = mean.sub(median, axis=0)
-    allowed = base & (score.to_numpy() > 0.0)
+    allowed = base.copy()
+    if bool(spec["strategy"].get("positive_score_required", True)):
+        allowed &= score.to_numpy() > 0.0
     if bool(spec["strategy"].get("absolute_threshold", True)):
         allowed &= mean.to_numpy() > threshold.to_numpy()
     days64 = mean.index.to_numpy(dtype="datetime64[ns]")
@@ -537,12 +539,26 @@ def carry_targets(panels: Panels, lookback: int, spec: dict, multiplier: float =
     arr[~allowed | forced] = np.nan
     targets = {}
     cols = mean.columns.to_numpy()
+    exit_rank = int(spec["strategy"].get("exit_rank", 0))
+    held: set[int] = set()
     for i, day in enumerate(mean.index):
         finite = np.flatnonzero(np.isfinite(arr[i]))
         if len(finite):
-            order = finite[np.argsort(-arr[i, finite], kind="mergesort")][:k]
-            targets[day] = {str(cols[j]): 1.0 / k for j in order}
+            order = finite[np.argsort(-arr[i, finite], kind="mergesort")]
+            ranks = {int(j): n + 1 for n, j in enumerate(order)}
+            if exit_rank > k and held:
+                held = {j for j in held if ranks.get(j, exit_rank + 1) <= exit_rank}
+                for j in order:
+                    if len(held) >= k:
+                        break
+                    held.add(int(j))
+                chosen = sorted(held, key=lambda j: ranks.get(j, exit_rank + 1))[:k]
+            else:
+                chosen = [int(j) for j in order[:k]]
+                held = set(chosen)
+            targets[day] = {str(cols[j]): 1.0 / k for j in chosen}
         else:
+            held = set()
             targets[day] = {}
     return targets, mean, score
 
