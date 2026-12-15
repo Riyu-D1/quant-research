@@ -59,6 +59,12 @@ PHASE20_VARIANTS = {
         "entry_cost_multiplier": 1.0,
         "absolute_threshold": False,
     },
+    "phase20_cross_sectional_l14": {
+        "hypothesis": "A fourteen-day funding ranking stabilizes continuous hedged funding-carry positions enough for the gross spread to survive costs",
+        "lookback": 14,
+        "entry_cost_multiplier": 1.0,
+        "absolute_threshold": False,
+    },
 }
 
 TRIAL_CONFIGS = {
