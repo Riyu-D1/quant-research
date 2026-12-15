@@ -70,9 +70,10 @@ class TrialLedger:
         return self.prior_trials + len(self.trial_ids())
 
     def preregister(self, hypothesis: str, params: dict, data_start: str | pd.Timestamp,
-                    data_end: str | pd.Timestamp, *, final_holdout: bool = False) -> str:
+                    data_end: str | pd.Timestamp, *, final_holdout: bool = False,
+                    family: str | None = None, seal_path: str | Path | None = None) -> str:
         assert_research_window(data_start, data_end, f"trial preregistration: {hypothesis}",
-                               final_holdout=final_holdout)
+                               final_holdout=final_holdout, family=family, seal_path=seal_path)
         n = len(self.trial_ids()) + 1
         tid = f"AL{n:04d}"
         self._append({
@@ -83,6 +84,18 @@ class TrialLedger:
             "trial_count": self.prior_trials + n,
         })
         return tid
+
+    def record_seal(self, family: str, start: str | pd.Timestamp, end: str | pd.Timestamp,
+                    metadata: dict | None = None) -> None:
+        """Append a non-scoring seal event; it is audit evidence, not a trial."""
+        params = {"family": family, **(metadata or {})}
+        self._append({
+            "event": "holdout_seal", "trial_id": "", "timestamp": pd.Timestamp.now().isoformat(),
+            "hypothesis": "family-specific sealed hold-out recorded before any family evaluation",
+            "params_json": json.dumps(params, sort_keys=True),
+            "data_start": str(pd.Timestamp(start).date()), "data_end": str(pd.Timestamp(end).date()),
+            "final_holdout": "true", "status": "sealed", "trial_count": self.total_trials(),
+        })
 
     def complete(self, trial_id: str, results: dict, *, status: str = "completed") -> None:
         metrics = {
