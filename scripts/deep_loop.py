@@ -19,6 +19,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
+from quant_research import oi_research as oi
 from quant_research import onchain_research as oc
 from quant_research.auto_loop import AUTO_LOOP_BASE_TRIALS, TrialLedger
 
@@ -111,16 +112,71 @@ def run_onchain_mvrv(config_file: str = "deeploop_onchain_mvrv.yaml", label: str
         raise
 
 
+def run_oi_quadrant() -> str:
+    cfg = yaml.safe_load((REPO / "configs" / "experiments" / "deeploop_oi_quadrant.yaml").read_text())
+    family = cfg["family"]
+    data_start, data_end = cfg["data"]["start"], cfg["data"]["end"]
+    eval_start, eval_end = cfg["evaluation"]["start"], cfg["evaluation"]["end"]
+    hypothesis = cfg["hypothesis"]
+    led = ledger()
+    tid = led.preregister(hypothesis, cfg, data_start, data_end, family=family)
+    log(f"{tid} preregistered; true trial count after registration {led.total_trials()}")
+    try:
+        symbols = list(cfg["data"]["symbols"])
+        log("downloading pre-seal 4h perp klines")
+        prices = oi.download_perp_4h(symbols, data_start, data_end, CACHE_DIR / "oi_4h", family=family)
+        log(f"price rows {len(prices)}; downloading pre-seal open-interest metrics (many small files)")
+        metrics = oi.download_metrics(symbols, data_start, data_end, CACHE_DIR / "oi_metrics", family=family)
+        log(f"metric rows {len(metrics)}; downloading funding")
+        funding = oi.download_funding(symbols, data_start, data_end, CACHE_DIR / "oi_funding", family=family)
+        log(f"funding rows {len(funding)}; building causal quadrant frame")
+        frame = oi.build_quadrant_frame(
+            prices, metrics, funding, eval_start=eval_start, eval_end=eval_end,
+            min_adv20_usd=float(cfg["signal"]["min_adv20_4h_usd"]),
+        )
+        base = oi.evaluate_quadrant(frame, cost_multiplier=1.0)
+        stress = oi.evaluate_quadrant(frame, cost_multiplier=2.0)
+        kills = oi.kill_result(base, stress)
+        artifact = {
+            "trial_id": tid, "hypothesis": hypothesis, "params": cfg,
+            "base": oi.artifact_metrics(base), "stress_2x": oi.artifact_metrics(stress),
+            "kill_reasons": kills, "verdict": "KILL" if kills else "SURVIVES_WALK_FORWARD",
+            "data_rows": {"prices": len(prices), "metrics": len(metrics), "funding": len(funding), "aligned": len(frame)},
+        }
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        base["daily"].to_csv(OUT_DIR / f"{tid}_oi_quadrant_daily.csv")
+        oi.write_json(OUT_DIR / f"{tid}_oi_quadrant.json", jsonable(artifact))
+        results = {
+            "net_sharpe": base["net_sharpe"], "gross_sharpe": base["gross_sharpe"],
+            "max_drawdown": base["mdd"], "turnover": base["turnover_ann"],
+            "costs": base["costs"], "beta": base["beta_btc"],
+            "top_symbol_pnl_share": base["top_symbol_pnl_share"],
+            "sharpe_ex_best_year": base["sharpe_ex_best_year"],
+            "stress_net_sharpe": stress["net_sharpe"], "kill_reasons": kills,
+            "verdict": artifact["verdict"], "artifact": str(OUT_DIR / f"{tid}_oi_quadrant.json"),
+        }
+        led.complete(tid, results)
+        log(f"{tid} {artifact['verdict']} net Sharpe {base['net_sharpe']:.3f}; kills={len(kills)}")
+        return tid
+    except Exception as e:
+        led.fail(tid, e)
+        log(f"{tid} failed: {e}")
+        raise
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run-onchain-mvrv")
     sub.add_parser("run-onchain-mvrv-volscaled")
+    sub.add_parser("run-oi-quadrant")
     args = ap.parse_args()
     if args.cmd == "run-onchain-mvrv":
         run_onchain_mvrv()
     elif args.cmd == "run-onchain-mvrv-volscaled":
         run_onchain_mvrv("deeploop_onchain_mvrv_volscaled.yaml", "onchain_mvrv_volscaled")
+    elif args.cmd == "run-oi-quadrant":
+        run_oi_quadrant()
 
 
 if __name__ == "__main__":
