@@ -449,17 +449,29 @@ def build_panels(daily: pd.DataFrame, funding_events: pd.DataFrame, spec: dict,
     frames = {k: v.reindex(days) for k, v in frames.items()}
     spot_ret = frames["spot_open"] / frames["spot_open"].shift(1) - 1.0
     perp_ret = frames["perp_open"] / frames["perp_open"].shift(1) - 1.0
-    perp_vol_end = frames["perp_quote_volume"].shift(1)
-    spot_vol_end = frames["spot_quote_volume"].shift(1)
+    # Missing post-launch archive days are zero-volume days for the trailing
+    # calendar-day liquidity mean. Days before a pair's first archive bar stay
+    # missing, so a new listing still needs a 30-observation trading history.
+    def zero_fill_after_start(x: pd.DataFrame) -> pd.DataFrame:
+        out = x.copy()
+        for c in out.columns:
+            valid = out[c].notna()
+            if valid.any():
+                first = valid.idxmax()
+                out.loc[first:, c] = out.loc[first:, c].fillna(0.0)
+        return out
+
+    perp_vol_end = zero_fill_after_start(frames["perp_quote_volume"]).shift(1)
+    spot_vol_end = zero_fill_after_start(frames["spot_quote_volume"]).shift(1)
     n = int(u["adv_days"])
     perp_adv = perp_vol_end.rolling(n, min_periods=n).mean()
     spot_adv = spot_vol_end.rolling(n, min_periods=n).mean()
     funding = funding_by_day(funding_events).reindex(days)
     cols = frames["perp_open"].columns
     funding = funding.reindex(columns=cols)
-    eligible = ((perp_adv >= float(u["min_adv30_usd"])) & spot_adv.notna()
+    eligible = ((perp_adv >= float(u["min_adv30_usd"]))
                 & funding.notna() & spot_ret.notna() & perp_ret.notna())
-    basic = funding.notna() & spot_ret.notna() & perp_ret.notna() & perp_adv.notna() & spot_adv.notna()
+    basic = funding.notna() & spot_ret.notna() & perp_ret.notna()
     last = {}
     for c in cols:
         idx = basic.index[basic[c].fillna(False)]
@@ -519,7 +531,7 @@ def carry_targets(panels: Panels, lookback: int, spec: dict, multiplier: float =
     has_last = ~np.isnat(lv)
     forced = np.zeros_like(allowed, dtype=bool)
     forced[:, has_last] = days64[:, None] >= lv[has_last][None, :]
-    arr = mean.to_numpy(dtype=float).copy()
+    arr = score.to_numpy(dtype=float).copy()
     arr[~allowed | forced] = np.nan
     targets = {}
     cols = mean.columns.to_numpy()

@@ -139,6 +139,56 @@ def test_panels_use_completed_prior_day_volume_and_include_delisted_history():
     assert p.last_valid["XUSDT"] == days[30]
 
 
+def test_one_day_spot_archive_gap_does_not_lock_out_liquidity_for_30_days():
+    days = pd.date_range("2020-01-01", periods=50, freq="D")
+    rows = []
+    for d in days:
+        row = {
+            "date": d, "perp": "XUSDT", "spot_symbol": "XUSDT", "perp_open": 100.0,
+            "spot_open": 100.0, "perp_quote_volume": 1.0e8, "spot_quote_volume": 8.0e7,
+        }
+        if d != pd.Timestamp("2020-02-10"):
+            rows.append(row)
+        else:
+            row.pop("spot_open")
+            row["spot_quote_volume"] = float("nan")
+            rows.append(row)
+    funding = pd.DataFrame([
+        {"time": d + pd.Timedelta(hours=h), "rate": 0.001, "interval_hours": 8, "perp": "XUSDT"}
+        for d in days for h in (0, 8, 16)
+    ])
+    p = FC.build_panels(pd.DataFrame(rows), funding, SPEC)
+    assert not bool(p.eligible.loc[pd.Timestamp("2020-02-10"), "XUSDT"])
+    assert not bool(p.eligible.loc[pd.Timestamp("2020-02-11"), "XUSDT"])
+    assert bool(p.eligible.loc[pd.Timestamp("2020-02-12"), "XUSDT"])
+
+
+def test_positions_open_on_real_shaped_data_after_isolated_spot_gap():
+    days = pd.date_range("2020-01-01", periods=50, freq="D")
+    rows, funding_rows = [], []
+    for sym, rate in (("XUSDT", 0.003), ("YUSDT", 0.0)):
+        for d in days:
+            missing_spot = sym == "XUSDT" and d == pd.Timestamp("2020-02-10")
+            rows.append({
+                "date": d, "perp": sym, "spot_symbol": sym, "perp_open": 100.0,
+                "spot_open": float("nan") if missing_spot else 100.0,
+                "perp_quote_volume": 1.0e8,
+                "spot_quote_volume": float("nan") if missing_spot else 8.0e7,
+            })
+            for h in (0, 8, 16):
+                funding_rows.append({"time": d + pd.Timedelta(hours=h), "rate": rate,
+                                     "interval_hours": 8, "perp": sym})
+    p = FC.build_panels(pd.DataFrame(rows), pd.DataFrame(funding_rows), SPEC)
+    targets, mean, score = FC.carry_targets(p, 3, SPEC, 1.0)
+    day = pd.Timestamp("2020-02-12")
+    assert "XUSDT" in targets[day]
+    assert mean.loc[day, "XUSDT"] > 0.008
+    assert score.loc[day, "XUSDT"] > 0.0
+    ev = FC.evaluate_targets(p, targets, SPEC, day, day + pd.Timedelta(days=3), 1.0)
+    assert ev["weights"].loc[day, "XUSDT"] == pytest.approx(0.2)
+    assert ev["funding"].iloc[1] > 0.0
+
+
 def test_targets_enter_only_above_two_roundtrips_and_positive_score():
     p = synthetic_panels()
     targets, mean, score = FC.carry_targets(p, 7, SPEC, 1.0)
