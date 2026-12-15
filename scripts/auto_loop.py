@@ -60,6 +60,18 @@ TRIAL_CONFIGS = {
         feature_set=BASE_FEATURES + FUNDING_FEATURES,
         top_bottom=3,
     ),
+    "micro_orderflow_lgbm_7d_hold7": MicroConfig(
+        hypothesis="A seven-day funding-aware crypto order-flow LightGBM label with weekly holding reduces turnover enough to leave net edge",
+        feature_set=BASE_FEATURES,
+        horizon_days=7,
+        rebalance_days=7,
+    ),
+    "micro_orderflow_funding_lgbm_7d_hold7": MicroConfig(
+        hypothesis="Funding features improve a seven-day funding-aware crypto order-flow LightGBM label with weekly holding",
+        feature_set=BASE_FEATURES + FUNDING_FEATURES,
+        horizon_days=7,
+        rebalance_days=7,
+    ),
 }
 
 ETF_TRIALS = {
@@ -265,7 +277,7 @@ def run_trial(name: str, cfg: MicroConfig, ledger: TrialLedger) -> dict:
         "trial": name, "features": list(cfg.feature_set), "horizon_days": cfg.horizon_days,
         "top_bottom": cfg.top_bottom, "min_adv30_usd": cfg.min_adv30_usd,
         "train_min_adv30_usd": cfg.train_min_adv30_usd, "embargo_days": cfg.embargo_days,
-        "model": "LightGBM", "cost_model": "perp 5bps taker + tiered slippage",
+        "model": "LightGBM", "cost_model": "perp 5bps taker + tiered slippage", "rebalance_days": cfg.rebalance_days,
     }, data_start, data_end)
     try:
         daily = load_micro_daily(spec, data_start, data_end)

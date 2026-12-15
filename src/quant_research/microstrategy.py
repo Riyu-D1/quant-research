@@ -41,7 +41,7 @@ def _roll(s: pd.Series, window: int, fn: str) -> pd.Series:
     return getattr(r, fn)()
 
 
-def build_feature_frame(daily: pd.DataFrame) -> pd.DataFrame:
+def build_feature_frame(daily: pd.DataFrame, horizon_days: int = 1) -> pd.DataFrame:
     """Return decision-date rows using only information available at that open.
 
     Price/volume features are shifted one completed daily bar. Funding is
@@ -82,6 +82,12 @@ def build_feature_frame(daily: pd.DataFrame) -> pd.DataFrame:
         out["adv_log"] = np.log10(adv.replace(0.0, np.nan))
         out["fwd_ret"] = open_.shift(-1) / open_ - 1.0
         out["fwd_funding"] = funding.shift(-1)
+        h = max(1, int(horizon_days))
+        label_price = open_.shift(-h) / open_ - 1.0
+        label_funding = pd.concat([funding.shift(-j) for j in range(1, h + 1)], axis=1).sum(axis=1, min_count=h)
+        # Ranking is for a long position: positive funding is paid by longs,
+        # so it lowers long-side total return and makes the short more attractive.
+        out["label_ret"] = label_price - label_funding
         out["open"] = open_
         pieces.append(out.reset_index())
     return pd.concat(pieces, ignore_index=True)
@@ -113,7 +119,7 @@ def fit_predict(frame: pd.DataFrame, cfg: MicroConfig) -> pd.DataFrame:
     from lightgbm import LGBMRegressor
 
     cols = feature_columns(cfg)
-    df = frame.dropna(subset=["fwd_ret"]).copy()
+    df = frame.dropna(subset=["label_ret"]).copy()
     df["date"] = pd.to_datetime(df["date"])
     params = {
         "n_estimators": 120, "learning_rate": 0.05, "num_leaves": 15,
@@ -135,7 +141,7 @@ def fit_predict(frame: pd.DataFrame, cfg: MicroConfig) -> pd.DataFrame:
             continue
         # Cross-sectionally de-mean the forward return so the model learns
         # relative, not market-directional, crypto exposure.
-        train["y"] = train["fwd_ret"] - train.groupby("date")["fwd_ret"].transform("mean")
+        train["y"] = train["label_ret"] - train.groupby("date")["label_ret"].transform("mean")
         model = LGBMRegressor(**params)
         model.fit(train[cols], train["y"])
         test["prediction"] = model.predict(test[cols])
@@ -335,10 +341,11 @@ def run_micro_factor_trial(daily: pd.DataFrame, cfg: MicroConfig, factor: str, d
 
 
 def run_microstructure_trial(daily: pd.DataFrame, cfg: MicroConfig) -> dict:
-    frame = build_feature_frame(daily)
+    frame = build_feature_frame(daily, cfg.horizon_days)
     pred = fit_predict(frame, cfg)
-    base = evaluate_predictions(pred, cfg, cost_multiplier=1.0)
-    stress = evaluate_predictions(pred, cfg, cost_multiplier=2.0)
+    evaluator = evaluate_predictions_holding if int(cfg.rebalance_days) > 1 else evaluate_predictions
+    base = evaluator(pred, cfg, cost_multiplier=1.0)
+    stress = evaluator(pred, cfg, cost_multiplier=2.0)
     kills = []
     if base["net_sharpe"] < 0.7:
         kills.append("net Sharpe < 0.7 on walk-forward")

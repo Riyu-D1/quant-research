@@ -96,3 +96,12 @@ def test_holding_evaluation_does_not_charge_between_rebalances():
     assert out["daily"]["costs"].iloc[1] == 0
     assert out["daily"]["turnover"].iloc[1] == 0
     assert out["daily"]["costs"].iloc[3] > 0
+
+
+def test_horizon_label_includes_funding_cost_for_long_side():
+    daily = synthetic_daily(symbols=("AUSDT",), periods=5)
+    feat = build_feature_frame(daily, horizon_days=2).sort_values("date")
+    row = feat.iloc[0]
+    opens = daily.sort_values("date")["open"].to_numpy()
+    expected_price = opens[2] / opens[0] - 1.0
+    assert row["label_ret"] == pytest.approx(expected_price - 0.0002)
