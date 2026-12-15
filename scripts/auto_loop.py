@@ -464,7 +464,8 @@ def ledger_table_rows(ledger: TrialLedger) -> list[dict]:
         startrow = first[tid]
         if endrow.get("event") != "result" or endrow.get("status") != "completed":
             status = endrow.get("status", "registered")
-            rows.append({"tid": tid, "hypothesis": startrow.get("hypothesis", ""), "status": status})
+            rows.append({"tid": tid, "hypothesis": startrow.get("hypothesis", ""), "status": status,
+                     "final_holdout": startrow.get("final_holdout") == "true"})
             continue
         try:
             details = json.loads(endrow.get("results_json") or "{}")
@@ -478,6 +479,7 @@ def ledger_table_rows(ledger: TrialLedger) -> list[dict]:
             "beta": float(endrow.get("beta") or 0.0),
             "passed": details.get("passed"), "kill_rules": details.get("kill_rules", []),
             "stage": details.get("stage", ""), "cost_multiplier": details.get("cost_multiplier"),
+            "final_holdout": startrow.get("final_holdout") == "true",
         })
     return rows
 
@@ -505,7 +507,8 @@ def best_dsr(ledger: TrialLedger, done: list[dict]) -> dict | None:
 
 def update_doc(ledger: TrialLedger) -> None:
     rows = ledger_table_rows(ledger)
-    done = [r for r in rows if r["status"] == "completed" and "sharpe" in r and r["tid"] not in NON_DECISION_TRIALS]
+    done = [r for r in rows if r["status"] == "completed" and "sharpe" in r
+            and r["tid"] not in NON_DECISION_TRIALS and not r.get("final_holdout")]
     done.sort(key=lambda r: r["sharpe"], reverse=True)
     candidate_done = [r for r in done if r["tid"] not in PHASE20_TRIALS]
     total = ledger.total_trials()

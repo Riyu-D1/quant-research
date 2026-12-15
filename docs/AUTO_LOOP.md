@@ -8,7 +8,7 @@ Started: 2026-12-15, branch `research/auto-loop`.
 - Research, training, walk-forward selection and feature exploration end no later than **2026-05-31**.
 - Only the final one-shot evaluation may read the sealed window, once per candidate, for at most three candidates.
 - Every backtest/configuration is appended to `results/auto_loop/trials.csv` before it runs; rows are never deleted.
-- Inherited trial count before this loop: **1,915**. Current true total including this loop: **1955**.
+- Inherited trial count before this loop: **1,915**. Current true total including this loop: **1956**.
 - Kill rules: net Sharpe < 0.7; Sharpe < 0.5 excluding the best year; edge gone at 2x costs; |beta| > 0.3; or >50% of P&L from one symbol.
 - No paper trading, meta bot, live trading, real orders, paper orders, paid data, or workflow enablement.
 - GPU status: the T4 is attached but the NVIDIA driver is not installed; no GPU model has run because the user has not yet chosen session-only installation versus a blueprint update.
@@ -57,8 +57,8 @@ Started: 2026-12-15, branch `research/auto-loop`.
 ## Plain-English running notes
 
 The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.
-Best-candidate deflated Sharpe probability: 0.000 (benchmark Sharpe 5.877, true total trials 1955; trial-Sharpe dispersion uses this loop's completed candidates because inherited per-trial Sharpes are unavailable).
-Registered but unfinished trials: AL0001, AL0005, AL0006.
+Best-candidate deflated Sharpe probability: 0.000 (benchmark Sharpe 5.878, true total trials 1956; trial-Sharpe dispersion uses this loop's completed candidates because inherited per-trial Sharpes are unavailable).
+Registered but unfinished trials: AL0001, AL0005, AL0006, AL0041.
 Phase-20 repaired verdict: KILL under the unchanged predeclared spec. The original all-flat bug is fixed (positions opened on six 2021 decision days), but the strict funding/cost entry threshold left 2022-2024 and the 2025+ validation window flat. See docs/PHASE20_FUNDING_CARRY.md.
 Non-decision trials: AL0001 failed in the reporting harness; AL0002 used raw rather than cash-excess multi-asset Sharpe and is superseded by AL0003.
 
