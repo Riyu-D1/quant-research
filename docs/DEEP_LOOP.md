@@ -33,6 +33,8 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 |---:|---|---|---:|---|---|
 | 1 | AL0044 | crypto_onchain_timing | 0.963 | SURVIVES RESEARCH WINDOW | corrected rerun; 2x-cost Sharpe 0.945, beta 0.175, ex-best-year 0.767; limitations below |
 | 2 | AL0042 | crypto_onchain_timing | 1.029 | KILL | 2x-cost Sharpe 0.993 and ex-best-year 0.696, but BTC beta 0.327 exceeded the fixed 0.30 cap |
+| 3 | AL0045 | crypto_open_interest_cross_section | -9.558 | KILL | gross Sharpe -1.038 before costs; annualized turnover 740; cost-sensitive 4h quadrant edge is absent |
+
 
 
 ## Iteration log
@@ -41,6 +43,7 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 - 2026-12-15 AL0042 (`crypto_onchain_timing`): sealed family hold-out remained untouched. The predeclared seven-asset lagged-MVRV spot basket had net Sharpe **1.029**, gross Sharpe 1.066, max drawdown -34.55%, annualized turnover 6.50, costs 5.61% of capital over about six years, 2x-cost net Sharpe **0.993**, ex-best-year Sharpe **0.696**, and top-symbol positive-P&L share 21.8%. It nevertheless failed because BTC beta was **0.327**, above the fixed 0.30 kill threshold. Failure mechanism: the long/cash valuation basket still carries a little too much outright crypto market beta; this is the exact predeclared trigger for one volatility-scaled low-exposure follow-up, not a survivor. The harness also rebalanced drifted weights more often than its config wording implied, so AL0042 is retained as a counted kill but is not decision-useful beyond the beta-failure trigger.
 - 2026-12-15 AL0043: exactly one predeclared volatility-scaled/weekly MVRV follow-up initially passed all research-window kill rules, but a post-cost position-drift accounting issue was then found in the evaluator. AL0043 remains immutable and counted, but is superseded for decision purposes by the corrected rerun.
 - 2026-12-15 AL0044: corrected rerun of the identical predeclared vol-scaled config. Net Sharpe **0.963**, gross Sharpe 0.981, max drawdown -23.74%, annualized turnover 1.71, costs 1.51% of capital over about six years, 2x-cost net Sharpe **0.945**, ex-best-year Sharpe **0.767**, BTC beta **0.175**, top-symbol positive-P&L share 29.7%. It **survives the research-window kill rules**. This is not yet a trading verdict: the sealed 2025-12-15..2026-12-14 family hold-out is untouched, the static seven-asset universe has survivorship/selection limitations, CoinMetrics history is assumed not to be materially revised, and the strategy is a fixed rule rather than a fitted walk-forward model.
+- 2026-12-15 AL0045 (`crypto_open_interest_cross_section`): sealed family hold-out remained untouched. The predeclared 15-name 4h price/open-interest quadrant book had gross Sharpe **-1.038 before costs**, net Sharpe **-9.558**, max drawdown -82.7%, time in market 18.0%, annualized turnover 740.3, and costs 156.2% of initial capital over 23 months. Beta was near zero and concentration passed, but the signal itself was negative; 2x costs made net Sharpe -16.30. Because the gross effect was negative, there is no economically honest slower-rebalancing follow-up from this trial.
 
 
 ## Blocked or skipped paid/unfree work
@@ -49,6 +52,6 @@ None yet.
 
 ## Next planned items
 
-1. Do not reparameterise MVRV further. Move to the open-interest cross-section family while keeping AL0044 as the current family finalist candidate.
+1. Move to the Polymarket calibration/execution test, expected negative but genuinely different market.
 2. Before any final holdout decision, separately assess whether AL0044's static-universe survivorship limitation can be tested honestly with free point-in-time data.
 3. Commit/push every iteration and update this file plus the queue.

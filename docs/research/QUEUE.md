@@ -24,6 +24,6 @@ For a new family/market, seal the last 12 months before evaluation. Current late
 ## Follow-up triggers
 
 - If on-chain timing fails only because of beta, test a volatility-scaled low-exposure variant only if that variant was predeclared as a new trial and the failure mechanism is documented.
-- If open-interest cross-section fails at 4h because costs dominate, do not automatically rerun slower; a slower variant must be justified by the observed holding-period decay and preregistered.
+- Open-interest cross-section AL0045 failed with negative gross Sharpe, not merely costs; therefore no slower quadrant variant is justified. Any future OI idea must be a genuinely different signal with its own preregistration.
 - If Polymarket statistical mispricing exists but execution is impossible, record the capacity/execution finding and do not tune around it.
 - If a bare candidate passes all research-window kill rules, then and only then consider system-layer ablations and a single family holdout finalist.
