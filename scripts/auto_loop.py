@@ -343,7 +343,14 @@ def best_dsr(ledger: TrialLedger, done: list[dict]) -> dict | None:
     if not files:
         return None
     ret = pd.read_csv(files[0], index_col=0, parse_dates=True)["net"]
-    periods = 252.0 if "etf_" in files[0].name else 365.0
+    periods = 252.0 if ("etf_" in files[0].name or "fx_" in files[0].name) else 365.0
+    if "etf_" in files[0].name:
+        # ETF ledger Sharpes are cash-excess. Derive the same excess series
+        # from the cached input panel; this is a transformation of the stored
+        # result, not a rerun or a new trial.
+        panel = load_etf_panel("2008-01-01", "2026-05-31", CACHE_DIR / "etf_yahoo")
+        cash = panel["CASH"].reindex(ret.index).fillna(0.0)
+        ret = ret - cash
     return deflated_sharpe(ret, ledger.total_trials(), [r["sharpe"] for r in done], periods_per_year=periods)
 
 
@@ -398,7 +405,8 @@ def update_doc(ledger: TrialLedger) -> None:
     if dsr is not None:
         lines.append(
             "Best-candidate deflated Sharpe probability: "
-            f"{dsr['DSR']:.3f} (benchmark Sharpe {dsr['SR_star']:.3f}, true total trials {dsr['n_trials']})."
+            f"{dsr['DSR']:.3f} (benchmark Sharpe {dsr['SR_star']:.3f}, true total trials {dsr['n_trials']}; "
+            "trial-Sharpe dispersion uses this loop's completed candidates because inherited per-trial Sharpes are unavailable)."
         )
     if pending:
         lines.append(f"Registered but unfinished trials: {', '.join(r['tid'] for r in pending)}.")
