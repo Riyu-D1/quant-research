@@ -333,6 +333,7 @@ def update_doc(ledger: TrialLedger) -> None:
         f"- Inherited trial count before this loop: **1,915**. Current true total including this loop: **{total}**.",
         "- Kill rules: net Sharpe < 0.7; Sharpe < 0.5 excluding the best year; edge gone at 2x costs; |beta| > 0.3; or >50% of P&L from one symbol.",
         "- No paper trading, meta bot, live trading, real orders, paper orders, paid data, or workflow enablement.",
+        "- GPU status: the T4 is attached but the NVIDIA driver is not installed; no GPU model has run because the user has not yet chosen session-only installation versus a blueprint update.",
         "",
         "## Leaderboard",
         "",
