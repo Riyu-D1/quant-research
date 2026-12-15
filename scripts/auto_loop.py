@@ -562,7 +562,7 @@ def update_doc(ledger: TrialLedger) -> None:
     final_done = [r for r in rows if r["status"] == "completed" and r.get("final_holdout")]
     lines += ["", "## Plain-English running notes", ""]
     if final_done:
-        lines.append("The sealed 2026-06-01+ hold-out was read once, only for the final survivor(s). Results above the final verdict are causal research-window results, but candidates were adapted across counted iterations, so they are not pristine out-of-sample evidence.")
+        lines.append("The sealed 2026-06-01+ hold-out was read once, only for final candidate evaluation. Results above the final verdict are causal research-window results, but candidates were adapted across counted iterations, so they are not pristine out-of-sample evidence.")
     else:
         lines.append("The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.")
     if dsr is not None:
@@ -573,7 +573,7 @@ def update_doc(ledger: TrialLedger) -> None:
             "trial-Sharpe dispersion uses this loop's completed candidates because inherited per-trial Sharpes are unavailable)."
         )
     if pending:
-        lines.append(f"Registered but unfinished trials: {', '.join(r['tid'] for r in pending)}.")
+        lines.append(f"Preregistered trials that failed before evaluation: {', '.join(r['tid'] for r in pending)}.")
     lines.append("Phase-20 repaired verdict: KILL under the unchanged predeclared spec. The original all-flat bug is fixed (positions opened on six 2021 decision days), but the strict funding/cost entry threshold left 2022-2024 and the 2025+ validation window flat. See docs/PHASE20_FUNDING_CARRY.md.")
     lines.append("Non-decision trials: AL0001 failed in the reporting harness; AL0002 used raw rather than cash-excess multi-asset Sharpe and is superseded by AL0003.")
     if final_done:
@@ -612,6 +612,7 @@ def update_doc(ledger: TrialLedger) -> None:
             lines += [
                 "",
                 holdout_note,
+                "",
                 research_note,
                 "",
                 "The research-window pass was therefore not confirmed out of sample. Combined with the near-zero deflated Sharpe probability after the true trial count, the honest conclusion is that this loop did **not** find a genuinely good after-cost trading model. No paper-bot wiring or order path was created.",
