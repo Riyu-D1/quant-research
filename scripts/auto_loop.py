@@ -80,6 +80,15 @@ PHASE20_VARIANTS = {
         "positive_score_required": False,
         "exit_rank": 10,
     },
+    "phase20_cross_sectional_l30_monthly": {
+        "hypothesis": "Monthly rotation of thirty-day hedged funding-carry rankings cuts membership turnover enough for persistent post-2021 net carry",
+        "lookback": 30,
+        "entry_cost_multiplier": 1.0,
+        "absolute_threshold": False,
+        "positive_score_required": False,
+        "rebalance_days": 30,
+        "rebalance_band": 0.02,
+    },
 }
 
 TRIAL_CONFIGS = {
@@ -338,6 +347,7 @@ def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> 
         "rebalance_band": spec_override.get("rebalance_band", 0.0),
         "positive_score_required": spec_override.get("positive_score_required", True),
         "exit_rank": spec_override.get("exit_rank", 0),
+        "rebalance_days": spec_override.get("rebalance_days", 1),
         "cost_model": "unchanged perp 5bps/spot 10bps + tiered slippage",
     }, data_start, data_end)
     try:
@@ -349,6 +359,7 @@ def run_phase20_variant(name: str, spec_override: dict, ledger: TrialLedger) -> 
         spec["strategy"]["rebalance_band"] = float(spec_override.get("rebalance_band", 0.0))
         spec["strategy"]["positive_score_required"] = bool(spec_override.get("positive_score_required", True))
         spec["strategy"]["exit_rank"] = int(spec_override.get("exit_rank", 0))
+        spec["strategy"]["rebalance_days"] = int(spec_override.get("rebalance_days", 1))
         panels = FC.build_panels(daily, funding, spec)
         L = int(spec_override["lookback"])
         targets = FC.carry_targets(panels, L, spec, multiplier=1.0)[0]

@@ -400,3 +400,27 @@ def test_exit_rank_hysteresis_reduces_target_switching():
         return sum(len(set(targets[a]) ^ set(targets[b])) for a, b in itertools.pairwise(idx))
     assert switches(sticky) < switches(plain)
     assert set(sticky[idx[-1]]) == {"A", "B", "D"}
+
+
+def test_monthly_rebalance_freezes_membership_but_removes_invalid_pair():
+    idx = pd.date_range("2024-01-01", periods=5, freq="D")
+    cols = ["A", "B", "C", "D"]
+    funding = pd.DataFrame(0.001, index=idx, columns=cols)
+    funding["A"] = 0.010; funding["B"] = 0.009
+    funding["C"] = [0.008, 0.001, 0.001, 0.001, 0.001]
+    funding["D"] = [0.001, 0.008, 0.008, 0.008, 0.008]
+    zero = pd.DataFrame(0.0, index=idx, columns=cols)
+    adv = pd.DataFrame(1e8, index=idx, columns=cols)
+    eligible = pd.DataFrame(True, index=idx, columns=cols)
+    eligible.loc[idx[2]:, "A"] = False
+    last_valid = pd.Series(pd.Timestamp("2024-12-31"), index=cols)
+    p = FC.Panels(funding=funding, spot_ret=zero, perp_ret=zero,
+                  spot_adv=adv, perp_adv=adv, eligible=eligible, last_valid=last_valid)
+    spec = copy.deepcopy(SPEC)
+    spec["strategy"].update({"k": 2, "absolute_threshold": False,
+                             "positive_score_required": False, "rebalance_days": 3})
+    targets, _, _ = FC.carry_targets(p, 1, spec, 1.0)
+    assert set(targets[idx[0]]) == {"A", "B"}
+    assert set(targets[idx[1]]) == {"A", "B"}
+    assert "A" not in targets[idx[2]]
+    assert set(targets[idx[3]]) == {"B", "D"}

@@ -540,13 +540,22 @@ def carry_targets(panels: Panels, lookback: int, spec: dict, multiplier: float =
     targets = {}
     cols = mean.columns.to_numpy()
     exit_rank = int(spec["strategy"].get("exit_rank", 0))
+    rebalance_days = int(spec["strategy"].get("rebalance_days", 1))
     held: set[int] = set()
     for i, day in enumerate(mean.index):
         finite = np.flatnonzero(np.isfinite(arr[i]))
         if len(finite):
             order = finite[np.argsort(-arr[i, finite], kind="mergesort")]
             ranks = {int(j): n + 1 for n, j in enumerate(order)}
-            if exit_rank > k and held:
+            if rebalance_days > 1:
+                # Membership changes only on scheduled rebalance days. A pair
+                # that ceases to be valid is still removed immediately.
+                valid = {int(j) for j in finite}
+                held &= valid
+                if i % rebalance_days == 0:
+                    held = {int(j) for j in order[:k]}
+                chosen = sorted(held, key=lambda j: ranks.get(j, len(order) + 1))
+            elif exit_rank > k and held:
                 held = {j for j in held if ranks.get(j, exit_rank + 1) <= exit_rank}
                 for j in order:
                     if len(held) >= k:
