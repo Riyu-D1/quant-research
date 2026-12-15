@@ -151,6 +151,7 @@ MICRO_HOLDING_TRIALS = {
 
 FX_TRIALS = {
     "fx_carry": "Publication-lagged FX carry top-vs-bottom basket survives 3bps execution costs",
+    "fx_carry3": "A broader three-versus-three publication-lagged FX carry basket diversifies crash risk enough to raise net Sharpe",
     "fx_carry_trend": "Publication-lagged FX carry filtered by six-month momentum survives 3bps execution costs",
     "fx_trend": "Six-month FX time-series momentum without carry survives 3bps execution costs",
 }

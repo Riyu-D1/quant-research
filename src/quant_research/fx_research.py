@@ -209,7 +209,8 @@ def fx_kill_result(base: dict, stress: dict) -> list[str]:
 
 def run_fx_trial(data: dict, kind: str) -> dict:
     spot, carry, spy = data["spot_ret"], data["carry"], data["spy"]
-    targets = fx_targets(spot, carry, kind=kind)
+    target_kind = "fx_carry" if kind == "fx_carry3" else kind
+    targets = fx_targets(spot, carry, kind=target_kind, n_side=3 if kind == "fx_carry3" else 2)
     base = evaluate_fx(spot, carry, targets, spy, cost_bps=3.0)
     stress = evaluate_fx(spot, carry, targets, spy, cost_bps=6.0)
     kills = fx_kill_result(base, stress)
