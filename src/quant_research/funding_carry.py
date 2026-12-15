@@ -205,6 +205,25 @@ def parse_kline_zip(content: bytes) -> pd.DataFrame:
     return out.loc[complete, ["open", "high", "low", "close", "volume", "quote_volume", "bars"]]
 
 
+def parse_daily_kline_zip(content: bytes) -> pd.DataFrame:
+    """Parse a monthly 1d kline archive into the same columns as the 1h parser."""
+    raw = zip_csv_bytes(content)
+    df = pd.read_csv(io.BytesIO(raw), header=None, names=KLINE_COLUMNS, dtype=str)
+    df["open_time"] = pd.to_numeric(df["open_time"], errors="coerce")
+    df = df.dropna(subset=["open_time"])
+    for c in ("open", "high", "low", "close", "volume", "quote_volume"):
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    df = df.dropna(subset=["open", "high", "low", "close", "quote_volume"])
+    if df.empty:
+        return pd.DataFrame(columns=["open", "high", "low", "close", "volume", "quote_volume", "bars"])
+    df["day"] = epoch_to_utc_naive(df["open_time"])
+    df = df[df["day"] == df["day"].dt.floor("D")]
+    out = df.set_index("day")[["open", "high", "low", "close", "volume", "quote_volume"]].sort_index()
+    out = out.groupby(level=0).first()
+    out["bars"] = 1
+    return out
+
+
 def _header_indices(first: list[str], ncols: int) -> tuple[int, int, int | None]:
     norm = [str(x).strip().lower().replace("_", "") for x in first]
     def find(candidates: list[str], default: int | None) -> int | None:
@@ -265,8 +284,8 @@ def fetch_bytes(url: str, timeout: int, retries: int) -> bytes | None:
     raise RuntimeError(f"download failed after {retries} tries: {url}")
 
 
-def kline_url(market: str, symbol: str, month: str, base: str) -> str:
-    return f"{base}/data/{market}/monthly/klines/{symbol}/1h/{symbol}-1h-{month}.zip"
+def kline_url(market: str, symbol: str, month: str, base: str, interval: str = "1h") -> str:
+    return f"{base}/data/{market}/monthly/klines/{symbol}/{interval}/{symbol}-{interval}-{month}.zip"
 
 
 def funding_url(symbol: str, month: str, base: str) -> str:

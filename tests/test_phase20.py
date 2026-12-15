@@ -444,3 +444,11 @@ def test_cost_amortization_lowers_daily_entry_threshold():
     amortized, _, _ = FC.carry_targets(p, 1, spec, 1.0)
     assert strict[idx[0]] == {}
     assert set(amortized[idx[0]]) == {"A"}
+
+
+def test_parse_daily_kline_zip_schema():
+    row = "1767225600000,100.0,101.0,99.0,100.5,12.0,1767311999999,1200.0,5,0,0,0\n"
+    parsed = FC.parse_daily_kline_zip(zip_bytes(row, "BTCUSDT-1d-2026-01.csv"))
+    assert list(parsed.index) == [pd.Timestamp("2026-01-01")]
+    assert parsed.iloc[0]["open"] == pytest.approx(100.0)
+    assert parsed.iloc[0]["quote_volume"] == pytest.approx(1200.0)
