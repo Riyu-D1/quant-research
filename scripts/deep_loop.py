@@ -53,8 +53,8 @@ def ledger() -> TrialLedger:
     return TrialLedger(LEDGER_PATH, prior_trials=AUTO_LOOP_BASE_TRIALS)
 
 
-def run_onchain_mvrv() -> str:
-    cfg = yaml.safe_load((REPO / "configs" / "experiments" / "deeploop_onchain_mvrv.yaml").read_text())
+def run_onchain_mvrv(config_file: str = "deeploop_onchain_mvrv.yaml", label: str = "onchain_mvrv") -> str:
+    cfg = yaml.safe_load((REPO / "configs" / "experiments" / config_file).read_text())
     data_start, data_end = cfg["data"]["start"], cfg["data"]["end"]
     eval_start, eval_end = cfg["evaluation"]["start"], cfg["evaluation"]["end"]
     hypothesis = cfg["hypothesis"]
@@ -70,9 +70,15 @@ def run_onchain_mvrv() -> str:
         prices = oc.load_spot_daily(list(cfg["data"]["symbols"]), data_start, data_end,
                                     CACHE_DIR / "binance_spot", family=FAMILY)
         log(f"price rows {len(prices)}; building causal targets")
-        frame = oc.build_mvrv_targets(prices, metrics, eval_start=eval_start, eval_end=eval_end)
-        base = oc.evaluate_mvrv_targets(frame, cost_multiplier=1.0)
-        stress = oc.evaluate_mvrv_targets(frame, cost_multiplier=2.0)
+        sig = cfg["signal"]
+        frame = oc.build_mvrv_targets(
+            prices, metrics, eval_start=eval_start, eval_end=eval_end,
+            volatility_target=sig.get("volatility_target_annual"),
+            volatility_lookback=int(sig.get("volatility_lookback_days", 60)),
+        )
+        rebal = cfg["evaluation"].get("rebalance_weekday")
+        base = oc.evaluate_mvrv_targets(frame, cost_multiplier=1.0, rebalance_weekday=rebal)
+        stress = oc.evaluate_mvrv_targets(frame, cost_multiplier=2.0, rebalance_weekday=rebal)
         kills = oc.mvrv_kill_result(base, stress)
         artifact = {
             "trial_id": tid,
@@ -85,8 +91,8 @@ def run_onchain_mvrv() -> str:
             "data_rows": {"coinmetrics": len(metrics), "binance_spot": len(prices), "aligned": len(frame)},
         }
         OUT_DIR.mkdir(parents=True, exist_ok=True)
-        base["daily"].to_csv(OUT_DIR / f"{tid}_onchain_mvrv_daily.csv")
-        oc.write_json(OUT_DIR / f"{tid}_onchain_mvrv.json", jsonable(artifact))
+        base["daily"].to_csv(OUT_DIR / f"{tid}_{label}_daily.csv")
+        oc.write_json(OUT_DIR / f"{tid}_{label}.json", jsonable(artifact))
         results = {
             "net_sharpe": base["net_sharpe"], "gross_sharpe": base["gross_sharpe"],
             "max_drawdown": base["mdd"], "turnover": base["turnover_ann"],
@@ -94,7 +100,7 @@ def run_onchain_mvrv() -> str:
             "top_symbol_pnl_share": base["top_symbol_pnl_share"],
             "sharpe_ex_best_year": base["sharpe_ex_best_year"],
             "stress_net_sharpe": stress["net_sharpe"], "kill_reasons": kills,
-            "verdict": artifact["verdict"], "artifact": str(OUT_DIR / f"{tid}_onchain_mvrv.json"),
+            "verdict": artifact["verdict"], "artifact": str(OUT_DIR / f"{tid}_{label}.json"),
         }
         led.complete(tid, results)
         log(f"{tid} {artifact['verdict']} net Sharpe {base['net_sharpe']:.3f}; kills={len(kills)}")
@@ -109,9 +115,12 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run-onchain-mvrv")
+    sub.add_parser("run-onchain-mvrv-volscaled")
     args = ap.parse_args()
     if args.cmd == "run-onchain-mvrv":
         run_onchain_mvrv()
+    elif args.cmd == "run-onchain-mvrv-volscaled":
+        run_onchain_mvrv("deeploop_onchain_mvrv_volscaled.yaml", "onchain_mvrv_volscaled")
 
 
 if __name__ == "__main__":

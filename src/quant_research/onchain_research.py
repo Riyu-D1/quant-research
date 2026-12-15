@@ -142,7 +142,9 @@ def mvrv_score(x: float) -> int:
 
 def build_mvrv_targets(prices: pd.DataFrame, metrics: pd.DataFrame, *,
                        eval_start: str | pd.Timestamp, eval_end: str | pd.Timestamp,
-                       min_adv30_usd: float = 1.0e7) -> pd.DataFrame:
+                       min_adv30_usd: float = 1.0e7,
+                       volatility_target: float | None = None,
+                       volatility_lookback: int = 60) -> pd.DataFrame:
     """Construct causal decision-date rows and target weights.
 
     Metric date T is first used on decision date T+2.  Returns are open-to-open;
@@ -169,12 +171,19 @@ def build_mvrv_targets(prices: pd.DataFrame, metrics: pd.DataFrame, *,
         quote = g["quote_volume"].astype(float)
         out["adv30"] = quote.shift(1).rolling(30, min_periods=30).mean()
         out["fwd_ret"] = out["open"].shift(-1) / out["open"] - 1.0
+        known_ret = out["fwd_ret"].shift(1)
+        out["vol60_ann"] = known_ret.rolling(int(volatility_lookback), min_periods=int(volatility_lookback)).std() * math.sqrt(PERIODS_PER_YEAR)
+        if volatility_target is None:
+            out["vol_scale"] = 1.0
+        else:
+            scale = float(volatility_target) / out["vol60_ann"]
+            out["vol_scale"] = scale.clip(upper=1.0).fillna(0.0)
         frames.append(out.reset_index())
     frame = pd.concat(frames, ignore_index=True)
     frame["date"] = pd.to_datetime(frame["date"])
     frame = frame[(frame["date"] >= pd.Timestamp(eval_start)) & (frame["date"] <= pd.Timestamp(eval_end))].copy()
     frame["eligible"] = (frame["adv30"] >= float(min_adv30_usd)) & frame["mvrv_known"].notna() & frame["fwd_ret"].notna()
-    frame["raw_weight"] = 0.05 * frame["score"].astype(float)
+    frame["raw_weight"] = 0.05 * frame["score"].astype(float) * frame["vol_scale"].astype(float)
     frame.loc[~frame["eligible"], "raw_weight"] = 0.0
     total = frame.groupby("date")["raw_weight"].transform("sum")
     scale = np.minimum(1.0, 0.30 / total.replace(0.0, np.nan))
@@ -187,8 +196,13 @@ def spot_cost_rate(adv30: pd.Series, multiplier: float = 1.0) -> pd.Series:
     return pd.Series((10.0 + slip) / 1e4, index=adv30.index) * float(multiplier)
 
 
-def evaluate_mvrv_targets(frame: pd.DataFrame, *, cost_multiplier: float = 1.0) -> dict:
-    """Evaluate drifting long/cash spot weights with execution at decision opens."""
+def evaluate_mvrv_targets(frame: pd.DataFrame, *, cost_multiplier: float = 1.0,
+                          rebalance_weekday: int | None = None) -> dict:
+    """Evaluate drifting long/cash spot weights with execution at decision opens.
+
+    If ``rebalance_weekday`` is set, target changes execute only on that weekday;
+    positions drift without cost on other days.
+    """
     rows, contrib_parts, weight_parts = [], [], []
     cur_w = pd.Series(dtype=float)
     for day, g in frame.groupby("date", sort=True):
@@ -198,6 +212,8 @@ def evaluate_mvrv_targets(frame: pd.DataFrame, *, cost_multiplier: float = 1.0) 
         idx = desired.index.union(cur_w.index)
         before = cur_w.reindex(idx).fillna(0.0)
         target = desired.reindex(idx).fillna(0.0)
+        if rebalance_weekday is not None and pd.Timestamp(day).weekday() != int(rebalance_weekday):
+            target = before.copy()
         delta = target - before
         adv = g["adv30"].reindex(idx).fillna(1.0e7)
         cost = float((delta.abs() * spot_cost_rate(adv, cost_multiplier)).sum())

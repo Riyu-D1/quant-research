@@ -78,3 +78,32 @@ def test_no_rebalance_no_cost_after_entry():
 
 def test_onchain_family_research_end_is_clamped_before_seal():
     assert clamp_research_end("2025-12-31", family="crypto_onchain_timing") == pd.Timestamp("2025-12-14")
+
+
+def test_volatility_scaling_uses_only_completed_returns():
+    prices = synthetic_prices(days=80)
+    metrics = synthetic_metrics(days=80)
+    x = oc.build_mvrv_targets(
+        prices, metrics, eval_start="2020-01-01", eval_end="2020-03-20",
+        volatility_target=0.20, volatility_lookback=60,
+    )
+    btc = x[x.symbol == "BTCUSDT"].set_index("date")
+    first = btc["vol60_ann"].first_valid_index()
+    assert first == pd.Timestamp("2020-03-01")
+    assert btc.loc[first, "vol_scale"] <= 1.0
+    assert (btc["vol_scale"] >= 0.0).all()
+
+
+def test_weekly_rebalance_blocks_nonMonday_trades():
+    dates = pd.date_range("2020-01-05", periods=3, freq="D")  # Sunday, Monday, Tuesday
+    rows = []
+    for i, d in enumerate(dates):
+        rows.append({
+            "date": d, "symbol": "BTCUSDT", "asset": "btc", "open": 100.0, "mvrv_known": 1.5,
+            "score": 2, "adv30": 2e8, "fwd_ret": 0.0, "eligible": True,
+            "raw_weight": 0.1, "weight": 0.1 if i != 2 else 0.0,
+        })
+    result = oc.evaluate_mvrv_targets(pd.DataFrame(rows), rebalance_weekday=0)
+    assert result["daily"].iloc[0]["turnover"] == 0.0  # Sunday is not a rebalance day
+    assert result["daily"].iloc[1]["turnover"] > 0.0   # Monday entry
+    assert result["daily"].iloc[2]["turnover"] == 0.0  # Tuesday exit signal is deferred
