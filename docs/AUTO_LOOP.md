@@ -56,7 +56,7 @@ Started: 2026-12-15, branch `research/auto-loop`.
 
 ## Plain-English running notes
 
-The sealed 2026-06-01+ hold-out was read once, only for the final survivor(s). Results above the final verdict are research-window results only.
+The sealed 2026-06-01+ hold-out was read once, only for the final survivor(s). Results above the final verdict are causal research-window results, but candidates were adapted across counted iterations, so they are not pristine out-of-sample evidence.
 Best-candidate deflated Sharpe probability: 2.311e-11 (benchmark Sharpe 5.878, true total trials 1956; trial-Sharpe dispersion uses this loop's completed candidates because inherited per-trial Sharpes are unavailable).
 Registered but unfinished trials: AL0001, AL0005, AL0006.
 Phase-20 repaired verdict: KILL under the unchanged predeclared spec. The original all-flat bug is fixed (positions opened on six 2021 decision days), but the strict funding/cost entry threshold left 2022-2024 and the 2025+ validation window flat. See docs/PHASE20_FUNDING_CARRY.md.

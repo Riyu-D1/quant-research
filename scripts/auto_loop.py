@@ -562,7 +562,7 @@ def update_doc(ledger: TrialLedger) -> None:
     final_done = [r for r in rows if r["status"] == "completed" and r.get("final_holdout")]
     lines += ["", "## Plain-English running notes", ""]
     if final_done:
-        lines.append("The sealed 2026-06-01+ hold-out was read once, only for the final survivor(s). Results above the final verdict are research-window results only.")
+        lines.append("The sealed 2026-06-01+ hold-out was read once, only for the final survivor(s). Results above the final verdict are causal research-window results, but candidates were adapted across counted iterations, so they are not pristine out-of-sample evidence.")
     else:
         lines.append("The sealed 2026-06-01+ hold-out has not been read. Results above are walk-forward research-window results only.")
     if dsr is not None:
