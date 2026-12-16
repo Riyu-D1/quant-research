@@ -115,6 +115,51 @@ def run_onchain_mvrv(config_file: str = "deeploop_onchain_mvrv.yaml", label: str
         raise
 
 
+def run_crypto_pairs() -> str:
+    cfg = yaml.safe_load((REPO / "configs" / "experiments" / "deeploop_crypto_pairs.yaml").read_text())
+    family = cfg["family"]
+    data_start, data_end = cfg["data"]["start"], cfg["data"]["end"]
+    led = ledger()
+    tid = led.preregister(cfg["hypothesis"], cfg, data_start, data_end, family=family)
+    log(f"{tid} preregistered; true trial count after registration {led.total_trials()}")
+    try:
+        symbols = list(cfg["data"]["symbols"])
+        prices = micro.download_perp_daily(
+            symbols, data_start, data_end, CACHE_DIR / "reversal_daily", workers=8,
+            base_url="https://data.binance.vision",
+            s3_url="https://s3-ap-northeast-1.amazonaws.com/data.binance.vision",
+        )
+        funding = oi.download_funding(symbols, data_start, data_end,
+                                       CACHE_DIR / "reversal_funding", family=family)
+        frame = oi.build_pair_frame(
+            prices, funding, eval_start=cfg["evaluation"]["start"], eval_end=cfg["evaluation"]["end"],
+            lookback_days=int(cfg["evaluation"]["lookback_days"]),
+            entry_z=float(cfg["evaluation"]["entry_z"]), exit_z=float(cfg["evaluation"]["exit_z"]),
+        )
+        base = oi.evaluate_reversal(frame, cost_multiplier=1.0)
+        stress = oi.evaluate_reversal(frame, cost_multiplier=2.0)
+        kills = oi.kill_result(base, stress)
+        artifact = {"trial_id": tid, "hypothesis": cfg["hypothesis"], "params": cfg,
+                    "base": oi.artifact_metrics(base), "stress_2x": oi.artifact_metrics(stress),
+                    "kill_reasons": kills, "verdict": "KILL" if kills else "SURVIVES_WALK_FORWARD",
+                    "data_rows": {"prices": len(prices), "funding": len(funding), "aligned": len(frame)}}
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        oi.write_json(OUT_DIR / f"{tid}_crypto_pairs.json", jsonable(artifact))
+        results = {"net_sharpe": base["net_sharpe"], "gross_sharpe": base["gross_sharpe"],
+                   "max_drawdown": base["mdd"], "turnover": base["turnover_ann"], "costs": base["costs"],
+                   "beta": base["beta_btc"], "top_symbol_pnl_share": base["top_symbol_pnl_share"],
+                   "sharpe_ex_best_year": base["sharpe_ex_best_year"], "stress_net_sharpe": stress["net_sharpe"],
+                   "kill_reasons": kills, "verdict": artifact["verdict"],
+                   "artifact": str(OUT_DIR / f"{tid}_crypto_pairs.json")}
+        led.complete(tid, results)
+        log(f"{tid} {artifact['verdict']} net Sharpe {base['net_sharpe']:.3f}; kills={len(kills)}")
+        return tid
+    except Exception as exc:
+        led.fail(tid, exc)
+        log(f"{tid} failed: {exc}")
+        raise
+
+
 def run_crypto_reversal() -> str:
     cfg = yaml.safe_load((REPO / "configs" / "experiments" / "deeploop_crypto_reversal.yaml").read_text())
     family = cfg["family"]
@@ -319,6 +364,7 @@ def main() -> None:
     sub.add_parser("run-oi-quadrant")
     sub.add_parser("run-onchain-mvrv-pit")
     sub.add_parser("run-crypto-reversal")
+    sub.add_parser("run-crypto-pairs")
     args = ap.parse_args()
     if args.cmd == "run-onchain-mvrv":
         run_onchain_mvrv()
@@ -330,6 +376,8 @@ def main() -> None:
         run_onchain_mvrv_pit()
     elif args.cmd == "run-crypto-reversal":
         run_crypto_reversal()
+    elif args.cmd == "run-crypto-pairs":
+        run_crypto_pairs()
 
 
 if __name__ == "__main__":

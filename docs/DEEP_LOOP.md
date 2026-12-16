@@ -37,6 +37,7 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 | 4 | AL0045 | crypto_open_interest_cross_section | -9.558 | KILL | gross Sharpe -1.038 before costs; annualized turnover 740; cost-sensitive 4h quadrant edge is absent |
 | 5 | AL0047 | crypto_onchain_timing | 0.239 | KILL | invalid pre-pagination PIT slice; retained as an immutable diagnostic, superseded by AL0049 |
 | 6 | AL0050 | crypto_cross_section | -0.364 | KILL | fixed 30-day weekly reversal; gross Sharpe 0.326, annualized turnover 104, cost drag dominates |
+| 7 | AL0051 | crypto_cross_section | -0.585 | KILL | fixed BTC/ETH 60-day spread rule; gross Sharpe -0.515 and concentration fails |
 
 
 
@@ -52,6 +53,7 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 - 2026-12-16 AL0048: preregistered but cancelled before evaluation after serial Binance archive downloads proved too slow; the ledger records the failure and no result was used.
 - 2026-12-16 AL0049: corrected AL0044 survivorship rerun using the daily top-20 CoinMetrics market-cap universe, one-day universe-information lag, and available historical Binance spot archives. Thirty-four of 42 candidate symbols were executable. Net Sharpe **0.746**, 2x-cost net Sharpe **0.719**, ex-best-year Sharpe **0.500**, BTC beta **0.199**, top-symbol positive-P&L share **20.2%**; it survives the fixed research-window kill rules. The sealed holdout remains untouched and this is not a paper-trading verdict.
 - 2026-12-16 AL0050 (`crypto_cross_section`): the predeclared 30-day loser-minus-winner weekly perpetual book failed with gross Sharpe **0.326**, net Sharpe **-0.364**, 2x-cost net Sharpe **-1.052**, annualized turnover **104.3**, and costs **48.3%** of capital. Beta was near zero and concentration passed, but the fixed kill rules failed on net Sharpe, ex-best-year Sharpe, and cost stress. No shorter-horizon or slower-rebalance tuning is justified by this negative result.
+- 2026-12-16 AL0051 (`crypto_cross_section`): the predeclared BTC/ETH 60-day log-spread rule failed with gross Sharpe **-0.515**, net Sharpe **-0.585**, 2x-cost net Sharpe **-0.654**, annualized turnover **19.6**, funding cost **1.6%**, and top-symbol P&L share **100%**. The pair signal itself was negative; no parameter tuning is justified.
 
 
 ## Blocked or skipped paid/unfree work
@@ -61,6 +63,6 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 ## Next planned items
 
 1. Keep AL0049 as a research-window survivor only; do not read its sealed holdout until final finalist selection.
-2. Run the next narrowly predeclared research-only crypto pairs/cointegration trial; do not tune around AL0050's failure.
+2. Move to the next genuinely different market or architecture from the literature queue; do not tune around AL0050 or AL0051.
 3. After ten further iterations, checkpoint this ledger and refill the queue from new literature and markets before it runs low.
 4. Commit/push every iteration and update this file plus the queue; commit summary JSON/MD only, never raw daily series.
