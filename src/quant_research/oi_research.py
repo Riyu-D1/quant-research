@@ -311,6 +311,48 @@ def build_pair_frame(prices: pd.DataFrame, funding: pd.DataFrame, *,
     return pd.DataFrame(rows)
 
 
+def build_dvol_frame(prices: pd.DataFrame, funding: pd.DataFrame, dvol: pd.DataFrame, *,
+                     eval_start: str | pd.Timestamp, eval_end: str | pd.Timestamp,
+                     realized_lookback_days: int = 20, entry_spread_vol_points: float = 5.0,
+                     exit_spread_vol_points: float = 2.0) -> pd.DataFrame:
+    """Build a fixed causal DVOL-minus-realized BTC/ETH hedge."""
+    assert_frame_before_holdout(prices, "DVOL price input", date_col="date", family="crypto_volatility_risk_premium")
+    x = prices[prices["perp"].isin(["BTCUSDT", "ETHUSDT"])].pivot(index="date", columns="perp", values="open").sort_index()
+    btc_ret = x["BTCUSDT"].pct_change()
+    realized = btc_ret.shift(1).rolling(int(realized_lookback_days), min_periods=int(realized_lookback_days)).std() * np.sqrt(365.0) * 100.0
+    v = dvol.copy()
+    v["date"] = pd.to_datetime(v["date"]).dt.floor("D")
+    signal = v.set_index("date")["close"].reindex(x.index) - realized
+    state = 0
+    states = []
+    for value in signal:
+        if np.isfinite(value):
+            if value >= float(entry_spread_vol_points):
+                state = -1
+            elif value <= -float(entry_spread_vol_points):
+                state = 1
+            elif abs(value) <= float(exit_spread_vol_points):
+                state = 0
+        states.append(state)
+    daily = pd.DataFrame({"date": x.index, "signal": signal, "state": states})
+    daily = daily[(daily.date >= pd.Timestamp(eval_start)) & (daily.date <= pd.Timestamp(eval_end))].copy()
+    fwd = x.shift(-1) / x - 1.0
+    funding_map = funding.copy()
+    if len(funding_map):
+        funding_map["date"] = pd.to_datetime(funding_map["time"]).dt.floor("D")
+        funding_map = funding_map.groupby(["date", "perp"], as_index=False)["rate"].sum()
+    rows = []
+    for _, row in daily.iterrows():
+        d = row["date"]
+        fund = funding_map[funding_map.date == d].set_index("perp")["rate"] if len(funding_map) else pd.Series(dtype=float)
+        for symbol in ("BTCUSDT", "ETHUSDT"):
+            direction = float(row["state"] if symbol == "BTCUSDT" else -row["state"])
+            rows.append({"date": d, "symbol": symbol, "open": x.loc[d, symbol], "adv20": 1.0e8,
+                         "past_ret": row["signal"], "fwd_ret": fwd.loc[d, symbol],
+                         "funding_day": float(fund.get(symbol, 0.0)), "weight": 0.5 * direction})
+    return pd.DataFrame(rows)
+
+
 def evaluate_reversal(frame: pd.DataFrame, *, cost_multiplier: float = 1.0) -> dict:
     """Evaluate drifting weekly targets with daily perp costs and funding."""
     rows, contrib_parts, weight_parts = [], [], []
