@@ -228,6 +228,101 @@ def build_quadrant_frame(prices: pd.DataFrame, metrics: pd.DataFrame, funding: p
     return frame
 
 
+def build_reversal_frame(prices: pd.DataFrame, funding: pd.DataFrame, *,
+                         eval_start: str | pd.Timestamp, eval_end: str | pd.Timestamp,
+                         lookback_days: int = 30, losers: int = 3, winners: int = 3,
+                         min_adv20_usd: float = 5.0e6, rebalance_weekday: int = 0) -> pd.DataFrame:
+    """Build a fixed weekly loser-minus-winner daily perpetual book."""
+    assert_frame_before_holdout(prices, "reversal price input", date_col="date", family="crypto_cross_section")
+    frames = []
+    for symbol, g in prices.groupby("perp", sort=True):
+        g = g.set_index("date").sort_index()
+        out = pd.DataFrame(index=g.index)
+        out["symbol"] = symbol
+        out["open"] = g["open"].astype(float)
+        out["adv20"] = g["quote_volume"].astype(float).shift(1).rolling(20, min_periods=20).mean()
+        out["past_ret"] = out["open"] / out["open"].shift(int(lookback_days)) - 1.0
+        out["fwd_ret"] = out["open"].shift(-1) / out["open"] - 1.0
+        frames.append(out.reset_index())
+    frame = pd.concat(frames, ignore_index=True)
+    frame["date"] = pd.to_datetime(frame["date"])
+    f = funding.copy()
+    if len(f):
+        f["date"] = pd.to_datetime(f["time"]).dt.floor("D")
+        f = f.groupby(["perp", "date"], as_index=False)["rate"].sum().rename(columns={"rate": "funding_day"})
+    else:
+        f = pd.DataFrame(columns=["perp", "date", "funding_day"])
+    frame = frame.merge(f, on=["perp", "date"], how="left") if "perp" in frame else frame
+    if "perp" not in frame:
+        frame["perp"] = frame["symbol"]
+        frame = frame.drop(columns=["funding_day"], errors="ignore").merge(f, on=["perp", "date"], how="left")
+    frame["funding_day"] = pd.to_numeric(frame["funding_day"], errors="coerce").fillna(0.0)
+    frame = frame[(frame["date"] >= pd.Timestamp(eval_start)) & (frame["date"] <= pd.Timestamp(eval_end))].copy()
+    frame["eligible"] = (frame["adv20"] >= float(min_adv20_usd)) & frame["past_ret"].notna() & frame["fwd_ret"].notna()
+    frame["weight"] = 0.0
+    for day, idx in frame.groupby("date").groups.items():
+        if pd.Timestamp(day).weekday() != int(rebalance_weekday):
+            continue
+        g = frame.loc[idx]
+        valid = g[g["eligible"]].sort_values("past_ret")
+        if len(valid) < int(losers) + int(winners):
+            continue
+        frame.loc[valid.head(int(losers)).index, "weight"] = 0.5 / int(losers)
+        frame.loc[valid.tail(int(winners)).index, "weight"] = -0.5 / int(winners)
+    frame["weight"] = frame.groupby("symbol")["weight"].ffill().fillna(0.0)
+    return frame
+
+
+def evaluate_reversal(frame: pd.DataFrame, *, cost_multiplier: float = 1.0) -> dict:
+    """Evaluate drifting weekly targets with daily perp costs and funding."""
+    rows, contrib_parts, weight_parts = [], [], []
+    cur_w = pd.Series(dtype=float)
+    for day, g in frame.groupby("date", sort=True):
+        g = g.set_index("symbol").sort_index()
+        target = g["weight"].astype(float)
+        idx = target.index.union(cur_w.index)
+        before = cur_w.reindex(idx).fillna(0.0)
+        target = target.reindex(idx).fillna(0.0)
+        delta = target - before
+        adv = g["adv20"].reindex(idx).fillna(5.0e6)
+        cost = float((delta.abs() * tiered_perp_cost(adv, cost_multiplier)).sum())
+        fwd = g["fwd_ret"].reindex(idx).fillna(0.0)
+        fund = g["funding_day"].reindex(idx).fillna(0.0)
+        gross = float((target * (fwd - fund)).sum())
+        net = gross - cost
+        rows.append({"date": pd.Timestamp(day), "gross": gross, "net": net, "costs": cost,
+                     "turnover": float(delta.abs().sum()), "funding": float((-target * fund).sum()),
+                     "active": float((target.abs() > 0).any())})
+        contrib_parts.append((target * (fwd - fund)).rename(pd.Timestamp(day)))
+        weight_parts.append(target.rename(pd.Timestamp(day)))
+        denom = 1.0 + net
+        cur_w = target * (1.0 + fwd) / denom if denom > 0 else target
+        cur_w = cur_w[cur_w.abs() > 1e-12]
+    daily = pd.DataFrame(rows).set_index("date")
+    contrib = pd.DataFrame(contrib_parts).fillna(0.0)
+    weights = pd.DataFrame(weight_parts).fillna(0.0)
+    btc = frame[frame["symbol"] == "BTCUSDT"].set_index("date")["fwd_ret"].reindex(daily.index)
+    ret = daily["net"]
+    eq = (1.0 + ret).cumprod()
+    positive = contrib.sum().clip(lower=0.0)
+    yearly = {str(y): sharpe4h(x) / math.sqrt(6.0) for y, x in ret.groupby(ret.index.year)}
+    best_year = max(yearly, key=yearly.get) if yearly else None
+    ex = ret[ret.index.year != int(best_year)] if best_year else ret
+    return {"daily": daily, "contrib": contrib, "weights": weights,
+            "net_sharpe": float(ret.mean() / ret.std() * math.sqrt(365.0)),
+            "gross_sharpe": float(daily["gross"].mean() / daily["gross"].std() * math.sqrt(365.0)),
+            "sharpe_ex_best_year": float(ex.mean() / ex.std() * math.sqrt(365.0)),
+            "best_year": best_year, "yearly_sharpe": yearly,
+            "mdd": float((eq / eq.cummax() - 1.0).min()),
+            "turnover_ann": float(daily["turnover"].mean() * 365.0),
+            "costs": float(daily["costs"].sum()), "funding_total": float(daily["funding"].sum()),
+            "beta_btc": beta_to(ret, btc),
+            "top_symbol_pnl_share": float(positive.max() / positive.sum()) if positive.sum() > 0 else float("nan"),
+            "n_days": len(ret), "start": str(ret.index.min().date()), "end": str(ret.index.max().date()),
+            "time_in_market": float(daily["active"].mean()),
+            "mean_gross_exposure": float(weights.abs().sum(axis=1).mean())}
+
+
 def tiered_perp_cost(adv: pd.Series, multiplier: float = 1.0) -> pd.Series:
     slip = np.select([adv >= 1.0e8, adv >= 5.0e7], [2.0, 5.0], default=10.0)
     return pd.Series((5.0 + slip) / 1e4, index=adv.index) * float(multiplier)

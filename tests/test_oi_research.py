@@ -70,5 +70,23 @@ def test_quadrant_requires_three_names_per_side():
     assert (frame.weight == 0.0).all()
 
 
+def test_daily_reversal_assigns_losers_long_and_winners_short_on_rebalance():
+    dates = pd.date_range("2024-01-01", periods=37, freq="D")
+    rows = []
+    for j, s in enumerate(SYMS):
+        for i, d in enumerate(dates):
+            rows.append({"date": d, "perp": s, "open": 100.0 + (j - 2.5) * i, "quote_volume": 1.0e7})
+    frame = oi.build_reversal_frame(
+        pd.DataFrame(rows), pd.DataFrame(columns=["time", "rate", "perp"]),
+        eval_start="2024-01-31", eval_end="2024-02-05", lookback_days=5,
+        losers=2, winners=2, min_adv20_usd=1.0e6, rebalance_weekday=0,
+    )
+    monday = frame[frame.date == pd.Timestamp("2024-01-29")]
+    assert (monday.weight == 0.0).all()  # before the evaluation window
+    active = frame[frame.date == pd.Timestamp("2024-02-05")]
+    assert active.weight.abs().sum() == pytest.approx(1.0)
+    assert active.weight.sum() == pytest.approx(0.0)
+
+
 def test_oi_family_research_end_is_clamped_before_seal():
     assert clamp_research_end("2026-01-01", family="crypto_open_interest_cross_section") == pd.Timestamp("2025-12-14")
