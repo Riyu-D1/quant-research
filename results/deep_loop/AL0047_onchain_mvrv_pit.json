@@ -1,0 +1,128 @@
+{
+  "base": {
+    "best_year": "2021",
+    "beta_btc": null,
+    "costs": 0.006018308630842626,
+    "end": "2025-11-30",
+    "gross_sharpe": 0.2598586360377586,
+    "mdd": -0.11134533142386216,
+    "mean_gross_exposure": 0.0342789127123259,
+    "n_days": 2161,
+    "net_sharpe": 0.23859382325086856,
+    "sharpe_ex_best_year": -0.24609519400821434,
+    "start": "2020-01-01",
+    "top_symbol_pnl_share": 0.5640305205732989,
+    "turnover_ann": 0.5646884465057913,
+    "yearly_sharpe": {
+      "2020": -0.519103118472709,
+      "2021": 1.3016816409881344,
+      "2022": -1.109395791162824,
+      "2023": -1.3198207468275838,
+      "2024": 0.7028268400711032,
+      "2025": 0.30931562106424876
+    }
+  },
+  "data_rows": {
+    "aligned": 12222,
+    "pit_metrics": 10000,
+    "pit_selected_rows": 10000,
+    "prices": 12346
+  },
+  "executable_symbols": [
+    "XRPUSDT",
+    "XTZUSDT",
+    "XVGUSDT",
+    "YFIUSDT",
+    "ZECUSDT",
+    "ZRXUSDT"
+  ],
+  "hypothesis": "AL0044's research result is not a survivorship artefact when the executable universe is rebuilt point-in-time from the free CoinMetrics market-cap catalogue, with delisted assets retained whenever historical Binance spot archives exist.",
+  "kill_reasons": [
+    "net Sharpe < 0.7 on walk-forward",
+    "Sharpe < 0.5 excluding the single best year",
+    "|beta| > 0.3 to BTC",
+    "more than 50% of P&L from one symbol"
+  ],
+  "params": {
+    "costs": {
+      "slippage_bps_per_side": {
+        "adv30_gte_100m": 2.0,
+        "adv30_gte_50m": 5.0,
+        "otherwise": 10.0
+      },
+      "spot_fee_bps_per_side": 10.0,
+      "stress_multiplier": 2.0
+    },
+    "data": {
+      "end": "2025-11-30",
+      "executable_mapping": "plain CoinMetrics ticker -> Binance <TICKER>USDT spot archive",
+      "metric": "CapMVRVCur",
+      "pit_rank_metric": "CapMrktCurUSD",
+      "pit_universe": "daily top 20 CoinMetrics market-cap assets with non-null MVRV",
+      "start": "2019-12-01"
+    },
+    "evaluation": {
+      "end": "2025-11-30",
+      "execution": "Monday open; MVRV lagged two calendar days; positions drift between rebalances",
+      "model": "identical fixed causal AL0044 rule; no fitted parameters",
+      "rebalance_weekday": 0,
+      "return_convention": "open-to-open spot returns",
+      "start": "2020-01-01",
+      "universe_information_lag": "one calendar day"
+    },
+    "family": "crypto_onchain_timing",
+    "hypothesis": "AL0044's research result is not a survivorship artefact when the executable universe is rebuilt point-in-time from the free CoinMetrics market-cap catalogue, with delisted assets retained whenever historical Binance spot archives exist.",
+    "kill_rules": {
+      "ex_best_year_sharpe_minimum": 0.5,
+      "max_abs_beta_btc": 0.3,
+      "max_top_symbol_pnl_share": 0.5,
+      "net_sharpe_minimum": 0.7,
+      "stress_edge_must_survive": true
+    },
+    "limitations": [
+      "CoinMetrics market-cap ranking is used as the free PIT universe proxy.",
+      "Binance archives determine which historical symbols are executable; missing archives remain excluded and reported.",
+      "The sealed 2025-12-15 through 2026-12-14 holdout is not read."
+    ],
+    "name": "onchain_mvrv_volscaled_weekly_pit_top20",
+    "signal": {
+      "gross_exposure_cap": 0.3,
+      "min_adv30_usd": 10000000,
+      "per_score_weight": 0.05,
+      "score_bands": {
+        "mvrv_lt_1": 3,
+        "mvrv_lt_2": 2,
+        "mvrv_lt_3": 1,
+        "otherwise": 0
+      },
+      "volatility_lookback_days": 60,
+      "volatility_target_annual": 0.2
+    }
+  },
+  "stress_2x": {
+    "best_year": "2021",
+    "beta_btc": null,
+    "costs": 0.012036726873495765,
+    "end": "2025-11-30",
+    "gross_sharpe": 0.2598653518720825,
+    "mdd": -0.11391437907597746,
+    "mean_gross_exposure": 0.03427980232313656,
+    "n_days": 2161,
+    "net_sharpe": 0.21733685929277477,
+    "sharpe_ex_best_year": -0.26966655055921157,
+    "start": "2020-01-01",
+    "top_symbol_pnl_share": 0.5640200075384053,
+    "turnover_ann": 0.5646933239932362,
+    "yearly_sharpe": {
+      "2020": -0.5421644980687822,
+      "2021": 1.2795750226091724,
+      "2022": -1.1383776020924192,
+      "2023": -1.347040542346684,
+      "2024": 0.6780737185220245,
+      "2025": 0.28430935153184617
+    }
+  },
+  "trial_id": "AL0047",
+  "unavailable_symbols": [],
+  "verdict": "KILL"
+}

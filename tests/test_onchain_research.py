@@ -95,6 +95,18 @@ def test_weekly_rebalance_blocks_nonMonday_trades():
 
 
 
+def test_pit_top_assets_ranks_each_date_without_current_survivor_bias():
+    metrics = pd.DataFrame([
+        {"date": pd.Timestamp("2020-01-01"), "asset": "old", "mvrv": 1.0, "market_cap_usd": 200.0},
+        {"date": pd.Timestamp("2020-01-01"), "asset": "new", "mvrv": 1.0, "market_cap_usd": 100.0},
+        {"date": pd.Timestamp("2020-01-02"), "asset": "old", "mvrv": 1.0, "market_cap_usd": 50.0},
+        {"date": pd.Timestamp("2020-01-02"), "asset": "new", "mvrv": 1.0, "market_cap_usd": 300.0},
+    ])
+    selected = oc.pit_top_assets(metrics, top_n=1)
+    assert list(selected.asset) == ["old", "new"]
+    assert list(selected.date) == [pd.Timestamp("2020-01-01"), pd.Timestamp("2020-01-02")]
+
+
 def test_position_drift_denominator_includes_costs():
     dates = pd.date_range("2020-01-06", periods=2, freq="D")
     rows = []

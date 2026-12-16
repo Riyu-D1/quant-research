@@ -33,7 +33,9 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 |---:|---|---|---:|---|---|
 | 1 | AL0044 | crypto_onchain_timing | 0.963 | SURVIVES RESEARCH WINDOW | corrected rerun; 2x-cost Sharpe 0.945, beta 0.175, ex-best-year 0.767; limitations below |
 | 2 | AL0042 | crypto_onchain_timing | 1.029 | KILL | 2x-cost Sharpe 0.993 and ex-best-year 0.696, but BTC beta 0.327 exceeded the fixed 0.30 cap |
-| 3 | AL0045 | crypto_open_interest_cross_section | -9.558 | KILL | gross Sharpe -1.038 before costs; annualized turnover 740; cost-sensitive 4h quadrant edge is absent |
+| 3 | AL0049 | crypto_onchain_timing | 0.746 | SURVIVES RESEARCH WINDOW | PIT top-20 rerun; 2x-cost Sharpe 0.719, beta 0.199; sealed holdout remains untested |
+| 4 | AL0045 | crypto_open_interest_cross_section | -9.558 | KILL | gross Sharpe -1.038 before costs; annualized turnover 740; cost-sensitive 4h quadrant edge is absent |
+| 5 | AL0047 | crypto_onchain_timing | 0.239 | KILL | invalid pre-pagination PIT slice; retained as an immutable diagnostic, superseded by AL0049 |
 
 
 
@@ -44,6 +46,10 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 - 2026-12-15 AL0043: exactly one predeclared volatility-scaled/weekly MVRV follow-up initially passed all research-window kill rules, but a post-cost position-drift accounting issue was then found in the evaluator. AL0043 remains immutable and counted, but is superseded for decision purposes by the corrected rerun.
 - 2026-12-15 AL0044: corrected rerun of the identical predeclared vol-scaled config. Net Sharpe **0.963**, gross Sharpe 0.981, max drawdown -23.74%, annualized turnover 1.71, costs 1.51% of capital over about six years, 2x-cost net Sharpe **0.945**, ex-best-year Sharpe **0.767**, BTC beta **0.175**, top-symbol positive-P&L share 29.7%. It **survives the research-window kill rules**. This is not yet a trading verdict: the sealed 2025-12-15..2026-12-14 family hold-out is untouched, the static seven-asset universe has survivorship/selection limitations, CoinMetrics history is assumed not to be materially revised, and the strategy is a fixed rule rather than a fitted walk-forward model.
 - 2026-12-15 AL0045 (`crypto_open_interest_cross_section`): sealed family hold-out remained untouched. The predeclared 15-name 4h price/open-interest quadrant book had gross Sharpe **-1.038 before costs**, net Sharpe **-9.558**, max drawdown -82.7%, time in market 18.0%, annualized turnover 740.3, and costs 156.2% of initial capital over 23 months. Beta was near zero and concentration passed, but the signal itself was negative; 2x costs made net Sharpe -16.30. Because the gross effect was negative, there is no economically honest slower-rebalancing follow-up from this trial.
+- 2026-12-16 AL0046: harness failure before evaluation because the predeclared PIT config omitted `rebalance_weekday`; retained in the ledger without reading the holdout.
+- 2026-12-16 AL0047: corrected harness run against a truncated first API page; retained as an immutable diagnostic, not decision-eligible. It selected only six executable symbols and failed the fixed rules; the loader was then corrected to follow CoinMetrics pagination.
+- 2026-12-16 AL0048: preregistered but cancelled before evaluation after serial Binance archive downloads proved too slow; the ledger records the failure and no result was used.
+- 2026-12-16 AL0049: corrected AL0044 survivorship rerun using the daily top-20 CoinMetrics market-cap universe, one-day universe-information lag, and available historical Binance spot archives. Thirty-four of 42 candidate symbols were executable. Net Sharpe **0.746**, 2x-cost net Sharpe **0.719**, ex-best-year Sharpe **0.500**, BTC beta **0.199**, top-symbol positive-P&L share **20.2%**; it survives the fixed research-window kill rules. The sealed holdout remains untouched and this is not a paper-trading verdict.
 
 
 ## Blocked or skipped paid/unfree work
@@ -52,6 +58,7 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 
 ## Next planned items
 
-1. Assess whether AL0044's static-universe survivorship limitation can be tested honestly with free point-in-time data.
-2. If not, run the next narrowly predeclared research-only crypto reversal or pairs trial; do not tune around prior failures.
-3. Commit/push every iteration and update this file plus the queue.
+1. Keep AL0049 as a research-window survivor only; do not read its sealed holdout until final finalist selection.
+2. Run the next narrowly predeclared research-only crypto reversal or pairs trial; do not tune around prior failures.
+3. After ten further iterations, checkpoint this ledger and refill the queue from new literature and markets before it runs low.
+4. Commit/push every iteration and update this file plus the queue; commit summary JSON/MD only, never raw daily series.

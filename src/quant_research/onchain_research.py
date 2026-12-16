@@ -36,6 +36,7 @@ ONCHAIN_ASSETS = {
     "etc": "ETCUSDT",
 }
 METRIC = "CapMVRVCur"
+PIT_CAP_METRIC = "CapMrktCurUSD"
 
 
 def sharpe365(r: pd.Series) -> float:
@@ -92,6 +93,62 @@ def fetch_coinmetrics_mvrv(assets: list[str], start: str | pd.Timestamp, end: st
     return data.reset_index(drop=True)
 
 
+def fetch_coinmetrics_pit_universe(assets: list[str], start: str | pd.Timestamp, end: str | pd.Timestamp,
+                                   cache_dir: Path, *, family: str) -> pd.DataFrame:
+    """Load lagged MVRV plus contemporaneous market cap for PIT ranking.
+
+    The ranking is computed from the full free CoinMetrics asset catalogue, not
+    from today's survivors.  Assets without a plain ticker are retained in the
+    ranking data but are filtered when mapping to executable Binance symbols.
+    """
+    end = clamp_research_end(end, family=family)
+    start = pd.Timestamp(start)
+    assert_research_window(start, end, "CoinMetrics PIT universe download", family=family)
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    fp = cache_dir / f"pit_v2_{start.date()}_{end.date()}.csv"
+    if fp.exists():
+        data = pd.read_csv(fp, parse_dates=["date"])
+    else:
+        params = {
+            "assets": ",".join(assets),
+            "metrics": f"{METRIC},{PIT_CAP_METRIC}",
+            "frequency": "1d",
+            "start_time": str(start.date()),
+            "end_time": str(end.date()),
+            "page_size": 10000,
+        }
+        url = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"
+        rows = []
+        while url:
+            r = requests.get(url, params=params if url.endswith("asset-metrics") else None, timeout=90)
+            r.raise_for_status()
+            payload = r.json()
+            rows.extend(payload.get("data", []))
+            url = payload.get("next_page_url")
+            params = None
+        if not rows:
+            raise RuntimeError("CoinMetrics returned no PIT universe rows")
+        data = pd.DataFrame(rows).rename(columns={"time": "date"})
+        data["date"] = pd.to_datetime(data["date"]).dt.tz_localize(None)
+        for col in (METRIC, PIT_CAP_METRIC):
+            data[col] = pd.to_numeric(data[col], errors="coerce")
+        data.to_csv(fp, index=False)
+    data = data[(data["date"] >= start) & (data["date"] <= end)].copy()
+    data = data.rename(columns={METRIC: "mvrv", PIT_CAP_METRIC: "market_cap_usd"})
+    assert_frame_before_holdout(data, "CoinMetrics PIT universe", date_col="date", family=family)
+    return data.reset_index(drop=True)
+
+
+def pit_top_assets(metrics: pd.DataFrame, *, top_n: int) -> pd.DataFrame:
+    """Return the daily top-N market-cap assets with usable MVRV values."""
+    cap_col = "market_cap_usd" if "market_cap_usd" in metrics else PIT_CAP_METRIC
+    mvrv_col = "mvrv" if "mvrv" in metrics else METRIC
+    x = metrics.dropna(subset=[mvrv_col, cap_col]).copy()
+    x["rank"] = x.groupby("date")[cap_col].rank(method="first", ascending=False)
+    return x[x["rank"] <= int(top_n)][["date", "asset", mvrv_col, cap_col]].copy()
+
+
 def load_spot_daily(symbols: list[str], start: str | pd.Timestamp, end: str | pd.Timestamp,
                     cache_dir: Path, *, family: str) -> pd.DataFrame:
     """Download Binance spot daily klines for a pre-seal research window."""
@@ -144,7 +201,8 @@ def build_mvrv_targets(prices: pd.DataFrame, metrics: pd.DataFrame, *,
                        eval_start: str | pd.Timestamp, eval_end: str | pd.Timestamp,
                        min_adv30_usd: float = 1.0e7,
                        volatility_target: float | None = None,
-                       volatility_lookback: int = 60) -> pd.DataFrame:
+                       volatility_lookback: int = 60,
+                       pit_assets: pd.DataFrame | None = None) -> pd.DataFrame:
     """Construct causal decision-date rows and target weights.
 
     Metric date T is first used on decision date T+2.  Returns are open-to-open;
@@ -155,9 +213,7 @@ def build_mvrv_targets(prices: pd.DataFrame, metrics: pd.DataFrame, *,
     frames = []
     inv = {v: k for k, v in ONCHAIN_ASSETS.items()}
     for symbol, g in prices.groupby("symbol", sort=True):
-        asset = inv.get(symbol)
-        if asset is None:
-            continue
+        asset = inv.get(symbol, symbol.removesuffix("USDT").lower())
         g = g.set_index("date").sort_index()
         m = metrics[metrics["asset"] == asset].set_index("date").sort_index()["mvrv"]
         daily_m = m.reindex(pd.date_range(m.index.min(), m.index.max(), freq="D")).ffill()
@@ -168,6 +224,11 @@ def build_mvrv_targets(prices: pd.DataFrame, metrics: pd.DataFrame, *,
         out["open"] = g["open"].astype(float)
         out["mvrv_known"] = known
         out["score"] = [mvrv_score(x) for x in known]
+        if pit_assets is not None:
+            selected = pit_assets[pit_assets["asset"] == asset].set_index("date").index
+            out["pit_selected"] = out.index.isin(selected)
+        else:
+            out["pit_selected"] = True
         quote = g["quote_volume"].astype(float)
         out["adv30"] = quote.shift(1).rolling(30, min_periods=30).mean()
         out["fwd_ret"] = out["open"].shift(-1) / out["open"] - 1.0
@@ -182,7 +243,7 @@ def build_mvrv_targets(prices: pd.DataFrame, metrics: pd.DataFrame, *,
     frame = pd.concat(frames, ignore_index=True)
     frame["date"] = pd.to_datetime(frame["date"])
     frame = frame[(frame["date"] >= pd.Timestamp(eval_start)) & (frame["date"] <= pd.Timestamp(eval_end))].copy()
-    frame["eligible"] = (frame["adv30"] >= float(min_adv30_usd)) & frame["mvrv_known"].notna() & frame["fwd_ret"].notna()
+    frame["eligible"] = (frame["adv30"] >= float(min_adv30_usd)) & frame["mvrv_known"].notna() & frame["fwd_ret"].notna() & frame["pit_selected"]
     frame["raw_weight"] = 0.05 * frame["score"].astype(float) * frame["vol_scale"].astype(float)
     frame.loc[~frame["eligible"], "raw_weight"] = 0.0
     total = frame.groupby("date")["raw_weight"].transform("sum")

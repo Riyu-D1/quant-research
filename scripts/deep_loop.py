@@ -10,10 +10,12 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import requests
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
@@ -112,6 +114,98 @@ def run_onchain_mvrv(config_file: str = "deeploop_onchain_mvrv.yaml", label: str
         raise
 
 
+def run_onchain_mvrv_pit() -> str:
+    cfg = yaml.safe_load((REPO / "configs" / "experiments" / "deeploop_onchain_mvrv_pit.yaml").read_text())
+    family = cfg["family"]
+    data_start, data_end = cfg["data"]["start"], cfg["data"]["end"]
+    eval_start, eval_end = cfg["evaluation"]["start"], cfg["evaluation"]["end"]
+    led = ledger()
+    tid = led.preregister(cfg["hypothesis"], cfg, data_start, data_end, family=family)
+    log(f"{tid} preregistered; true trial count after registration {led.total_trials()}")
+    try:
+        catalog = requests.get(
+            "https://community-api.coinmetrics.io/v4/catalog/asset-metrics",
+            params={"metrics": "CapMVRVCur,CapMrktCurUSD"}, timeout=60,
+        )
+        catalog.raise_for_status()
+        frequencies = catalog.json()["data"]
+        available = set()
+        for metric in frequencies:
+            if metric.get("metric") == "CapMVRVCur":
+                available.update(metric["frequencies"][0]["assets"])
+        assets = sorted(a for a in available if a.isascii() and a.isalnum())
+        log(f"loading PIT market-cap/MVRV data for {len(assets)} plain-ticker assets")
+        pit_metrics = oc.fetch_coinmetrics_pit_universe(
+            assets, data_start, data_end, CACHE_DIR / "coinmetrics_pit", family=family,
+        )
+        pit = oc.pit_top_assets(pit_metrics, top_n=20)
+        pit["date"] = pd.to_datetime(pit["date"]) + pd.Timedelta(days=1)
+        candidate_assets = sorted(set(pit["asset"]))
+        symbols = [f"{asset.upper()}USDT" for asset in candidate_assets]
+        log(f"PIT top-20 union has {len(symbols)} candidate Binance symbols")
+        def load_one(symbol: str):
+            try:
+                return symbol, oc.load_spot_daily([symbol], data_start, data_end,
+                                                  CACHE_DIR / "binance_spot_pit", family=family), None
+            except (OSError, RuntimeError, requests.RequestException) as exc:
+                return symbol, None, str(exc)
+
+        price_frames = []
+        unavailable = []
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for symbol, frame_part, error in pool.map(load_one, symbols):
+                if frame_part is not None:
+                    price_frames.append(frame_part)
+                else:
+                    unavailable.append({"symbol": symbol, "error": error})
+        if not price_frames:
+            raise RuntimeError("no executable historical Binance symbols in PIT universe")
+        prices = pd.concat(price_frames, ignore_index=True)
+        log(f"loaded {len(price_frames)} executable symbols; {len(unavailable)} unavailable")
+        sig = cfg["signal"]
+        frame = oc.build_mvrv_targets(
+            prices, pit_metrics.rename(columns={"market_cap_usd": "market_cap_usd"}),
+            eval_start=eval_start, eval_end=eval_end,
+            min_adv30_usd=float(sig["min_adv30_usd"]),
+            volatility_target=float(sig["volatility_target_annual"]),
+            volatility_lookback=int(sig["volatility_lookback_days"]),
+            pit_assets=pit,
+        )
+        base = oc.evaluate_mvrv_targets(frame, cost_multiplier=1.0,
+                                        rebalance_weekday=int(cfg["evaluation"]["rebalance_weekday"]))
+        stress = oc.evaluate_mvrv_targets(frame, cost_multiplier=2.0,
+                                          rebalance_weekday=int(cfg["evaluation"]["rebalance_weekday"]))
+        kills = oc.mvrv_kill_result(base, stress)
+        artifact = {
+            "trial_id": tid, "hypothesis": cfg["hypothesis"], "params": cfg,
+            "base": oc.artifact_metrics(base), "stress_2x": oc.artifact_metrics(stress),
+            "kill_reasons": kills, "verdict": "KILL" if kills else "SURVIVES_WALK_FORWARD",
+            "data_rows": {"pit_metrics": len(pit_metrics), "pit_selected_rows": len(pit),
+                          "prices": len(prices), "aligned": len(frame)},
+            "unavailable_symbols": unavailable,
+            "executable_symbols": sorted(prices["symbol"].unique().tolist()),
+        }
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        oc.write_json(OUT_DIR / f"{tid}_onchain_mvrv_pit.json", jsonable(artifact))
+        results = {
+            "net_sharpe": base["net_sharpe"], "gross_sharpe": base["gross_sharpe"],
+            "max_drawdown": base["mdd"], "turnover": base["turnover_ann"],
+            "costs": base["costs"], "beta": base["beta_btc"],
+            "top_symbol_pnl_share": base["top_symbol_pnl_share"],
+            "sharpe_ex_best_year": base["sharpe_ex_best_year"],
+            "stress_net_sharpe": stress["net_sharpe"], "kill_reasons": kills,
+            "verdict": artifact["verdict"],
+            "artifact": str(OUT_DIR / f"{tid}_onchain_mvrv_pit.json"),
+        }
+        led.complete(tid, results)
+        log(f"{tid} {artifact['verdict']} net Sharpe {base['net_sharpe']:.3f}; kills={len(kills)}")
+        return tid
+    except Exception as exc:
+        led.fail(tid, exc)
+        log(f"{tid} failed: {exc}")
+        raise
+
+
 def run_oi_quadrant() -> str:
     cfg = yaml.safe_load((REPO / "configs" / "experiments" / "deeploop_oi_quadrant.yaml").read_text())
     family = cfg["family"]
@@ -170,6 +264,7 @@ def main() -> None:
     sub.add_parser("run-onchain-mvrv")
     sub.add_parser("run-onchain-mvrv-volscaled")
     sub.add_parser("run-oi-quadrant")
+    sub.add_parser("run-onchain-mvrv-pit")
     args = ap.parse_args()
     if args.cmd == "run-onchain-mvrv":
         run_onchain_mvrv()
@@ -177,6 +272,8 @@ def main() -> None:
         run_onchain_mvrv("deeploop_onchain_mvrv_volscaled.yaml", "onchain_mvrv_volscaled")
     elif args.cmd == "run-oi-quadrant":
         run_oi_quadrant()
+    elif args.cmd == "run-onchain-mvrv-pit":
+        run_onchain_mvrv_pit()
 
 
 if __name__ == "__main__":
