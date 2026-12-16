@@ -27,6 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
 from quant_research import funding_carry as FC
+from quant_research.auto_loop import AUTO_LOOP_BASE_TRIALS, TrialLedger
 
 SPEC_PATH = REPO / "configs" / "experiments" / "phase20_funding_carry.yaml"
 DATA_DIR = REPO / "data" / "phase20"
@@ -80,17 +81,38 @@ def load_manifest(data_dir: Path) -> dict:
     return json.loads((data_dir / "manifest.json").read_text())
 
 
-def run_experiment(spec: dict, data_dir: Path, out_dir: Path, log_path: Path) -> dict:
-    score_path = out_dir / "scores.json"
+def run_experiment(spec: dict, data_dir: Path, out_dir: Path, log_path: Path,
+                   score_name: str = "scores.json", trial_ledger_path: Path | None = None) -> dict:
+    score_path = out_dir / score_name
     once(score_path)
     panels = load_panels(data_dir, spec)
     log(f"panels: {len(panels.funding.columns)} pairs, {len(panels.funding)} end-days")
-    base = FC.run_validation(panels, spec, 1.0)
-    log("base-cost validation done; running 2x-cost validation")
-    stress2 = FC.run_validation(panels, spec, float(spec["costs"]["stress_multiplier"]))
+    manifest = load_manifest(data_dir)
+    ledger = TrialLedger(Path(trial_ledger_path), AUTO_LOOP_BASE_TRIALS) if trial_ledger_path else None
+    prereg = []
+    if ledger:
+        data_start, data_end = manifest.get("start", "2020-01-01"), manifest.get("end")
+        for mult in (1.0, float(spec["costs"]["stress_multiplier"])):
+            for L in spec["strategy"]["lookbacks"]:
+                prereg.append((ledger.preregister(
+                    "phase20 funding carry dev candidate",
+                    {"spec": spec["spec_tag"], "lookback": int(L), "cost_multiplier": mult},
+                    data_start, data_end), "dev", int(L), mult))
+            prereg.append((ledger.preregister(
+                "phase20 funding carry holdout selected lookback",
+                {"spec": spec["spec_tag"], "lookback": "selected_on_dev_only", "cost_multiplier": mult},
+                data_start, data_end), "holdout", None, mult))
+    try:
+        base = FC.run_validation(panels, spec, 1.0)
+        log("base-cost validation done; running 2x-cost validation")
+        stress2 = FC.run_validation(panels, spec, float(spec["costs"]["stress_multiplier"]))
+    except Exception as e:
+        if ledger:
+            for tid, _, _, _ in prereg:
+                ledger.fail(tid, e)
+        raise
     verdict = FC.judge(base, stress2, spec)
     stress = FC.stress_intraday(base["holdout_eval"], spec, 1.0)
-    manifest = load_manifest(data_dir)
     output = {
         "spec_sha256": spec["_sha256"],
         "data_end": base["data_end"],
@@ -110,6 +132,16 @@ def run_experiment(spec: dict, data_dir: Path, out_dir: Path, log_path: Path) ->
     output["trial_counts"] = {"dev": n_dev, "holdout": n_hold}
     write_json(pending_path, output)
     pending_path.replace(score_path)
+    if ledger:
+        for tid, stage, L, mult in prereg:
+            run = base if mult == 1.0 else stress2
+            if stage == "dev":
+                metrics = dict(run["full_dev_candidates"][int(L)])
+                metrics.update({"stage": stage, "lookback": int(L), "cost_multiplier": mult})
+            else:
+                metrics = dict(run["holdout"])
+                metrics.update({"stage": stage, "lookback": int(run["holdout_lookback"]), "cost_multiplier": mult})
+            ledger.complete(tid, metrics)
     log(f"scored; verdict {verdict['verdict']}")
     return output
 
@@ -120,16 +152,19 @@ def cmd_download(args, spec: dict) -> None:
 
 
 def cmd_run(args, spec: dict) -> dict:
-    return run_experiment(spec, Path(args.data_dir), Path(args.out_dir), Path(args.log_path))
+    ledger = Path(args.trial_ledger) if args.trial_ledger else None
+    return run_experiment(spec, Path(args.data_dir), Path(args.out_dir), Path(args.log_path),
+                          args.score_name, ledger)
 
 
 def cmd_report(args, spec: dict) -> None:
-    score_path = Path(args.out_dir) / "scores.json"
+    score_path = Path(args.out_dir) / getattr(args, "score_name", "scores.json")
     output = json.loads(score_path.read_text())
     if output.get("spec_sha256") != spec["_sha256"]:
         sys.exit("phase20 spec hash changed after scoring; refusing to render stale results")
-    FC.write_report(output, DOC_PATH, Path(args.out_dir) / "report.md")
-    log(f"report written to {Path(args.out_dir) / 'report.md'}")
+    report_name = "report.md" if getattr(args, "score_name", "scores.json") == "scores.json" else Path(args.score_name).with_suffix(".md").name
+    FC.write_report(output, DOC_PATH, Path(args.out_dir) / report_name)
+    log(f"report written to {Path(args.out_dir) / report_name}")
 
 
 def main() -> None:
@@ -138,6 +173,8 @@ def main() -> None:
     p.add_argument("--data-dir", default=str(DATA_DIR))
     p.add_argument("--out-dir", default=str(OUT_DIR))
     p.add_argument("--log-path", default=str(LOG_PATH))
+    p.add_argument("--score-name", default="scores.json")
+    p.add_argument("--trial-ledger", default=str(REPO / "results" / "auto_loop" / "trials.csv"))
     args = p.parse_args()
     spec = load_spec()
     if args.command == "download":
@@ -148,7 +185,7 @@ def main() -> None:
     elif args.command == "report":
         cmd_report(args, spec)
     else:
-        once(Path(args.out_dir) / "scores.json")
+        once(Path(args.out_dir) / args.score_name)
         cmd_download(args, spec)
         cmd_run(args, spec)
         cmd_report(args, spec)

@@ -1,0 +1,122 @@
+{
+  "base": {
+    "best_year": "2021",
+    "beta_btc": 0.3271170638496123,
+    "costs": 0.05605787387231359,
+    "end": "2025-11-30",
+    "gross_sharpe": 1.0661397415716338,
+    "mdd": -0.34551901940334917,
+    "mean_gross_exposure": 0.2997686256362795,
+    "n_days": 2161,
+    "net_sharpe": 1.0293572517356318,
+    "sharpe_ex_best_year": 0.6962885130052417,
+    "start": "2020-01-01",
+    "top_symbol_pnl_share": 0.21815256959592932,
+    "turnover_ann": 6.501849288029472,
+    "yearly_sharpe": {
+      "2020": 1.442200103494905,
+      "2021": 2.0831437473849514,
+      "2022": -0.7275698310453492,
+      "2023": 1.3799661656417723,
+      "2024": 1.5087257035340353,
+      "2025": 0.07189171650348068
+    }
+  },
+  "data_rows": {
+    "aligned": 15127,
+    "binance_spot": 15344,
+    "coinmetrics": 15344
+  },
+  "hypothesis": "Slow lagged on-chain MVRV valuation regimes allocate a diversified crypto spot basket with enough breadth and low enough turnover to survive realistic spot costs.",
+  "kill_reasons": [
+    "|beta| > 0.3 to BTC"
+  ],
+  "params": {
+    "costs": {
+      "slippage_bps_per_side": {
+        "adv30_gte_100m": 2.0,
+        "adv30_gte_50m": 5.0,
+        "otherwise": 10.0
+      },
+      "spot_fee_bps_per_side": 10.0,
+      "stress_multiplier": 2.0
+    },
+    "data": {
+      "assets": [
+        "btc",
+        "eth",
+        "ltc",
+        "bch",
+        "xrp",
+        "doge",
+        "etc"
+      ],
+      "end": "2025-11-30",
+      "metric": "CapMVRVCur",
+      "start": "2019-12-01",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "LTCUSDT",
+        "BCHUSDT",
+        "XRPUSDT",
+        "DOGEUSDT",
+        "ETCUSDT"
+      ]
+    },
+    "evaluation": {
+      "end": "2025-11-30",
+      "execution": "same decision-day open, using only metric data lagged two calendar days",
+      "model": "fixed causal rule; no fitted parameters",
+      "return_convention": "open-to-open spot returns; positions drift unless MVRV score bands change",
+      "start": "2020-01-01"
+    },
+    "family": "crypto_onchain_timing",
+    "hypothesis": "Slow lagged on-chain MVRV valuation regimes allocate a diversified crypto spot basket with enough breadth and low enough turnover to survive realistic spot costs.",
+    "kill_rules": {
+      "ex_best_year_sharpe_minimum": 0.5,
+      "max_abs_beta_btc": 0.3,
+      "max_top_symbol_pnl_share": 0.5,
+      "net_sharpe_minimum": 0.7,
+      "stress_edge_must_survive": true
+    },
+    "name": "onchain_mvrv_regime_spot_basket",
+    "signal": {
+      "gross_exposure_cap": 0.3,
+      "min_adv30_usd": 10000000,
+      "per_score_weight": 0.05,
+      "publication_lag_calendar_days": 2,
+      "score_bands": {
+        "mvrv_lt_1": 3,
+        "mvrv_lt_2": 2,
+        "mvrv_lt_3": 1,
+        "otherwise": 0
+      }
+    }
+  },
+  "stress_2x": {
+    "best_year": "2021",
+    "beta_btc": 0.32707643451621576,
+    "costs": 0.11211574774462718,
+    "end": "2025-11-30",
+    "gross_sharpe": 1.0661397415716338,
+    "mdd": -0.3523124409755426,
+    "mean_gross_exposure": 0.2997686256362795,
+    "n_days": 2161,
+    "net_sharpe": 0.992553125786303,
+    "sharpe_ex_best_year": 0.6569934763525606,
+    "start": "2020-01-01",
+    "top_symbol_pnl_share": 0.21815256959592932,
+    "turnover_ann": 6.501849288029472,
+    "yearly_sharpe": {
+      "2020": 1.4072324947322525,
+      "2021": 2.048630987519087,
+      "2022": -0.7574550260071804,
+      "2023": 1.3287462951458264,
+      "2024": 1.4622921438849457,
+      "2025": 0.027499262801136192
+    }
+  },
+  "trial_id": "AL0042",
+  "verdict": "KILL"
+}

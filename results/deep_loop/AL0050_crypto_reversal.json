@@ -1,0 +1,122 @@
+{
+  "base": {
+    "best_year": "2024",
+    "beta_btc": 0.006799857005189217,
+    "costs": 0.4828558210823657,
+    "end": "2025-11-30",
+    "funding_total": -0.010614140000000001,
+    "gross_sharpe": 0.3260054174736401,
+    "mdd": -0.3105388372331157,
+    "mean_gross_exposure": 0.1427221172022684,
+    "n_days": 2116,
+    "net_sharpe": -0.3644753517365405,
+    "sharpe_ex_best_year": -0.48777140679055825,
+    "start": "2020-02-15",
+    "time_in_market": 0.14272211720226843,
+    "top_symbol_pnl_share": 0.17577505662837026,
+    "turnover_ann": 104.28238332321186,
+    "yearly_sharpe": {
+      "2020": -1.0113414358132027,
+      "2021": -0.29536116920779154,
+      "2022": -0.675127878281153,
+      "2023": 0.16079386236185178,
+      "2024": 0.19920225386407206,
+      "2025": -0.8340301725362494
+    }
+  },
+  "data_rows": {
+    "aligned": 30947,
+    "funding": 94070,
+    "prices": 31295
+  },
+  "hypothesis": "A 30-day loser-minus-winner cross-sectional perpetual book mean-reverts at a slower horizon than the previously rejected 4h quadrant signal and can clear realistic daily funding and taker costs without relying on fitted parameters.",
+  "kill_reasons": [
+    "net Sharpe < 0.7 on walk-forward",
+    "Sharpe < 0.5 excluding the single best year",
+    "edge disappears at 2x costs"
+  ],
+  "params": {
+    "costs": {
+      "funding": "daily realized Binance funding rate",
+      "perp_fee_bps_per_side": 5.0,
+      "slippage_bps_per_side": {
+        "adv20_gte_100m": 2.0,
+        "adv20_gte_50m": 5.0,
+        "otherwise": 10.0
+      },
+      "stress_multiplier": 2.0
+    },
+    "data": {
+      "end": "2025-11-30",
+      "source": "Binance Vision daily USD-M perpetual klines and funding archives",
+      "start": "2020-01-01",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "BNBUSDT",
+        "XRPUSDT",
+        "SOLUSDT",
+        "ADAUSDT",
+        "DOGEUSDT",
+        "TRXUSDT",
+        "LTCUSDT",
+        "BCHUSDT",
+        "LINKUSDT",
+        "DOTUSDT",
+        "AVAXUSDT",
+        "ETCUSDT",
+        "XLMUSDT"
+      ]
+    },
+    "evaluation": {
+      "end": "2025-11-30",
+      "execution": "Monday open using completed prior-day return and funding; drift between rebalances",
+      "gross_long": 0.5,
+      "gross_short": 0.5,
+      "lookback_days": 30,
+      "losers": 3,
+      "min_adv20_usd": 5000000,
+      "model": "fixed rank rule; no fitting or tuning",
+      "rebalance_weekday": 0,
+      "start": "2020-02-15",
+      "winners": 3
+    },
+    "family": "crypto_cross_section",
+    "hypothesis": "A 30-day loser-minus-winner cross-sectional perpetual book mean-reverts at a slower horizon than the previously rejected 4h quadrant signal and can clear realistic daily funding and taker costs without relying on fitted parameters.",
+    "kill_rules": {
+      "ex_best_year_sharpe_minimum": 0.5,
+      "max_abs_beta_btc": 0.3,
+      "max_top_symbol_pnl_share": 0.5,
+      "net_sharpe_minimum": 0.7,
+      "stress_edge_must_survive": true
+    },
+    "name": "crypto_daily_30d_reversal_weekly_perp"
+  },
+  "stress_2x": {
+    "best_year": "2024",
+    "beta_btc": 0.006551761064726471,
+    "costs": 0.9661117278116844,
+    "end": "2025-11-30",
+    "funding_total": -0.010614140000000001,
+    "gross_sharpe": 0.3260054174736401,
+    "mdd": -0.5635738140816454,
+    "mean_gross_exposure": 0.1427221172022684,
+    "n_days": 2116,
+    "net_sharpe": -1.0518618306210716,
+    "sharpe_ex_best_year": -1.1808423146861255,
+    "start": "2020-02-15",
+    "time_in_market": 0.14272211720226843,
+    "top_symbol_pnl_share": 0.17577505662837026,
+    "turnover_ann": 104.32415278541248,
+    "yearly_sharpe": {
+      "2020": -1.9713500332008307,
+      "2021": -0.7324476219282876,
+      "2022": -1.3836280746021365,
+      "2023": -0.7124403226195349,
+      "2024": -0.45950715954030297,
+      "2025": -1.643244946555783
+    }
+  },
+  "trial_id": "AL0050",
+  "verdict": "KILL"
+}

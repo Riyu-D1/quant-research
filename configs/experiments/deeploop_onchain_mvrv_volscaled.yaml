@@ -1,0 +1,51 @@
+# Exactly one predeclared follow-up to AL0042, triggered because that fixed-rule
+# trial failed only the fixed BTC-beta kill rule. This file must be committed
+# before evaluation and is immutable after its trial row exists.
+family: crypto_onchain_timing
+name: onchain_mvrv_volscaled_weekly_spot_basket
+hypothesis: >-
+  The beta-only failure of AL0042 is caused by unscaled outright crypto exposure;
+  conservative realized-volatility scaling with weekly rebalancing can reduce market
+  beta while preserving the slow MVRV regime allocation after costs.
+data:
+  metric: CapMVRVCur
+  assets: [btc, eth, ltc, bch, xrp, doge, etc]
+  symbols: [BTCUSDT, ETHUSDT, LTCUSDT, BCHUSDT, XRPUSDT, DOGEUSDT, ETCUSDT]
+  start: '2019-12-01'
+  end: '2025-11-30'
+evaluation:
+  start: '2020-01-01'
+  end: '2025-11-30'
+  model: fixed causal rule; no fitted parameters
+  execution: >-
+    same decision-day open on Mondays only, using only metric data lagged two
+    calendar days and open-to-open returns completed before that open
+  rebalance_weekday: 0
+  return_convention: >-
+    open-to-open spot returns; positions drift between Monday rebalances
+signal:
+  publication_lag_calendar_days: 2
+  score_bands:
+    mvrv_lt_1: 3
+    mvrv_lt_2: 2
+    mvrv_lt_3: 1
+    otherwise: 0
+  per_score_weight: 0.05
+  gross_exposure_cap: 0.30
+  min_adv30_usd: 10000000
+  volatility_target_annual: 0.20
+  volatility_lookback_days: 60
+  volatility_scale_cap: 1.0
+costs:
+  spot_fee_bps_per_side: 10.0
+  slippage_bps_per_side:
+    adv30_gte_100m: 2.0
+    adv30_gte_50m: 5.0
+    otherwise: 10.0
+  stress_multiplier: 2.0
+kill_rules:
+  net_sharpe_minimum: 0.7
+  ex_best_year_sharpe_minimum: 0.5
+  stress_edge_must_survive: true
+  max_abs_beta_btc: 0.3
+  max_top_symbol_pnl_share: 0.5

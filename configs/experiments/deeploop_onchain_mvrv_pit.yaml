@@ -1,0 +1,52 @@
+# Exactly one AL0044 survivorship rerun. The signal, costs, schedule and
+# volatility scaling are identical; only the asset universe is rebuilt daily.
+family: crypto_onchain_timing
+name: onchain_mvrv_volscaled_weekly_pit_top20
+hypothesis: >-
+  AL0044's research result is not a survivorship artefact when the executable
+  universe is rebuilt point-in-time from the free CoinMetrics market-cap
+  catalogue, with delisted assets retained whenever historical Binance spot
+  archives exist.
+data:
+  metric: CapMVRVCur
+  pit_rank_metric: CapMrktCurUSD
+  pit_universe: daily top 20 CoinMetrics market-cap assets with non-null MVRV
+  executable_mapping: plain CoinMetrics ticker -> Binance <TICKER>USDT spot archive
+  start: '2019-12-01'
+  end: '2025-11-30'
+evaluation:
+  start: '2020-01-01'
+  end: '2025-11-30'
+  model: identical fixed causal AL0044 rule; no fitted parameters
+  universe_information_lag: one calendar day
+  rebalance_weekday: 0
+  execution: Monday open; MVRV lagged two calendar days; positions drift between rebalances
+  return_convention: open-to-open spot returns
+signal:
+  score_bands:
+    mvrv_lt_1: 3
+    mvrv_lt_2: 2
+    mvrv_lt_3: 1
+    otherwise: 0
+  per_score_weight: 0.05
+  gross_exposure_cap: 0.30
+  min_adv30_usd: 10000000
+  volatility_target_annual: 0.20
+  volatility_lookback_days: 60
+costs:
+  spot_fee_bps_per_side: 10.0
+  slippage_bps_per_side:
+    adv30_gte_100m: 2.0
+    adv30_gte_50m: 5.0
+    otherwise: 10.0
+  stress_multiplier: 2.0
+kill_rules:
+  net_sharpe_minimum: 0.7
+  ex_best_year_sharpe_minimum: 0.5
+  stress_edge_must_survive: true
+  max_abs_beta_btc: 0.3
+  max_top_symbol_pnl_share: 0.5
+limitations:
+  - CoinMetrics market-cap ranking is used as the free PIT universe proxy.
+  - Binance archives determine which historical symbols are executable; missing archives remain excluded and reported.
+  - The sealed 2025-12-15 through 2026-12-14 holdout is not read.

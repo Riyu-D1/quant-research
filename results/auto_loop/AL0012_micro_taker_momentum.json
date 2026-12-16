@@ -1,0 +1,70 @@
+{
+ "passed": false,
+ "kill_rules": [
+  "net Sharpe < 0.7 on walk-forward",
+  "Sharpe < 0.5 excluding the single best year",
+  "edge disappears at 2x costs"
+ ],
+ "config": {
+  "hypothesis": "Crypto taker-flow imbalance persists cross-sectionally after liquidity and cost filters",
+  "feature_set": [
+   "taker_z30"
+  ],
+  "horizon_days": 1,
+  "train_start": "2020-01-01",
+  "test_start": "2023-01-01",
+  "test_end": "2026-05-31",
+  "min_train_days": 365,
+  "refit_every_days": 365,
+  "embargo_days": 2,
+  "top_bottom": 5,
+  "min_adv30_usd": 50000000.0,
+  "train_min_adv30_usd": 20000000.0,
+  "cost_multiplier": 1.0,
+  "lgbm_params": null,
+  "factor": "taker_z30",
+  "direction": 1
+ },
+ "base": {
+  "net_sharpe": -0.9605392756196983,
+  "gross_sharpe": 0.5274405937180378,
+  "sharpe_ex_best_year": -1.1847607627573762,
+  "best_year": "2023",
+  "yearly_sharpe": {
+   "2023": -0.40157761265868136,
+   "2024": -0.8724095781682388,
+   "2025": -1.333403815587099,
+   "2026": -1.5638238970868814
+  },
+  "mdd": -0.8025438306331387,
+  "turnover_ann": 650.1965554119342,
+  "costs": 1.8265334156075912,
+  "funding": 0.26190556800000003,
+  "beta_btc": -0.023224264925934827,
+  "top_symbol_pnl_share": 0.03323170541232824,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ },
+ "stress_2x": {
+  "net_sharpe": -2.4488520615754203,
+  "gross_sharpe": 0.5274405937180378,
+  "sharpe_ex_best_year": -2.6675397752207086,
+  "best_year": "2023",
+  "yearly_sharpe": {
+   "2023": -1.902636006985492,
+   "2024": -2.3863257825629023,
+   "2025": -2.7559798034836716,
+   "2026": -3.1279636322175395
+  },
+  "mdd": -0.9652629481149003,
+  "turnover_ann": 650.1965554119342,
+  "costs": 3.6530668312151824,
+  "funding": 0.26190556800000003,
+  "beta_btc": -0.023123107767980804,
+  "top_symbol_pnl_share": 0.03323170541232824,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ }
+}

@@ -1,0 +1,1281 @@
+{
+ "spec_sha256": "5b63033646b0a54904bc0f44002a7820e9a51acdea891b6c38d6b9ce4b5db8d7",
+ "data_end": "2026-05-31",
+ "data_coverage": {
+  "start": "2020-01-01",
+  "end": "2026-05-31",
+  "latest_funding_month": "2026-11",
+  "symbols_mapped": 482,
+  "symbols_downloaded": 475,
+  "daily_rows": 464564,
+  "funding_rows": 1835347,
+  "pairs_with_errors": 0,
+  "rebuilt_from_pair_cache": true,
+  "funding_max": "2026-05-31 23:00:00"
+ },
+ "base": {
+  "cost_multiplier": 1.0,
+  "choices": {
+   "2021": 7,
+   "2022": 7,
+   "2023": 7,
+   "2024": 7
+  },
+  "holdout_lookback": 7,
+  "calibration": {
+   "2022": {
+    "3": {
+     "n_days": 365,
+     "start": "2021-01-01",
+     "end": "2021-12-31",
+     "ar": 0.013010257242670686,
+     "total": 0.013010257242670686,
+     "sharpe": 1.0840854814175112,
+     "mdd": -0.002176899601917248,
+     "funding": 0.020496307500000005,
+     "costs": 0.007722640718933326,
+     "funding_to_costs": 2.6540542601897728,
+     "beta_btc": 0.000295919263227306,
+     "beta_alt": -0.00023786374223349805,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 4.803618241226352,
+     "time_in_market": 0.019178082191780823,
+     "top1_abs_pl_share": 0.2113879264155727,
+     "top3_abs_pl_share": 0.578282477880042,
+     "top5_abs_pl_share": 0.9234625672580286,
+     "top_pairs": {
+      "EGLDUSDT": 0.004418526053170013,
+      "1INCHUSDT": 0.0038633822811392346,
+      "FTMUSDT": 0.0038056135877395703,
+      "ALPHAUSDT": 0.0037867913899247555,
+      "SXPUSDT": 0.003428318970511748
+     }
+    },
+    "7": {
+     "n_days": 365,
+     "start": "2021-01-01",
+     "end": "2021-12-31",
+     "ar": 0.010456322025883091,
+     "total": 0.010456322025883091,
+     "sharpe": 1.5628400904205122,
+     "mdd": -0.0006150000000000322,
+     "funding": 0.014308314000000003,
+     "costs": 0.003792842496518827,
+     "funding_to_costs": 3.7724514036985606,
+     "beta_btc": 0.0004404633227381948,
+     "beta_alt": -0.0002907024872930893,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 2.405313561565499,
+     "time_in_market": 0.01643835616438356,
+     "top1_abs_pl_share": 0.28216688667885326,
+     "top3_abs_pl_share": 0.7781925781976469,
+     "top5_abs_pl_share": 1.0,
+     "top_pairs": {
+      "EGLDUSDT": 0.0040125022520942875,
+      "1INCHUSDT": 0.003822704657486374,
+      "AAVEUSDT": 0.0032309373475765363,
+      "ALPHAUSDT": 0.0028711485256491887,
+      "SXPUSDT": 0.0002830230711268781
+     }
+    },
+    "14": {
+     "n_days": 365,
+     "start": "2021-01-01",
+     "end": "2021-12-31",
+     "ar": 0.003931437746818256,
+     "total": 0.003931437746818256,
+     "sharpe": 1.410638811321248,
+     "mdd": -0.0006082488673599951,
+     "funding": 0.005618952,
+     "costs": 0.0018989557698804876,
+     "funding_to_costs": 2.9589693920852267,
+     "beta_btc": 0.00028869393131350437,
+     "beta_alt": -4.808359562548081e-05,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 1.204585983417712,
+     "time_in_market": 0.019178082191780823,
+     "top1_abs_pl_share": 0.5972184013539071,
+     "top3_abs_pl_share": 1.0,
+     "top5_abs_pl_share": 1.0,
+     "top_pairs": {
+      "EGLDUSDT": 0.0034790426152375158,
+      "ALPHAUSDT": 0.002192785774405064,
+      "1INCHUSDT": 0.00015358256110918985,
+      "PHBUSDT": 0.0,
+      "PHAUSDT": 0.0
+     }
+    }
+   },
+   "2023": {
+    "3": {
+     "n_days": 730,
+     "start": "2021-01-01",
+     "end": "2022-12-31",
+     "ar": 0.0064841068008330005,
+     "total": 0.013010257242670686,
+     "sharpe": 0.7664720762867442,
+     "mdd": -0.002176899601917248,
+     "funding": 0.020496307500000005,
+     "costs": 0.007722640718933326,
+     "funding_to_costs": 2.6540542601897728,
+     "beta_btc": 0.00020879022352800536,
+     "beta_alt": -0.00010941957357292656,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 2.401809120613176,
+     "time_in_market": 0.009589041095890411,
+     "top1_abs_pl_share": 0.2113879264155727,
+     "top3_abs_pl_share": 0.578282477880042,
+     "top5_abs_pl_share": 0.9234625672580286,
+     "top_pairs": {
+      "EGLDUSDT": 0.004418526053170013,
+      "1INCHUSDT": 0.0038633822811392346,
+      "FTMUSDT": 0.0038056135877395703,
+      "ALPHAUSDT": 0.0037867913899247555,
+      "SXPUSDT": 0.003428318970511748
+     }
+    },
+    "7": {
+     "n_days": 730,
+     "start": "2021-01-01",
+     "end": "2022-12-31",
+     "ar": 0.00521456516799601,
+     "total": 0.010456322025883091,
+     "sharpe": 1.1040031225141056,
+     "mdd": -0.0006150000000000322,
+     "funding": 0.014308314000000003,
+     "costs": 0.003792842496518827,
+     "funding_to_costs": 3.7724514036985606,
+     "beta_btc": 0.00029148530131765634,
+     "beta_alt": -0.00014618267372330638,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 1.2026567807827495,
+     "time_in_market": 0.00821917808219178,
+     "top1_abs_pl_share": 0.28216688667885326,
+     "top3_abs_pl_share": 0.7781925781976469,
+     "top5_abs_pl_share": 1.0,
+     "top_pairs": {
+      "EGLDUSDT": 0.0040125022520942875,
+      "1INCHUSDT": 0.003822704657486374,
+      "AAVEUSDT": 0.0032309373475765363,
+      "ALPHAUSDT": 0.0028711485256491887,
+      "SXPUSDT": 0.0002830230711268781
+     }
+    },
+    "14": {
+     "n_days": 730,
+     "start": "2021-01-01",
+     "end": "2022-12-31",
+     "ar": 0.001963790636577034,
+     "total": 0.003931437746818256,
+     "sharpe": 0.9967957293710502,
+     "mdd": -0.0006082488673599951,
+     "funding": 0.005618952,
+     "costs": 0.0018989557698804876,
+     "funding_to_costs": 2.9589693920852267,
+     "beta_btc": 0.00018476883774453488,
+     "beta_alt": -1.9153236121970515e-05,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.602292991708856,
+     "time_in_market": 0.009589041095890411,
+     "top1_abs_pl_share": 0.5972184013539071,
+     "top3_abs_pl_share": 1.0,
+     "top5_abs_pl_share": 1.0,
+     "top_pairs": {
+      "EGLDUSDT": 0.0034790426152375158,
+      "ALPHAUSDT": 0.002192785774405064,
+      "1INCHUSDT": 0.00015358256110918985,
+      "PHBUSDT": 0.0,
+      "PHAUSDT": 0.0
+     }
+    }
+   },
+   "2024": {
+    "3": {
+     "n_days": 1095,
+     "start": "2021-01-01",
+     "end": "2023-12-31",
+     "ar": 0.004318079763345306,
+     "total": 0.013010257242670686,
+     "sharpe": 0.6257968098920876,
+     "mdd": -0.002176899601917248,
+     "funding": 0.020496307500000005,
+     "costs": 0.007722640718933326,
+     "funding_to_costs": 2.6540542601897728,
+     "beta_btc": 0.00016615256810495946,
+     "beta_alt": -9.441971097774802e-05,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 1.601206080408784,
+     "time_in_market": 0.006392694063926941,
+     "top1_abs_pl_share": 0.2113879264155727,
+     "top3_abs_pl_share": 0.578282477880042,
+     "top5_abs_pl_share": 0.9234625672580286,
+     "top_pairs": {
+      "EGLDUSDT": 0.004418526053170013,
+      "1INCHUSDT": 0.0038633822811392346,
+      "FTMUSDT": 0.0038056135877395703,
+      "ALPHAUSDT": 0.0037867913899247555,
+      "SXPUSDT": 0.003428318970511748
+     }
+    },
+    "7": {
+     "n_days": 1095,
+     "start": "2021-01-01",
+     "end": "2023-12-31",
+     "ar": 0.0034733624606770874,
+     "total": 0.010456322025883091,
+     "sharpe": 0.9011187792344689,
+     "mdd": -0.0006150000000000322,
+     "funding": 0.014308314000000003,
+     "costs": 0.003792842496518827,
+     "funding_to_costs": 3.7724514036985606,
+     "beta_btc": 0.0002380095177354016,
+     "beta_alt": -0.00012516963831780755,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.8017711871884996,
+     "time_in_market": 0.005479452054794521,
+     "top1_abs_pl_share": 0.28216688667885326,
+     "top3_abs_pl_share": 0.7781925781976469,
+     "top5_abs_pl_share": 1.0,
+     "top_pairs": {
+      "EGLDUSDT": 0.0040125022520942875,
+      "1INCHUSDT": 0.003822704657486374,
+      "AAVEUSDT": 0.0032309373475765363,
+      "ALPHAUSDT": 0.0028711485256491887,
+      "SXPUSDT": 0.0002830230711268781
+     }
+    },
+    "14": {
+     "n_days": 1095,
+     "start": "2021-01-01",
+     "end": "2023-12-31",
+     "ar": 0.0013087656342067877,
+     "total": 0.003931437746818256,
+     "sharpe": 0.8136967597452015,
+     "mdd": -0.0006082488673599951,
+     "funding": 0.005618952,
+     "costs": 0.0018989557698804876,
+     "funding_to_costs": 2.9589693920852267,
+     "beta_btc": 0.00015297094287624558,
+     "beta_alt": -1.675936306161458e-05,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.40152866113923735,
+     "time_in_market": 0.006392694063926941,
+     "top1_abs_pl_share": 0.5972184013539071,
+     "top3_abs_pl_share": 1.0,
+     "top5_abs_pl_share": 1.0,
+     "top_pairs": {
+      "EGLDUSDT": 0.0034790426152375158,
+      "ALPHAUSDT": 0.002192785774405064,
+      "1INCHUSDT": 0.00015358256110918985,
+      "PHBUSDT": 0.0,
+      "PHAUSDT": 0.0
+     }
+    }
+   }
+  },
+  "full_dev_candidates": {
+   "3": {
+    "n_days": 1461,
+    "start": "2021-01-01",
+    "end": "2024-12-31",
+    "ar": 0.0032345958567223665,
+    "total": 0.013010257242670686,
+    "sharpe": 0.5417595849247038,
+    "mdd": -0.002176899601917248,
+    "funding": 0.020496307500000005,
+    "costs": 0.007722640718933326,
+    "funding_to_costs": 2.6540542601897728,
+    "beta_btc": 0.00013183066382144865,
+    "beta_alt": -7.425361722274748e-05,
+    "worst_month": {
+     "month": "2021-01",
+     "return": 0.0
+    },
+    "turnover_ann": 1.2000825859326614,
+    "time_in_market": 0.004791238877481177,
+    "top1_abs_pl_share": 0.2113879264155727,
+    "top3_abs_pl_share": 0.578282477880042,
+    "top5_abs_pl_share": 0.9234625672580286,
+    "top_pairs": {
+     "EGLDUSDT": 0.004418526053170013,
+     "1INCHUSDT": 0.0038633822811392346,
+     "FTMUSDT": 0.0038056135877395703,
+     "ALPHAUSDT": 0.0037867913899247555,
+     "SXPUSDT": 0.003428318970511748
+    }
+   },
+   "7": {
+    "n_days": 1461,
+    "start": "2021-01-01",
+    "end": "2024-12-31",
+    "ar": 0.002602107871967574,
+    "total": 0.010456322025883091,
+    "sharpe": 0.7799964281734524,
+    "mdd": -0.0006150000000000322,
+    "funding": 0.014308314000000003,
+    "costs": 0.003792842496518827,
+    "funding_to_costs": 3.7724514036985606,
+    "beta_btc": 0.00019109858976589327,
+    "beta_alt": -9.884781995311082e-05,
+    "worst_month": {
+     "month": "2021-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.6009168035396353,
+    "time_in_market": 0.004106776180698152,
+    "top1_abs_pl_share": 0.28216688667885326,
+    "top3_abs_pl_share": 0.7781925781976469,
+    "top5_abs_pl_share": 1.0,
+    "top_pairs": {
+     "EGLDUSDT": 0.0040125022520942875,
+     "1INCHUSDT": 0.003822704657486374,
+     "AAVEUSDT": 0.0032309373475765363,
+     "ALPHAUSDT": 0.0028711485256491887,
+     "SXPUSDT": 0.0002830230711268781
+    }
+   },
+   "14": {
+    "n_days": 1461,
+    "start": "2021-01-01",
+    "end": "2024-12-31",
+    "ar": 0.0009807416614477926,
+    "total": 0.003931437746818256,
+    "sharpe": 0.704361340996039,
+    "mdd": -0.0006082488673599951,
+    "funding": 0.005618952,
+    "costs": 0.0018989557698804876,
+    "funding_to_costs": 2.9589693920852267,
+    "beta_btc": 0.00012358346209679854,
+    "beta_alt": -1.3081864846082669e-05,
+    "worst_month": {
+     "month": "2021-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.3009403723117487,
+    "time_in_market": 0.004791238877481177,
+    "top1_abs_pl_share": 0.5972184013539071,
+    "top3_abs_pl_share": 1.0,
+    "top5_abs_pl_share": 1.0,
+    "top_pairs": {
+     "EGLDUSDT": 0.0034790426152375158,
+     "ALPHAUSDT": 0.002192785774405064,
+     "1INCHUSDT": 0.00015358256110918985,
+     "PHBUSDT": 0.0,
+     "PHAUSDT": 0.0
+    }
+   }
+  },
+  "dev_years": {
+   "2021": {
+    "n_days": 365,
+    "start": "2021-01-01",
+    "end": "2021-12-31",
+    "ar": 0.010456322025883091,
+    "total": 0.010456322025883091,
+    "sharpe": 1.5628400904205122,
+    "mdd": -0.0006150000000000322,
+    "funding": 0.014308314000000003,
+    "costs": 0.003792842496518827,
+    "funding_to_costs": 3.7724514036985606,
+    "beta_btc": 0.0004404633227381948,
+    "beta_alt": -0.0002907024872930893,
+    "worst_month": {
+     "month": "2021-01",
+     "return": 0.0
+    },
+    "turnover_ann": 2.405313561565499,
+    "time_in_market": 0.01643835616438356,
+    "top1_abs_pl_share": 0.28216688667885326,
+    "top3_abs_pl_share": 0.7781925781976469,
+    "top5_abs_pl_share": 1.0,
+    "top_pairs": {
+     "EGLDUSDT": 0.0040125022520942875,
+     "1INCHUSDT": 0.003822704657486374,
+     "AAVEUSDT": 0.0032309373475765363,
+     "ALPHAUSDT": 0.0028711485256491887,
+     "SXPUSDT": 0.0002830230711268781
+    }
+   },
+   "2022": {
+    "n_days": 365,
+    "start": "2022-01-01",
+    "end": "2022-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2022-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   },
+   "2023": {
+    "n_days": 365,
+    "start": "2023-01-01",
+    "end": "2023-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2023-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   },
+   "2024": {
+    "n_days": 366,
+    "start": "2024-01-01",
+    "end": "2024-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2024-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   }
+  },
+  "dev": {
+   "n_days": 1461,
+   "start": "2021-01-01",
+   "end": "2024-12-31",
+   "ar": 0.002602107871967574,
+   "total": 0.010456322025883091,
+   "sharpe": 0.7799964281734524,
+   "mdd": -0.0006150000000000322,
+   "funding": 0.014308314000000003,
+   "costs": 0.003792842496518827,
+   "funding_to_costs": 3.7724514036985606,
+   "beta_btc": 0.00019109858976589327,
+   "beta_alt": -9.884781995311082e-05,
+   "worst_month": {
+    "month": "2021-01",
+    "return": 0.0
+   },
+   "turnover_ann": 0.6009168035396353,
+   "time_in_market": 0.004106776180698152,
+   "top1_abs_pl_share": 0.28216688667885326,
+   "top3_abs_pl_share": 0.7781925781976469,
+   "top5_abs_pl_share": 1.0,
+   "top_pairs": {
+    "EGLDUSDT": 0.0040125022520942875,
+    "1INCHUSDT": 0.003822704657486374,
+    "AAVEUSDT": 0.0032309373475765363,
+    "ALPHAUSDT": 0.0028711485256491887,
+    "SXPUSDT": 0.0002830230711268781
+   }
+  },
+  "dev_ex_first_year": {
+   "n_days": 1096,
+   "start": "2022-01-01",
+   "end": "2024-12-31",
+   "ar": 0.0,
+   "total": 0.0,
+   "sharpe": 0.0,
+   "mdd": 0.0,
+   "funding": 0.0,
+   "costs": 0.0,
+   "funding_to_costs": null,
+   "beta_btc": 0.0,
+   "beta_alt": 0.0,
+   "worst_month": {
+    "month": "2022-01",
+    "return": 0.0
+   },
+   "turnover_ann": 0.0,
+   "time_in_market": 0.0,
+   "top1_abs_pl_share": null,
+   "top3_abs_pl_share": null,
+   "top5_abs_pl_share": null,
+   "top_pairs": {
+    "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+    "0GUSDT": 0.0,
+    "1000BONKUSDT": 0.0,
+    "1000BTTCUSDT": 0.0,
+    "1000CATUSDT": 0.0
+   }
+  },
+  "holdout": {
+   "n_days": 516,
+   "start": "2025-01-01",
+   "end": "2026-05-31",
+   "ar": 0.0,
+   "total": 0.0,
+   "sharpe": 0.0,
+   "mdd": 0.0,
+   "funding": 0.0,
+   "costs": 0.0,
+   "funding_to_costs": null,
+   "beta_btc": 0.0,
+   "beta_alt": 0.0,
+   "worst_month": {
+    "month": "2025-01",
+    "return": 0.0
+   },
+   "turnover_ann": 0.0,
+   "time_in_market": 0.0,
+   "top1_abs_pl_share": null,
+   "top3_abs_pl_share": null,
+   "top5_abs_pl_share": null,
+   "top_pairs": {
+    "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+    "0GUSDT": 0.0,
+    "1000BONKUSDT": 0.0,
+    "1000BTTCUSDT": 0.0,
+    "1000CATUSDT": 0.0
+   }
+  },
+  "data_start": "2021-01-01",
+  "data_end": "2026-05-31"
+ },
+ "stress_2x": {
+  "cost_multiplier": 2.0,
+  "choices": {
+   "2021": 7,
+   "2022": 14,
+   "2023": 14,
+   "2024": 14
+  },
+  "holdout_lookback": 14,
+  "calibration": {
+   "2022": {
+    "3": {
+     "n_days": 365,
+     "start": "2021-01-01",
+     "end": "2021-12-31",
+     "ar": 0.0,
+     "total": 0.0,
+     "sharpe": 0.0,
+     "mdd": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "funding_to_costs": null,
+     "beta_btc": 0.0,
+     "beta_alt": 0.0,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.0,
+     "time_in_market": 0.0,
+     "top1_abs_pl_share": null,
+     "top3_abs_pl_share": null,
+     "top5_abs_pl_share": null,
+     "top_pairs": {
+      "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+      "0GUSDT": 0.0,
+      "1000BONKUSDT": 0.0,
+      "1000BTTCUSDT": 0.0,
+      "1000CATUSDT": 0.0
+     }
+    },
+    "7": {
+     "n_days": 365,
+     "start": "2021-01-01",
+     "end": "2021-12-31",
+     "ar": 0.0,
+     "total": 0.0,
+     "sharpe": 0.0,
+     "mdd": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "funding_to_costs": null,
+     "beta_btc": 0.0,
+     "beta_alt": 0.0,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.0,
+     "time_in_market": 0.0,
+     "top1_abs_pl_share": null,
+     "top3_abs_pl_share": null,
+     "top5_abs_pl_share": null,
+     "top_pairs": {
+      "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+      "0GUSDT": 0.0,
+      "1000BONKUSDT": 0.0,
+      "1000BTTCUSDT": 0.0,
+      "1000CATUSDT": 0.0
+     }
+    },
+    "14": {
+     "n_days": 365,
+     "start": "2021-01-01",
+     "end": "2021-12-31",
+     "ar": 0.0,
+     "total": 0.0,
+     "sharpe": 0.0,
+     "mdd": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "funding_to_costs": null,
+     "beta_btc": 0.0,
+     "beta_alt": 0.0,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.0,
+     "time_in_market": 0.0,
+     "top1_abs_pl_share": null,
+     "top3_abs_pl_share": null,
+     "top5_abs_pl_share": null,
+     "top_pairs": {
+      "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+      "0GUSDT": 0.0,
+      "1000BONKUSDT": 0.0,
+      "1000BTTCUSDT": 0.0,
+      "1000CATUSDT": 0.0
+     }
+    }
+   },
+   "2023": {
+    "3": {
+     "n_days": 730,
+     "start": "2021-01-01",
+     "end": "2022-12-31",
+     "ar": 0.0,
+     "total": 0.0,
+     "sharpe": 0.0,
+     "mdd": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "funding_to_costs": null,
+     "beta_btc": 0.0,
+     "beta_alt": 0.0,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.0,
+     "time_in_market": 0.0,
+     "top1_abs_pl_share": null,
+     "top3_abs_pl_share": null,
+     "top5_abs_pl_share": null,
+     "top_pairs": {
+      "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+      "0GUSDT": 0.0,
+      "1000BONKUSDT": 0.0,
+      "1000BTTCUSDT": 0.0,
+      "1000CATUSDT": 0.0
+     }
+    },
+    "7": {
+     "n_days": 730,
+     "start": "2021-01-01",
+     "end": "2022-12-31",
+     "ar": 0.0,
+     "total": 0.0,
+     "sharpe": 0.0,
+     "mdd": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "funding_to_costs": null,
+     "beta_btc": 0.0,
+     "beta_alt": 0.0,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.0,
+     "time_in_market": 0.0,
+     "top1_abs_pl_share": null,
+     "top3_abs_pl_share": null,
+     "top5_abs_pl_share": null,
+     "top_pairs": {
+      "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+      "0GUSDT": 0.0,
+      "1000BONKUSDT": 0.0,
+      "1000BTTCUSDT": 0.0,
+      "1000CATUSDT": 0.0
+     }
+    },
+    "14": {
+     "n_days": 730,
+     "start": "2021-01-01",
+     "end": "2022-12-31",
+     "ar": 0.0,
+     "total": 0.0,
+     "sharpe": 0.0,
+     "mdd": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "funding_to_costs": null,
+     "beta_btc": 0.0,
+     "beta_alt": 0.0,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.0,
+     "time_in_market": 0.0,
+     "top1_abs_pl_share": null,
+     "top3_abs_pl_share": null,
+     "top5_abs_pl_share": null,
+     "top_pairs": {
+      "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+      "0GUSDT": 0.0,
+      "1000BONKUSDT": 0.0,
+      "1000BTTCUSDT": 0.0,
+      "1000CATUSDT": 0.0
+     }
+    }
+   },
+   "2024": {
+    "3": {
+     "n_days": 1095,
+     "start": "2021-01-01",
+     "end": "2023-12-31",
+     "ar": 0.0,
+     "total": 0.0,
+     "sharpe": 0.0,
+     "mdd": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "funding_to_costs": null,
+     "beta_btc": 0.0,
+     "beta_alt": 0.0,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.0,
+     "time_in_market": 0.0,
+     "top1_abs_pl_share": null,
+     "top3_abs_pl_share": null,
+     "top5_abs_pl_share": null,
+     "top_pairs": {
+      "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+      "0GUSDT": 0.0,
+      "1000BONKUSDT": 0.0,
+      "1000BTTCUSDT": 0.0,
+      "1000CATUSDT": 0.0
+     }
+    },
+    "7": {
+     "n_days": 1095,
+     "start": "2021-01-01",
+     "end": "2023-12-31",
+     "ar": 0.0,
+     "total": 0.0,
+     "sharpe": 0.0,
+     "mdd": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "funding_to_costs": null,
+     "beta_btc": 0.0,
+     "beta_alt": 0.0,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.0,
+     "time_in_market": 0.0,
+     "top1_abs_pl_share": null,
+     "top3_abs_pl_share": null,
+     "top5_abs_pl_share": null,
+     "top_pairs": {
+      "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+      "0GUSDT": 0.0,
+      "1000BONKUSDT": 0.0,
+      "1000BTTCUSDT": 0.0,
+      "1000CATUSDT": 0.0
+     }
+    },
+    "14": {
+     "n_days": 1095,
+     "start": "2021-01-01",
+     "end": "2023-12-31",
+     "ar": 0.0,
+     "total": 0.0,
+     "sharpe": 0.0,
+     "mdd": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "funding_to_costs": null,
+     "beta_btc": 0.0,
+     "beta_alt": 0.0,
+     "worst_month": {
+      "month": "2021-01",
+      "return": 0.0
+     },
+     "turnover_ann": 0.0,
+     "time_in_market": 0.0,
+     "top1_abs_pl_share": null,
+     "top3_abs_pl_share": null,
+     "top5_abs_pl_share": null,
+     "top_pairs": {
+      "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+      "0GUSDT": 0.0,
+      "1000BONKUSDT": 0.0,
+      "1000BTTCUSDT": 0.0,
+      "1000CATUSDT": 0.0
+     }
+    }
+   }
+  },
+  "full_dev_candidates": {
+   "3": {
+    "n_days": 1461,
+    "start": "2021-01-01",
+    "end": "2024-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2021-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   },
+   "7": {
+    "n_days": 1461,
+    "start": "2021-01-01",
+    "end": "2024-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2021-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   },
+   "14": {
+    "n_days": 1461,
+    "start": "2021-01-01",
+    "end": "2024-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2021-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   }
+  },
+  "dev_years": {
+   "2021": {
+    "n_days": 365,
+    "start": "2021-01-01",
+    "end": "2021-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2021-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   },
+   "2022": {
+    "n_days": 365,
+    "start": "2022-01-01",
+    "end": "2022-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2022-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   },
+   "2023": {
+    "n_days": 365,
+    "start": "2023-01-01",
+    "end": "2023-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2023-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   },
+   "2024": {
+    "n_days": 366,
+    "start": "2024-01-01",
+    "end": "2024-12-31",
+    "ar": 0.0,
+    "total": 0.0,
+    "sharpe": 0.0,
+    "mdd": 0.0,
+    "funding": 0.0,
+    "costs": 0.0,
+    "funding_to_costs": null,
+    "beta_btc": 0.0,
+    "beta_alt": 0.0,
+    "worst_month": {
+     "month": "2024-01",
+     "return": 0.0
+    },
+    "turnover_ann": 0.0,
+    "time_in_market": 0.0,
+    "top1_abs_pl_share": null,
+    "top3_abs_pl_share": null,
+    "top5_abs_pl_share": null,
+    "top_pairs": {
+     "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+     "0GUSDT": 0.0,
+     "1000BONKUSDT": 0.0,
+     "1000BTTCUSDT": 0.0,
+     "1000CATUSDT": 0.0
+    }
+   }
+  },
+  "dev": {
+   "n_days": 1461,
+   "start": "2021-01-01",
+   "end": "2024-12-31",
+   "ar": 0.0,
+   "total": 0.0,
+   "sharpe": 0.0,
+   "mdd": 0.0,
+   "funding": 0.0,
+   "costs": 0.0,
+   "funding_to_costs": null,
+   "beta_btc": 0.0,
+   "beta_alt": 0.0,
+   "worst_month": {
+    "month": "2021-01",
+    "return": 0.0
+   },
+   "turnover_ann": 0.0,
+   "time_in_market": 0.0,
+   "top1_abs_pl_share": null,
+   "top3_abs_pl_share": null,
+   "top5_abs_pl_share": null,
+   "top_pairs": {
+    "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+    "0GUSDT": 0.0,
+    "1000BONKUSDT": 0.0,
+    "1000BTTCUSDT": 0.0,
+    "1000CATUSDT": 0.0
+   }
+  },
+  "dev_ex_first_year": {
+   "n_days": 1096,
+   "start": "2022-01-01",
+   "end": "2024-12-31",
+   "ar": 0.0,
+   "total": 0.0,
+   "sharpe": 0.0,
+   "mdd": 0.0,
+   "funding": 0.0,
+   "costs": 0.0,
+   "funding_to_costs": null,
+   "beta_btc": 0.0,
+   "beta_alt": 0.0,
+   "worst_month": {
+    "month": "2022-01",
+    "return": 0.0
+   },
+   "turnover_ann": 0.0,
+   "time_in_market": 0.0,
+   "top1_abs_pl_share": null,
+   "top3_abs_pl_share": null,
+   "top5_abs_pl_share": null,
+   "top_pairs": {
+    "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+    "0GUSDT": 0.0,
+    "1000BONKUSDT": 0.0,
+    "1000BTTCUSDT": 0.0,
+    "1000CATUSDT": 0.0
+   }
+  },
+  "holdout": {
+   "n_days": 516,
+   "start": "2025-01-01",
+   "end": "2026-05-31",
+   "ar": 0.0,
+   "total": 0.0,
+   "sharpe": 0.0,
+   "mdd": 0.0,
+   "funding": 0.0,
+   "costs": 0.0,
+   "funding_to_costs": null,
+   "beta_btc": 0.0,
+   "beta_alt": 0.0,
+   "worst_month": {
+    "month": "2025-01",
+    "return": 0.0
+   },
+   "turnover_ann": 0.0,
+   "time_in_market": 0.0,
+   "top1_abs_pl_share": null,
+   "top3_abs_pl_share": null,
+   "top5_abs_pl_share": null,
+   "top_pairs": {
+    "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+    "0GUSDT": 0.0,
+    "1000BONKUSDT": 0.0,
+    "1000BTTCUSDT": 0.0,
+    "1000CATUSDT": 0.0
+   }
+  },
+  "data_start": "2021-01-01",
+  "data_end": "2026-05-31"
+ },
+ "stress_intraday": {
+  "status": "no_position",
+  "liquidated": false
+ },
+ "verdict": {
+  "verdict": "KILL",
+  "rules": [
+   "dev net Sharpe excluding 2021 < 0.5",
+   "funding captured < 1.5x costs paid at 2x costs",
+   "hold-out net Sharpe <= 0"
+  ],
+  "holdout_weak_flag": false,
+  "combined_base": {
+   "n_days": 1977,
+   "start": "2021-01-01",
+   "end": "2026-05-31",
+   "ar": 0.0019223014910052516,
+   "total": 0.010456322025883091,
+   "sharpe": 0.6704381045366967,
+   "mdd": -0.0006150000000000322,
+   "funding": 0.014308314000000003,
+   "costs": 0.003792842496518827,
+   "funding_to_costs": 3.7724514036985606,
+   "beta_btc": 0.00016406247503754858,
+   "beta_alt": -7.519792281941407e-05,
+   "worst_month": {
+    "month": "2021-01",
+    "return": 0.0
+   },
+   "turnover_ann": 0.44407660595417664,
+   "time_in_market": 0.0030349013657056147,
+   "top1_abs_pl_share": 0.28216688667885326,
+   "top3_abs_pl_share": 0.7781925781976469,
+   "top5_abs_pl_share": 1.0,
+   "top_pairs": {
+    "EGLDUSDT": 0.0040125022520942875,
+    "1INCHUSDT": 0.003822704657486374,
+    "AAVEUSDT": 0.0032309373475765363,
+    "ALPHAUSDT": 0.0028711485256491887,
+    "SXPUSDT": 0.0002830230711268781
+   }
+  },
+  "combined_2x": {
+   "n_days": 1977,
+   "start": "2021-01-01",
+   "end": "2026-05-31",
+   "ar": 0.0,
+   "total": 0.0,
+   "sharpe": 0.0,
+   "mdd": 0.0,
+   "funding": 0.0,
+   "costs": 0.0,
+   "funding_to_costs": null,
+   "beta_btc": 0.0,
+   "beta_alt": 0.0,
+   "worst_month": {
+    "month": "2021-01",
+    "return": 0.0
+   },
+   "turnover_ann": 0.0,
+   "time_in_market": 0.0,
+   "top1_abs_pl_share": null,
+   "top3_abs_pl_share": null,
+   "top5_abs_pl_share": null,
+   "top_pairs": {
+    "\u5e01\u5b89\u4eba\u751fUSDT": 0.0,
+    "0GUSDT": 0.0,
+    "1000BONKUSDT": 0.0,
+    "1000BTTCUSDT": 0.0,
+    "1000CATUSDT": 0.0
+   }
+  }
+ },
+ "trial_counts": {
+  "dev": 1918,
+  "holdout": 1919
+ }
+}

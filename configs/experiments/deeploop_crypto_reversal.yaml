@@ -1,0 +1,39 @@
+# One fixed research-only follow-up from QUEUE.md; this family has no new
+# holdout because the earlier crypto window is already consumed.
+family: crypto_cross_section
+name: crypto_daily_30d_reversal_weekly_perp
+hypothesis: >-
+  A 30-day loser-minus-winner cross-sectional perpetual book mean-reverts at a
+  slower horizon than the previously rejected 4h quadrant signal and can clear
+  realistic daily funding and taker costs without relying on fitted parameters.
+data:
+  source: Binance Vision daily USD-M perpetual klines and funding archives
+  symbols: [BTCUSDT, ETHUSDT, BNBUSDT, XRPUSDT, SOLUSDT, ADAUSDT, DOGEUSDT, TRXUSDT, LTCUSDT, BCHUSDT, LINKUSDT, DOTUSDT, AVAXUSDT, ETCUSDT, XLMUSDT]
+  start: '2020-01-01'
+  end: '2025-11-30'
+evaluation:
+  start: '2020-02-15'
+  end: '2025-11-30'
+  lookback_days: 30
+  losers: 3
+  winners: 3
+  rebalance_weekday: 0
+  gross_long: 0.5
+  gross_short: 0.5
+  min_adv20_usd: 5000000
+  execution: Monday open using completed prior-day return and funding; drift between rebalances
+  model: fixed rank rule; no fitting or tuning
+costs:
+  perp_fee_bps_per_side: 5.0
+  slippage_bps_per_side:
+    adv20_gte_100m: 2.0
+    adv20_gte_50m: 5.0
+    otherwise: 10.0
+  funding: daily realized Binance funding rate
+  stress_multiplier: 2.0
+kill_rules:
+  net_sharpe_minimum: 0.7
+  ex_best_year_sharpe_minimum: 0.5
+  stress_edge_must_survive: true
+  max_abs_beta_btc: 0.3
+  max_top_symbol_pnl_share: 0.5

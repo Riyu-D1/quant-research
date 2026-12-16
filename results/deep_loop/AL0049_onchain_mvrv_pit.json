@@ -1,0 +1,184 @@
+{
+  "base": {
+    "best_year": "2021",
+    "beta_btc": 0.19893510363585892,
+    "costs": 0.024871107229486437,
+    "end": "2025-11-30",
+    "gross_sharpe": 0.7726725660160787,
+    "mdd": -0.22595011321439074,
+    "mean_gross_exposure": 0.28713257068924436,
+    "n_days": 2161,
+    "net_sharpe": 0.7459055269950843,
+    "sharpe_ex_best_year": 0.5001136737967851,
+    "start": "2020-01-01",
+    "top_symbol_pnl_share": 0.201798966342214,
+    "turnover_ann": 2.6597783592066895,
+    "yearly_sharpe": {
+      "2020": 0.743467853221435,
+      "2021": 2.172340941495862,
+      "2022": -1.1470982281930189,
+      "2023": 1.818172926323646,
+      "2024": 1.4254556171481736,
+      "2025": -0.04869294933652584
+    }
+  },
+  "data_rows": {
+    "aligned": 62121,
+    "pit_metrics": 172896,
+    "pit_selected_rows": 43840,
+    "prices": 62660
+  },
+  "executable_symbols": [
+    "1INCHUSDT",
+    "AAVEUSDT",
+    "ADAUSDT",
+    "ALGOUSDT",
+    "BCHUSDT",
+    "BTCUSDT",
+    "BUSDUSDT",
+    "COMPUSDT",
+    "CRVUSDT",
+    "DAIUSDT",
+    "DASHUSDT",
+    "DOGEUSDT",
+    "DOTUSDT",
+    "ETCUSDT",
+    "ETHUSDT",
+    "FTTUSDT",
+    "GNOUSDT",
+    "ICPUSDT",
+    "LDOUSDT",
+    "LENDUSDT",
+    "LINKUSDT",
+    "LTCUSDT",
+    "MKRUSDT",
+    "NEOUSDT",
+    "QNTUSDT",
+    "SNXUSDT",
+    "UMAUSDT",
+    "UNIUSDT",
+    "USDCUSDT",
+    "WBTCUSDT",
+    "XLMUSDT",
+    "XRPUSDT",
+    "XTZUSDT",
+    "ZECUSDT"
+  ],
+  "hypothesis": "AL0044's research result is not a survivorship artefact when the executable universe is rebuilt point-in-time from the free CoinMetrics market-cap catalogue, with delisted assets retained whenever historical Binance spot archives exist.",
+  "kill_reasons": [],
+  "params": {
+    "costs": {
+      "slippage_bps_per_side": {
+        "adv30_gte_100m": 2.0,
+        "adv30_gte_50m": 5.0,
+        "otherwise": 10.0
+      },
+      "spot_fee_bps_per_side": 10.0,
+      "stress_multiplier": 2.0
+    },
+    "data": {
+      "end": "2025-11-30",
+      "executable_mapping": "plain CoinMetrics ticker -> Binance <TICKER>USDT spot archive",
+      "metric": "CapMVRVCur",
+      "pit_rank_metric": "CapMrktCurUSD",
+      "pit_universe": "daily top 20 CoinMetrics market-cap assets with non-null MVRV",
+      "start": "2019-12-01"
+    },
+    "evaluation": {
+      "end": "2025-11-30",
+      "execution": "Monday open; MVRV lagged two calendar days; positions drift between rebalances",
+      "model": "identical fixed causal AL0044 rule; no fitted parameters",
+      "rebalance_weekday": 0,
+      "return_convention": "open-to-open spot returns",
+      "start": "2020-01-01",
+      "universe_information_lag": "one calendar day"
+    },
+    "family": "crypto_onchain_timing",
+    "hypothesis": "AL0044's research result is not a survivorship artefact when the executable universe is rebuilt point-in-time from the free CoinMetrics market-cap catalogue, with delisted assets retained whenever historical Binance spot archives exist.",
+    "kill_rules": {
+      "ex_best_year_sharpe_minimum": 0.5,
+      "max_abs_beta_btc": 0.3,
+      "max_top_symbol_pnl_share": 0.5,
+      "net_sharpe_minimum": 0.7,
+      "stress_edge_must_survive": true
+    },
+    "limitations": [
+      "CoinMetrics market-cap ranking is used as the free PIT universe proxy.",
+      "Binance archives determine which historical symbols are executable; missing archives remain excluded and reported.",
+      "The sealed 2025-12-15 through 2026-12-14 holdout is not read."
+    ],
+    "name": "onchain_mvrv_volscaled_weekly_pit_top20",
+    "signal": {
+      "gross_exposure_cap": 0.3,
+      "min_adv30_usd": 10000000,
+      "per_score_weight": 0.05,
+      "score_bands": {
+        "mvrv_lt_1": 3,
+        "mvrv_lt_2": 2,
+        "mvrv_lt_3": 1,
+        "otherwise": 0
+      },
+      "volatility_lookback_days": 60,
+      "volatility_target_annual": 0.2
+    }
+  },
+  "stress_2x": {
+    "best_year": "2021",
+    "beta_btc": 0.1989108162752155,
+    "costs": 0.049743329418541656,
+    "end": "2025-11-30",
+    "gross_sharpe": 0.77265767767609,
+    "mdd": -0.22940940217548,
+    "mean_gross_exposure": 0.28715275223541614,
+    "n_days": 2161,
+    "net_sharpe": 0.7191029075054508,
+    "sharpe_ex_best_year": 0.472795446290308,
+    "start": "2020-01-01",
+    "top_symbol_pnl_share": 0.20180006133848713,
+    "turnover_ann": 2.6598425842609177,
+    "yearly_sharpe": {
+      "2020": 0.7143246096729667,
+      "2021": 2.1483482041848676,
+      "2022": -1.1734058117266897,
+      "2023": 1.7829577781828094,
+      "2024": 1.400464438123705,
+      "2025": -0.07271455265260024
+    }
+  },
+  "trial_id": "AL0049",
+  "unavailable_symbols": [
+    {
+      "error": "no spot daily klines for AVAXCUSDT",
+      "symbol": "AVAXCUSDT"
+    },
+    {
+      "error": "no spot daily klines for AVAXPUSDT",
+      "symbol": "AVAXPUSDT"
+    },
+    {
+      "error": "no spot daily klines for BSVUSDT",
+      "symbol": "BSVUSDT"
+    },
+    {
+      "error": "no spot daily klines for CROUSDT",
+      "symbol": "CROUSDT"
+    },
+    {
+      "error": "no spot daily klines for HEDGUSDT",
+      "symbol": "HEDGUSDT"
+    },
+    {
+      "error": "no spot daily klines for HTUSDT",
+      "symbol": "HTUSDT"
+    },
+    {
+      "error": "no spot daily klines for USDTUSDT",
+      "symbol": "USDTUSDT"
+    },
+    {
+      "error": "no spot daily klines for WETHUSDT",
+      "symbol": "WETHUSDT"
+    }
+  ],
+  "verdict": "SURVIVES_WALK_FORWARD"
+}

@@ -1,0 +1,71 @@
+{
+ "passed": false,
+ "kill_rules": [
+  "net Sharpe < 0.7 on walk-forward",
+  "Sharpe < 0.5 excluding the single best year",
+  "edge disappears at 2x costs"
+ ],
+ "config": {
+  "hypothesis": "A wider weekly crypto momentum basket reduces concentration and turnover while retaining gross momentum",
+  "feature_set": [
+   "ret_30"
+  ],
+  "horizon_days": 1,
+  "train_start": "2020-01-01",
+  "test_start": "2023-01-01",
+  "test_end": "2026-05-31",
+  "min_train_days": 365,
+  "refit_every_days": 365,
+  "embargo_days": 2,
+  "top_bottom": 10,
+  "rebalance_days": 7,
+  "min_adv30_usd": 50000000.0,
+  "train_min_adv30_usd": 20000000.0,
+  "cost_multiplier": 1.0,
+  "lgbm_params": null,
+  "factor": "ret_30",
+  "direction": 1
+ },
+ "base": {
+  "net_sharpe": -0.09594642846574854,
+  "gross_sharpe": 0.022629506991580232,
+  "sharpe_ex_best_year": -0.2232250974330319,
+  "best_year": "2025",
+  "yearly_sharpe": {
+   "2023": -0.1392149275957421,
+   "2024": 0.05058489235761962,
+   "2025": 0.14202360317137977,
+   "2026": -1.2385915218527825
+  },
+  "mdd": -0.43622308275436583,
+  "turnover_ann": 52.068582929926826,
+  "costs": 0.14662166099387813,
+  "funding": 0.6051945776518803,
+  "beta_btc": -0.01747202295117294,
+  "top_symbol_pnl_share": 0.04457039306134813,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ },
+ "stress_2x": {
+  "net_sharpe": -0.21460596088936884,
+  "gross_sharpe": 0.022629506991580232,
+  "sharpe_ex_best_year": -0.3526061586879012,
+  "best_year": "2025",
+  "yearly_sharpe": {
+   "2023": -0.28159029619151177,
+   "2024": -0.06829320265756027,
+   "2025": 0.041274389426145607,
+   "2026": -1.3695492312357576
+  },
+  "mdd": -0.4606845087075897,
+  "turnover_ann": 52.068582929926826,
+  "costs": 0.29324332198775627,
+  "funding": 0.6051945776518803,
+  "beta_btc": -0.017570223940936425,
+  "top_symbol_pnl_share": 0.04457039306134813,
+  "n_days": 1246,
+  "start": "2023-01-01",
+  "end": "2026-05-30"
+ }
+}

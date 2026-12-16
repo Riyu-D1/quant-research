@@ -1,0 +1,81 @@
+{
+ "passed": false,
+ "kill_rules": [
+  "net Sharpe < 0.7 on walk-forward",
+  "Sharpe < 0.5 excluding the single best year",
+  "edge disappears at 2x costs"
+ ],
+ "config": {
+  "hypothesis": "Funding features improve a seven-day funding-aware crypto order-flow LightGBM label with weekly holding",
+  "feature_set": [
+   "ret_1",
+   "ret_3",
+   "ret_7",
+   "ret_30",
+   "vol_20",
+   "taker_ratio",
+   "taker_z30",
+   "volume_z30",
+   "count_z30",
+   "adv_log",
+   "funding_1",
+   "funding_3",
+   "funding_7"
+  ],
+  "horizon_days": 7,
+  "train_start": "2020-01-01",
+  "test_start": "2023-01-01",
+  "test_end": "2026-05-31",
+  "min_train_days": 365,
+  "refit_every_days": 365,
+  "embargo_days": 2,
+  "top_bottom": 5,
+  "rebalance_days": 7,
+  "min_adv30_usd": 50000000.0,
+  "train_min_adv30_usd": 20000000.0,
+  "cost_multiplier": 1.0,
+  "lgbm_params": null
+ },
+ "base": {
+  "net_sharpe": -0.3501947373555143,
+  "gross_sharpe": -0.2161514176646623,
+  "sharpe_ex_best_year": -0.5556207475768228,
+  "best_year": "2026",
+  "yearly_sharpe": {
+   "2023": -1.2403456375831932,
+   "2024": -1.4246713670052495,
+   "2025": 0.3720762272573665,
+   "2026": 1.5219516460841223
+  },
+  "mdd": -0.8710355600775244,
+  "turnover_ann": 81.24156402327387,
+  "costs": 0.2259760617638472,
+  "funding": 0.23033365548164353,
+  "beta_btc": -0.10514671356612605,
+  "top_symbol_pnl_share": 0.03187498269250241,
+  "n_days": 1240,
+  "start": "2023-01-01",
+  "end": "2026-05-24"
+ },
+ "stress_2x": {
+  "net_sharpe": -0.48410232938603975,
+  "gross_sharpe": -0.2161514176646623,
+  "sharpe_ex_best_year": -0.6872538141455604,
+  "best_year": "2026",
+  "yearly_sharpe": {
+   "2023": -1.434779225370157,
+   "2024": -1.575213943496687,
+   "2025": 0.277683059055309,
+   "2026": 1.3659564935704007
+  },
+  "mdd": -0.890392601092698,
+  "turnover_ann": 81.24156402327387,
+  "costs": 0.4519521235276944,
+  "funding": 0.23033365548164353,
+  "beta_btc": -0.10518116591571713,
+  "top_symbol_pnl_share": 0.03187498269250241,
+  "n_days": 1240,
+  "start": "2023-01-01",
+  "end": "2026-05-24"
+ }
+}

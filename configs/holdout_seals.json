@@ -1,0 +1,29 @@
+{
+  "seals": [
+    {
+      "created_at": "2026-12-15T16:10:36.053179",
+      "end": "2026-12-14",
+      "family": "crypto_onchain_timing",
+      "reason": "New family: slow BTC valuation/network timing using lagged on-chain metrics. Seal the last 12 months of currently available free daily data before any family evaluation.",
+      "start": "2025-12-15",
+      "status": "active"
+    },
+    {
+      "created_at": "2026-12-15T16:24:41.770727",
+      "end": "2026-12-14",
+      "family": "crypto_open_interest_cross_section",
+      "reason": "New family: cross-sectional crypto signals using Binance USD-M open-interest/metrics histories. Seal the last 12 months of currently available free data before any family evaluation.",
+      "start": "2025-12-15",
+      "status": "active"
+    },
+    {
+      "created_at": "2026-12-15T16:39:29.810890",
+      "end": "2026-12-14",
+      "family": "prediction_market_calibration",
+      "reason": "New market/family: Polymarket calibration and favorite-longshot execution. Seal the default last 12 months before any family evaluation; if the selected free dataset ends earlier, research will end before this seal regardless.",
+      "start": "2025-12-15",
+      "status": "active"
+    }
+  ],
+  "version": 1
+}

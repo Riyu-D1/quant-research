@@ -230,21 +230,27 @@ P&L in the top one, three and five names, and the stress outputs. The final
 verdict is PASS only if no kill rule fires; otherwise KILL with the rule(s)
 named.
 
+## Repair and honest rerun verdict
+
+The original all-flat run was a bug, not evidence: an isolated missing post-launch spot-volume day made the trailing 30-day spot ADV NaN, so otherwise eligible pairs were locked out for a month. The repair preserves pre-start NaNs but zero-fills only later isolated spot-volume gaps; the regression test proves positions open on real-shaped data.
+
+The repaired real-data rerun does open positions — six decision days in early 2021 — so the execution path is no longer completely broken. Nevertheless the unchanged predeclared entry rule is extremely strict: it requires expected one-day funding above roughly 4x the combined one-way trading cost, about 1.1% per day for a typical eligible pair. Among eligible pairs, the maximum trailing 7-day mean funding was about 0.41% in 2024, 0.33% in 2025 and 0.15% in 2026 before the sealed final hold-out. The book was therefore flat in 2022-2024 and throughout the predeclared 2025+ validation window. That is an economic kill under the frozen spec, not a repeat of the original join/alignment bug.
+
 ## Results
 
-Data end: **2026-11-30**. Coverage: {"start": "2020-01-01", "end": "2026-11-30", "latest_funding_month": "2026-11", "symbols_mapped": 482, "symbols_downloaded": 481, "daily_rows": 533321, "funding_rows": 2182138, "pairs_with_errors": 0}. Base-cost dev lookbacks by year: 2021=L7, 2022=L3, 2023=L3, 2024=L3; holdout L=3.
+Data end: **2026-05-31**. Coverage: {"start": "2020-01-01", "end": "2026-05-31", "latest_funding_month": "2026-11", "symbols_mapped": 482, "symbols_downloaded": 475, "daily_rows": 464564, "funding_rows": 1835347, "pairs_with_errors": 0, "rebuilt_from_pair_cache": true, "funding_max": "2026-05-31 23:00:00"}. Base-cost dev lookbacks by year: 2021=L7, 2022=L7, 2023=L7, 2024=L7; holdout L=7.
 
 ### Main table
 
 | window | net Sharpe | funding captured | costs paid | funding/costs | beta BTC | beta alt | worst month | turnover/yr | top1 | top3 | top5 | time in market |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| dev 2021 | 0.00 | 0.0% | 0.0% | NA | 0.00 | 0.00 | 2021-01 (0.0%) | 0.0% | NA | NA | NA | 0.0% |
+| dev 2021 | 1.56 | 1.4% | 0.4% | 3.77 | 0.00 | -0.00 | 2021-01 (0.0%) | 240.5% | 28.2% | 77.8% | 100.0% | 1.6% |
 | dev 2022 | 0.00 | 0.0% | 0.0% | NA | 0.00 | 0.00 | 2022-01 (0.0%) | 0.0% | NA | NA | NA | 0.0% |
 | dev 2023 | 0.00 | 0.0% | 0.0% | NA | 0.00 | 0.00 | 2023-01 (0.0%) | 0.0% | NA | NA | NA | 0.0% |
 | dev 2024 | 0.00 | 0.0% | 0.0% | NA | 0.00 | 0.00 | 2024-01 (0.0%) | 0.0% | NA | NA | NA | 0.0% |
 | holdout | 0.00 | 0.0% | 0.0% | NA | 0.00 | 0.00 | 2025-01 (0.0%) | 0.0% | NA | NA | NA | 0.0% |
 
-Combined dev+holdout diagnostics used by the kill rules: base funding/costs NA, 2x funding/costs NA, beta BTC 0.00, beta alt 0.00.
+Combined dev+holdout diagnostics used by the kill rules: base funding/costs 3.77, 2x funding/costs NA, beta BTC 0.00, beta alt -0.00.
 
 ### Cost stress (2x costs)
 
@@ -262,4 +268,4 @@ No non-flat holdout position was available for the intraday stress.
 
 ### Verdict
 
-**KILL**: dev walk-forward net Sharpe < 0.5; dev net Sharpe excluding 2021 < 0.5; funding captured < 1.5x costs paid at base costs; funding captured < 1.5x costs paid at 2x costs; hold-out net Sharpe <= 0
+**KILL**: dev net Sharpe excluding 2021 < 0.5; funding captured < 1.5x costs paid at 2x costs; hold-out net Sharpe <= 0

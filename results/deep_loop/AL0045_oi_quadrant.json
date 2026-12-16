@@ -1,0 +1,121 @@
+{
+  "base": {
+    "best_year": "2025",
+    "beta_btc": 0.004118289947064202,
+    "costs": 1.5619585622766685,
+    "end": "2025-11-30 20:00:00",
+    "funding_total": 0.0020438862931697935,
+    "gross_sharpe": -1.0384576008246036,
+    "mdd": -0.8268316792060075,
+    "mean_gross_exposure": 0.17952380952380953,
+    "n_bars": 4200,
+    "net_sharpe": -9.55775902506276,
+    "sharpe_ex_best_year": -11.956691783939913,
+    "start": "2024-01-01 00:00:00",
+    "time_in_market": 0.17952380952380953,
+    "top_symbol_pnl_share": 0.48120197290197186,
+    "turnover_ann": 740.3472887120017,
+    "yearly_sharpe": {
+      "2024": -11.956691783939913,
+      "2025": -6.574775339303697
+    }
+  },
+  "data_rows": {
+    "aligned": 60327,
+    "funding": 32895,
+    "metrics": 3025616,
+    "prices": 63117
+  },
+  "hypothesis": "Four-hour price-down/open-interest-down leverage flushes rebound and price-up/open-interest-up leverage expansions reverse, so a diversified dollar-neutral cross-sectional perpetual book can survive realistic taker costs.",
+  "kill_reasons": [
+    "net Sharpe < 0.7 on walk-forward",
+    "Sharpe < 0.5 excluding the single best year",
+    "edge disappears at 2x costs"
+  ],
+  "params": {
+    "costs": {
+      "perp_fee_bps_per_side": 5.0,
+      "slippage_bps_per_side": {
+        "adv20_gte_100m": 2.0,
+        "adv20_gte_50m": 5.0,
+        "otherwise": 10.0
+      },
+      "stress_multiplier": 2.0
+    },
+    "data": {
+      "end": "2025-11-30",
+      "source": "Binance Vision USD-M daily metrics, 4h klines and monthly fundingRate archives",
+      "start": "2023-12-01",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "BNBUSDT",
+        "XRPUSDT",
+        "SOLUSDT",
+        "ADAUSDT",
+        "DOGEUSDT",
+        "TRXUSDT",
+        "LTCUSDT",
+        "BCHUSDT",
+        "LINKUSDT",
+        "DOTUSDT",
+        "AVAXUSDT",
+        "MATICUSDT",
+        "ETCUSDT"
+      ]
+    },
+    "evaluation": {
+      "end": "2025-11-30",
+      "execution": "rebalance at each 4h bar open using the just-completed price return and the latest open-interest snapshot no later than that bar open",
+      "market_neutral": true,
+      "model": "fixed causal quadrant rule; no fitted parameters",
+      "return_convention": "4h open-to-open perpetual returns plus continuous approximation of funding",
+      "start": "2024-01-01"
+    },
+    "family": "crypto_open_interest_cross_section",
+    "hypothesis": "Four-hour price-down/open-interest-down leverage flushes rebound and price-up/open-interest-up leverage expansions reverse, so a diversified dollar-neutral cross-sectional perpetual book can survive realistic taker costs.",
+    "kill_rules": {
+      "ex_best_year_sharpe_minimum": 0.5,
+      "max_abs_beta_btc": 0.3,
+      "max_top_symbol_pnl_share": 0.5,
+      "net_sharpe_minimum": 0.7,
+      "stress_edge_must_survive": true
+    },
+    "limitations": {
+      "universe": "fixed established large-perp list chosen for feasibility, not a full ranked point-in-time universe; MATIC is included through its migration/delisting, but breadth/survivorship limitations remain documented"
+    },
+    "name": "oi_price_quadrant_4h_cross_section",
+    "signal": {
+      "long_condition": "ret4 < 0 and oi_chg4 < 0",
+      "long_side_gross": 0.5,
+      "min_adv20_4h_usd": 5000000,
+      "min_names_per_side": 3,
+      "neutral_condition": "price and open interest move in opposite directions or either is zero/missing",
+      "short_condition": "ret4 > 0 and oi_chg4 > 0",
+      "short_side_gross": 0.5
+    }
+  },
+  "stress_2x": {
+    "best_year": "2025",
+    "beta_btc": 0.002951899286316004,
+    "costs": 3.1258469347952795,
+    "end": "2025-11-30 20:00:00",
+    "funding_total": 0.0020438862931697935,
+    "gross_sharpe": -1.0384576008246036,
+    "mdd": -0.9638126467735316,
+    "mean_gross_exposure": 0.17952380952380953,
+    "n_bars": 4200,
+    "net_sharpe": -16.301236092499874,
+    "sharpe_ex_best_year": -18.72380425987469,
+    "start": "2024-01-01 00:00:00",
+    "time_in_market": 0.17952380952380953,
+    "top_symbol_pnl_share": 0.48120197290197186,
+    "turnover_ann": 740.7962190635907,
+    "yearly_sharpe": {
+      "2024": -18.72380425987469,
+      "2025": -13.398477314887133
+    }
+  },
+  "trial_id": "AL0045",
+  "verdict": "KILL"
+}
