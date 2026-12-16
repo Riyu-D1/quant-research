@@ -38,7 +38,7 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 | 5 | AL0047 | crypto_onchain_timing | 0.239 | KILL | invalid pre-pagination PIT slice; retained as an immutable diagnostic, superseded by AL0049 |
 | 6 | AL0050 | crypto_cross_section | -0.364 | KILL | fixed 30-day weekly reversal; gross Sharpe 0.326, annualized turnover 104, cost drag dominates |
 | 7 | AL0051 | crypto_cross_section | -0.585 | KILL | fixed BTC/ETH 60-day spread rule; gross Sharpe -0.515 and concentration fails |
-| 8 | AL0052 | crypto_volatility_risk_premium | -0.164 | KILL | fixed DVOL-minus-realized BTC/ETH hedge; gross Sharpe -0.029 and concentration fails |
+| 8 | AL0053 | crypto_volatility_risk_premium | 0.085 | KILL | corrected lagged DVOL-minus-realized BTC/ETH hedge; gross Sharpe 0.213, 2x-cost net Sharpe -0.043, concentration fails |
 
 
 
@@ -56,7 +56,8 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 - 2026-12-16 AL0050 (`crypto_cross_section`): the predeclared 30-day loser-minus-winner weekly perpetual book failed with gross Sharpe **0.326**, net Sharpe **-0.364**, 2x-cost net Sharpe **-1.052**, annualized turnover **104.3**, and costs **48.3%** of capital. Beta was near zero and concentration passed, but the fixed kill rules failed on net Sharpe, ex-best-year Sharpe, and cost stress. No shorter-horizon or slower-rebalance tuning is justified by this negative result.
 - 2026-12-16 AL0051 (`crypto_cross_section`): the predeclared BTC/ETH 60-day log-spread rule failed with gross Sharpe **-0.515**, net Sharpe **-0.585**, 2x-cost net Sharpe **-0.654**, annualized turnover **19.6**, funding cost **1.6%**, and top-symbol P&L share **100%**. The pair signal itself was negative; no parameter tuning is justified.
 - 2026-12-16 next-lane data probe: Deribit’s public `get_volatility_index_data` endpoint returns daily BTC volatility-index OHLC history beginning in 2023-03, so the DVOL/realized-volatility lane is feasible with free data.
-- 2026-12-16 AL0052 (`crypto_volatility_risk_premium`): the predeclared DVOL-minus-20-day-realized-volatility BTC/ETH hedge failed with gross Sharpe **-0.029**, net Sharpe **-0.164**, 2x-cost net Sharpe **-0.299**, annualized turnover **35.5**, and top-symbol P&L share **100%**. Beta was low at **0.032**, but the signal was negative and failed concentration; no threshold tuning is justified.
+- 2026-12-16 AL0052 (`crypto_volatility_risk_premium`): the first implementation was retained as an immutable diagnostic after review found same-day DVOL-close look-ahead, terminal-day zero-return/cost contamination, and a missing family seal; it is not decision-eligible.
+- 2026-12-16 AL0053 (`crypto_volatility_risk_premium`): corrected rerun after adding the family seal, lagging DVOL close by one day, and excluding the terminal day without both forward opens. It failed with gross Sharpe **0.213**, net Sharpe **0.085**, 2x-cost net Sharpe **-0.043**, annualized turnover **34.9**, and top-symbol P&L share **100%**. Beta was **0.054**; no threshold tuning is justified.
 
 
 ## Blocked or skipped paid/unfree work

@@ -1,0 +1,99 @@
+{
+  "base": {
+    "best_year": "2025",
+    "beta_btc": 0.05389936258781102,
+    "costs": 0.06309535104628008,
+    "end": "2025-11-29",
+    "funding_total": -0.00021889999999999995,
+    "gross_sharpe": 0.21318430537617455,
+    "mdd": -0.3805022873864139,
+    "mean_gross_exposure": 0.8866525423728814,
+    "n_days": 944,
+    "net_sharpe": 0.08477476377428202,
+    "sharpe_ex_best_year": -0.35140939696204304,
+    "start": "2023-05-01",
+    "time_in_market": 0.8866525423728814,
+    "top_symbol_pnl_share": 1.0,
+    "turnover_ann": 34.85139699136233,
+    "yearly_sharpe": {
+      "2023": 0.04132564960401443,
+      "2024": -0.5268569656727671,
+      "2025": 0.6401965489271828
+    }
+  },
+  "data_rows": {
+    "aligned": 1888,
+    "dvol": 1000,
+    "funding": 6036,
+    "prices": 2012
+  },
+  "hypothesis": "The lagged BTC DVOL minus realized-volatility spread predicts the next BTC/ETH relative return; trade only the fixed market-neutral BTC/ETH hedge.",
+  "kill_reasons": [
+    "net Sharpe < 0.7 on walk-forward",
+    "Sharpe < 0.5 excluding the single best year",
+    "edge disappears at 2x costs",
+    "more than 50% of P&L from one symbol"
+  ],
+  "params": {
+    "costs": {
+      "funding": "daily realized Binance funding rate",
+      "perp_fee_bps_per_side": 5.0,
+      "slippage_bps_per_side": 2.0,
+      "stress_multiplier": 2.0
+    },
+    "data": {
+      "end": "2025-11-30",
+      "source": "Deribit public DVOL OHLC and Binance USD-M daily perpetual klines/funding",
+      "start": "2023-03-01",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT"
+      ]
+    },
+    "evaluation": {
+      "end": "2025-11-30",
+      "entry_spread_vol_points": 5.0,
+      "execution": "next open from prior completed day; fixed state until exit",
+      "exit_spread_vol_points": 2.0,
+      "gross_long": 0.5,
+      "gross_short": 0.5,
+      "model": "fixed causal rule; no fitting or tuning",
+      "realized_lookback_days": 20,
+      "start": "2023-05-01"
+    },
+    "family": "crypto_volatility_risk_premium",
+    "hypothesis": "The lagged BTC DVOL minus realized-volatility spread predicts the next BTC/ETH relative return; trade only the fixed market-neutral BTC/ETH hedge.",
+    "kill_rules": {
+      "ex_best_year_sharpe_minimum": 0.5,
+      "max_abs_beta_btc": 0.3,
+      "max_top_symbol_pnl_share": 0.5,
+      "net_sharpe_minimum": 0.7,
+      "stress_edge_must_survive": true
+    },
+    "name": "btc_dvol_minus_realized_hedged_signal"
+  },
+  "stress_2x": {
+    "best_year": "2025",
+    "beta_btc": 0.05395952991473904,
+    "costs": 0.1262007073586773,
+    "end": "2025-11-29",
+    "funding_total": -0.00021889999999999995,
+    "gross_sharpe": 0.21318430537617455,
+    "mdd": -0.4004659721986582,
+    "mean_gross_exposure": 0.8866525423728814,
+    "n_days": 944,
+    "net_sharpe": -0.043471160108432425,
+    "sharpe_ex_best_year": -0.523466905113731,
+    "start": "2023-05-01",
+    "time_in_market": 0.8866525423728814,
+    "top_symbol_pnl_share": 1.0,
+    "turnover_ann": 34.8541602496347,
+    "yearly_sharpe": {
+      "2023": -0.18907030960635715,
+      "2024": -0.6802324244634905,
+      "2025": 0.5630962874006517
+    }
+  },
+  "trial_id": "AL0053",
+  "verdict": "KILL"
+}
