@@ -63,6 +63,6 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 ## Next planned items
 
 1. Keep AL0049 as a research-window survivor only; do not read its sealed holdout until final finalist selection.
-2. Move to the next genuinely different market or architecture from the literature queue; do not tune around AL0050 or AL0051.
+2. Move to the next genuinely different market or architecture from the literature queue; do not tune around AL0050 or AL0051. The queued GPU TCN is skipped for now because this session has no GPU; no paid compute or child session will be used.
 3. After ten further iterations, checkpoint this ledger and refill the queue from new literature and markets before it runs low.
 4. Commit/push every iteration and update this file plus the queue; commit summary JSON/MD only, never raw daily series.
