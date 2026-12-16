@@ -40,4 +40,4 @@ The merged master ledger contains the deep-loop registrations through AL0051 plu
 1. Fixed-expiry crypto basis is currently marked impossible for the tested window: Binance Vision probes found no historical quarterly BTCUSD lifecycle objects at the expected symbols. Reopen only with a different free source.
 2. Test one fixed long-horizon reversal screen with a new written reason, not a tune of AL0050.
 3. Repair/validate the sparse funding timestamp source before any seasonality score; no hour effect is registered from malformed rows.
-4. Add the next ten workflow-market cells to this scoreboard and checkpoint after ten iterations.
+4. Treat inherited slow/fast trend cells as exhausted unless a new market or causal feature creates a non-duplicate trial; otherwise add the next genuinely distinct workflow cell and checkpoint after ten iterations.
