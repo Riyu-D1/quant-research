@@ -322,7 +322,7 @@ def build_dvol_frame(prices: pd.DataFrame, funding: pd.DataFrame, dvol: pd.DataF
     realized = btc_ret.shift(1).rolling(int(realized_lookback_days), min_periods=int(realized_lookback_days)).std() * np.sqrt(365.0) * 100.0
     v = dvol.copy()
     v["date"] = pd.to_datetime(v["date"]).dt.floor("D")
-    signal = v.set_index("date")["close"].reindex(x.index) - realized
+    signal = v.set_index("date")["close"].shift(1).reindex(x.index) - realized
     state = 0
     states = []
     for value in signal:
@@ -337,6 +337,7 @@ def build_dvol_frame(prices: pd.DataFrame, funding: pd.DataFrame, dvol: pd.DataF
     daily = pd.DataFrame({"date": x.index, "signal": signal, "state": states})
     daily = daily[(daily.date >= pd.Timestamp(eval_start)) & (daily.date <= pd.Timestamp(eval_end))].copy()
     fwd = x.shift(-1) / x - 1.0
+    daily = daily[daily["date"].map(lambda d: fwd.loc[d].notna().all())].copy()
     funding_map = funding.copy()
     if len(funding_map):
         funding_map["date"] = pd.to_datetime(funding_map["time"]).dt.floor("D")
