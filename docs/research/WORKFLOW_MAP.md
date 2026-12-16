@@ -18,7 +18,7 @@ Updated: 2026-12-16. This is a research inventory, not a claim that every cell i
 | Linear / regularised ML | Tested inherited phases; generally killed | Untested | Tested inherited; killed | Untested | N/A | New cell requires a clearly different market or label |
 | GBDT / LightGBM | Tested: AL0010, AL0026, AL0028-0030; killed | Untested | Tested inherited; killed | Untested | N/A | Do not rerun without a written new reason |
 | TCN / transformer sequence model | Untested | Untested | Untested | Untested | N/A | Skipped in this free GPU-less session; record as unavailable, not as a result |
-| Foundation time-series model | Untested | Untested | Untested | Untested | N/A | Chronos/TimesFM/Moirai falsification benchmark remains queued |
+| Foundation time-series model | Feasibility blocked | Untested | Untested | Untested | N/A | Torch exists, but Chronos/TimesFM/Moirai/Transformers are not installed; no paid dependency or model download was used, so no trial is registered |
 | RL / online adaptive | Impossible for honest current candle data | Impossible | Untested | Untested | Impossible | Queue only if free queue/book and point-in-time labels exist |
 | LLM feature / filter / generator | Tested inherited repo phases; negative or decayed | Untested | Tested inherited; killed | Untested | Untested | Local/free-model ablations only after a bare candidate survives |
 | Memory / self-healing / regime layers | Untested as counted ablations on deep-loop survivors | Untested | Tested as prior product layers, not this ledger | N/A | N/A | Only combine with a bare research-window survivor |
