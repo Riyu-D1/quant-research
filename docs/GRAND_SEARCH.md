@@ -18,10 +18,11 @@ The inherited auto-loop leader AL0039 has a higher reported walk-forward Sharpe 
 | 4 | AL0042 | lagged MVRV seven-asset basket | 1.029 | 0.993 | 0.696 | -34.6% | 6.50 | 0.327 | KILL | beta cap failure |
 | 5 | AL0050 | 30-day weekly crypto reversal | -0.364 | -1.052 | -0.488 | n/a | 104.28 | 0.007 | KILL | cost drag dominates |
 | 6 | AL0051 | fixed BTC/ETH 60-day spread reversal | -0.585 | -0.654 | -0.747 | -54.0% | 19.56 | 0.009 | KILL | pair signal negative; concentration failure |
-| 7 | AL0045 | 4h price/OI quadrant cross-section | -9.558 | -16.30 | n/a | -82.7% | 740.3 | near 0 | KILL | gross edge negative; execution uneconomic |
-| 8 | AL0032 | hedged weekly funding carry | 2.005 | failed fixed gates | n/a | -0.4% | n/a | 0.00 | KILL | best-year dependence / cost stress |
-| 9 | AL0003 | ETF vote trend / inverse-vol target | 0.515 | n/a | n/a | -15.1% | n/a | 0.13 | KILL | inherited broad-market screen |
-| 10 | AL0010 | daily crypto order-flow LightGBM | -0.660 | n/a | n/a | -97.7% | n/a | -0.04 | KILL | ML complexity with severe drawdown |
+| 7 | AL0054 | fixed 90-day weekly crypto reversal | -0.075 | -0.768 | -0.178 | -19.9% | 103.36 | 0.001 | KILL | gross Sharpe 0.617; slower horizon still cost-negative |
+| 8 | AL0045 | 4h price/OI quadrant cross-section | -9.558 | -16.30 | n/a | -82.7% | 740.3 | near 0 | KILL | gross edge negative; execution uneconomic |
+| 9 | AL0032 | hedged weekly funding carry | 2.005 | failed fixed gates | n/a | -0.4% | n/a | 0.00 | KILL | best-year dependence / cost stress |
+| 10 | AL0003 | ETF vote trend / inverse-vol target | 0.515 | n/a | n/a | -15.1% | n/a | 0.13 | KILL | inherited broad-market screen |
+| 11 | AL0010 | daily crypto order-flow LightGBM | -0.660 | n/a | n/a | -97.7% | n/a | -0.04 | KILL | ML complexity with severe drawdown |
 
 ## Decision rules
 
@@ -32,7 +33,7 @@ The inherited auto-loop leader AL0039 has a higher reported walk-forward Sharpe 
 
 ## Current trial accounting
 
-The merged master ledger contains the deep-loop registrations through AL0051 plus inherited trials. PR #32 contains the subsequent DVOL screen and corrected rerun; its AL0053 result is net Sharpe 0.085 and remains a kill. A free-data probe found no historical quarterly BTCUSD contract objects for the expected Binance lifecycle symbols, so no basis trial was registered. New grand-search trials will append to the ledger after their family seal and config are committed.
+The merged master ledger contains the deep-loop registrations through AL0051 plus inherited trials. PR #32 contains the subsequent DVOL screen and corrected rerun; its AL0053 result is net Sharpe 0.085 and remains a kill. AL0054 is the distinct 90-day reversal screen from this branch; its ID skips the pending PR #32 IDs so append-only ledgers remain globally unique when both branches land. A free-data probe found no historical quarterly BTCUSD contract objects for the expected Binance lifecycle symbols, so no basis trial was registered. New grand-search trials will append to the ledger after their family seal and config are committed.
 
 ## Next research block
 

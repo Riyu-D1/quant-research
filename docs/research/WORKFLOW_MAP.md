@@ -10,7 +10,7 @@ Updated: 2026-12-16. This is a research inventory, not a claim that every cell i
 | Basis / cash-and-carry | Impossible for the tested historical window | N/A | Untested | Untested | N/A | Binance Vision public S3 exposes the perpetual archive used here but no historical BTCUSD quarterly contract objects at the probed lifecycle symbols; do not fabricate a basis backtest |
 | Trend / TSMOM | Tested inherited crypto momentum and ETF trend; killed | Untested | Tested: AL0002-0004, AL0040; killed | Tested AL0009; killed | N/A | Foundation-model and slow multi-asset screens remain untested |
 | Cross-sectional momentum | Tested: AL0014, AL0016-0017, AL0027; killed | Untested | Tested inherited; killed | Untested | N/A | No tuning without a new market or causal feature |
-| Mean reversion / reversal | Tested: AL0050; killed | Untested | Tested inherited; killed | Untested | N/A | Long-horizon crypto reversal is queued as a distinct horizon |
+| Mean reversion / reversal | Tested: AL0050, AL0054; killed | Untested | Tested inherited; killed | Untested | N/A | 90-day screen AL0054 was gross-positive but cost-negative; no horizon tuning justified |
 | Pairs / stat-arb / cointegration | Tested: AL0051; killed | N/A | Untested | Untested | N/A | Major-pair alternatives are untested; no tuning of BTC/ETH |
 | Volatility risk premium | Tested: AL0052/AL0053 in PR #32; corrected result killed | Untested | Untested | Untested | N/A | DVOL lane screened negative; option-chain execution not reconstructed |
 | Seasonality / calendar / event | Untested | Untested | Untested | Untested | Untested | Funding-clock descriptive screen remains queued; event data must be PIT |

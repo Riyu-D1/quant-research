@@ -1,0 +1,116 @@
+{
+  "base": {
+    "best_year": "2023",
+    "beta_btc": 0.0014548298584970629,
+    "costs": 0.46518267044823525,
+    "end": "2025-11-30",
+    "funding_total": -0.006599908333333334,
+    "gross_sharpe": 0.6174622581457389,
+    "mdd": -0.19868910635687176,
+    "mean_gross_exposure": 0.14154589371980675,
+    "n_days": 2070,
+    "net_sharpe": -0.07520106819836432,
+    "sharpe_ex_best_year": -0.17793662207122748,
+    "start": "2020-04-01",
+    "time_in_market": 0.14154589371980678,
+    "top_symbol_pnl_share": 0.26365708347744315,
+    "turnover_ann": 103.3635020034795,
+    "yearly_sharpe": {
+      "2020": -0.14922491414958552,
+      "2021": 0.4333217830939188,
+      "2022": -0.43930673577599966,
+      "2023": 0.505892285774066,
+      "2024": -0.06480414815893061,
+      "2025": -1.4548939516595871
+    }
+  },
+  "data_rows": {
+    "aligned": 30441,
+    "funding": 94070,
+    "prices": 31295
+  },
+  "hypothesis": "A genuinely slower 90-day loser-minus-winner reversal horizon, motivated by the long-horizon reversal literature, survives costs where the fixed 30-day AL0050 screen did not.",
+  "kill_reasons": [
+    "net Sharpe < 0.7 on walk-forward",
+    "Sharpe < 0.5 excluding the single best year",
+    "edge disappears at 2x costs"
+  ],
+  "params": {
+    "costs": {
+      "funding": "daily realized Binance funding rate",
+      "perp_fee_bps_per_side": 5.0,
+      "slippage_bps_per_side": 2.0,
+      "stress_multiplier": 2.0
+    },
+    "data": {
+      "end": "2025-11-30",
+      "source": "Binance Vision daily USD-M perpetual klines and funding archives",
+      "start": "2020-01-01",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "BNBUSDT",
+        "XRPUSDT",
+        "SOLUSDT",
+        "ADAUSDT",
+        "DOGEUSDT",
+        "TRXUSDT",
+        "LTCUSDT",
+        "BCHUSDT",
+        "LINKUSDT",
+        "DOTUSDT",
+        "AVAXUSDT",
+        "ETCUSDT",
+        "XLMUSDT"
+      ]
+    },
+    "evaluation": {
+      "end": "2025-11-30",
+      "execution": "next open after completed prior-day rank; weekly Monday rebalance",
+      "lookback_days": 90,
+      "losers": 3,
+      "min_adv20_usd": 5000000.0,
+      "model": "fixed causal rule; no fitting or tuning",
+      "rebalance_weekday": 0,
+      "start": "2020-04-01",
+      "winners": 3
+    },
+    "family": "crypto_cross_section",
+    "hypothesis": "A genuinely slower 90-day loser-minus-winner reversal horizon, motivated by the long-horizon reversal literature, survives costs where the fixed 30-day AL0050 screen did not.",
+    "kill_rules": {
+      "ex_best_year_sharpe_minimum": 0.5,
+      "max_abs_beta_btc": 0.3,
+      "max_top_symbol_pnl_share": 0.5,
+      "net_sharpe_minimum": 0.7,
+      "stress_edge_must_survive": true
+    },
+    "name": "crypto_90d_weekly_reversal"
+  },
+  "stress_2x": {
+    "best_year": "2021",
+    "beta_btc": 0.0013185007210600368,
+    "costs": 0.9307466743811166,
+    "end": "2025-11-30",
+    "funding_total": -0.006599908333333334,
+    "gross_sharpe": 0.6174622581457389,
+    "mdd": -0.43426939934555486,
+    "mean_gross_exposure": 0.14154589371980675,
+    "n_days": 2070,
+    "net_sharpe": -0.7675300665971896,
+    "sharpe_ex_best_year": -1.0205354813358265,
+    "start": "2020-04-01",
+    "time_in_market": 0.14154589371980678,
+    "top_symbol_pnl_share": 0.26365708347744315,
+    "turnover_ann": 103.40458890139736,
+    "yearly_sharpe": {
+      "2020": -1.0428177254763489,
+      "2021": -0.036444245087401975,
+      "2022": -1.127713423844295,
+      "2023": -0.30764842865573233,
+      "2024": -0.7461247097283048,
+      "2025": -2.381057069585346
+    }
+  },
+  "trial_id": "AL0054",
+  "verdict": "KILL"
+}
