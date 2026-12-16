@@ -48,10 +48,10 @@ Inherited auto-loop results are in `docs/AUTO_LOOP.md`; the only auto-loop survi
 
 ## Blocked or skipped paid/unfree work
 
-None yet.
+- Polymarket execution test: Gamma's free closed-market endpoint exposes terminal outcome prices and metadata, but the public CLOB `prices-history` probe returned HTTP 410 for a pre-seal market. Without point-in-time quotes or trades, a favorite-longshot backtest would be fabricated, so no strategy trial was registered. Recheck only if a free historical source becomes available; the family seal remains untouched.
 
 ## Next planned items
 
-1. Move to the Polymarket calibration/execution test, expected negative but genuinely different market.
-2. Before any final holdout decision, separately assess whether AL0044's static-universe survivorship limitation can be tested honestly with free point-in-time data.
+1. Assess whether AL0044's static-universe survivorship limitation can be tested honestly with free point-in-time data.
+2. If not, run the next narrowly predeclared research-only crypto reversal or pairs trial; do not tune around prior failures.
 3. Commit/push every iteration and update this file plus the queue.
