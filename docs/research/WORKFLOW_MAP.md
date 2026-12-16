@@ -6,8 +6,8 @@ Updated: 2026-12-16. This is a research inventory, not a claim that every cell i
 
 | Workflow family | Crypto spot/perps | On-chain crypto | US ETFs/equities | FX/futures proxies | Prediction markets | Free-data status / next action |
 |---|---|---|---|---|---|---|
-| Carry / funding | Tested: AL0031, AL0032-0039; killed after costs | Untested | Tested inherited ETF/FX carry; killed | Tested: AL0007-0008, AL0038; killed | Impossible for execution | Do not repeat carry tuning; fixed-expiry basis remains untested |
-| Basis / cash-and-carry | Untested | N/A | Untested | Untested | N/A | Binance quarterly contract reconstruction is feasible but not implemented; high priority |
+| Carry / funding | Tested: AL0031, AL0032-0039; killed after costs | Untested | Tested inherited ETF/FX carry; killed | Tested: AL0007-0008, AL0038; killed | Impossible for execution | Do not repeat carry tuning; fixed-expiry basis probe marked impossible |
+| Basis / cash-and-carry | Impossible for the tested historical window | N/A | Untested | Untested | N/A | Binance Vision public S3 exposes the perpetual archive used here but no historical BTCUSD quarterly contract objects at the probed lifecycle symbols; do not fabricate a basis backtest |
 | Trend / TSMOM | Tested inherited crypto momentum and ETF trend; killed | Untested | Tested: AL0002-0004, AL0040; killed | Tested AL0009; killed | N/A | Foundation-model and slow multi-asset screens remain untested |
 | Cross-sectional momentum | Tested: AL0014, AL0016-0017, AL0027; killed | Untested | Tested inherited; killed | Untested | N/A | No tuning without a new market or causal feature |
 | Mean reversion / reversal | Tested: AL0050; killed | Untested | Tested inherited; killed | Untested | N/A | Long-horizon crypto reversal is queued as a distinct horizon |

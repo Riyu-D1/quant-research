@@ -32,11 +32,11 @@ The inherited auto-loop leader AL0039 has a higher reported walk-forward Sharpe 
 
 ## Current trial accounting
 
-The merged master ledger contains the deep-loop registrations through AL0051 plus inherited trials. PR #32 contains the subsequent DVOL screen and corrected rerun; its AL0053 result is net Sharpe 0.085 and remains a kill. New grand-search trials will append to the ledger after their family seal and config are committed.
+The merged master ledger contains the deep-loop registrations through AL0051 plus inherited trials. PR #32 contains the subsequent DVOL screen and corrected rerun; its AL0053 result is net Sharpe 0.085 and remains a kill. A free-data probe found no historical quarterly BTCUSD contract objects for the expected Binance lifecycle symbols, so no basis trial was registered. New grand-search trials will append to the ledger after their family seal and config are committed.
 
 ## Next research block
 
-1. Reconstruct fixed-expiry crypto basis without pretending perpetual funding is basis.
+1. Fixed-expiry crypto basis is currently marked impossible for the tested window: Binance Vision probes found no historical quarterly BTCUSD lifecycle objects at the expected symbols. Reopen only with a different free source.
 2. Test one fixed long-horizon reversal screen with a new written reason, not a tune of AL0050.
 3. Screen funding-clock seasonality descriptively, then score only a fully costed rule if gross edge exists.
 4. Add the next ten workflow-market cells to this scoreboard and checkpoint after ten iterations.
