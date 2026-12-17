@@ -4,7 +4,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 
 ## Map totals
 
-**90 cells:** 23 tested, 39 untested, 8 impossible, 0 blocked, 20 not applicable. Funding-clock timestamp normalization passed tests, and Chronos now imports and constructs on CPU after a free install; both cells moved from blocked to untested. Totals are updated whenever a cell changes status.
+**90 cells:** 24 tested, 38 untested, 8 impossible, 0 blocked, 20 not applicable. Funding-clock timestamp normalization passed tests; AL0055 also completed the free CPU Chronos feasibility benchmark. Totals are updated whenever a cell changes status.
 
 ## Status matrix
 
@@ -22,7 +22,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 | Linear / regularised ML | Tested inherited phases; generally killed | Untested | Tested inherited; killed | Untested | N/A | New cell requires a clearly different market or label |
 | GBDT / LightGBM | Tested: AL0010, AL0026, AL0028-0030; killed | Untested | Tested inherited; killed | Untested | N/A | Do not rerun without a written new reason |
 | TCN / transformer sequence model | Untested | Untested | Untested | Untested | N/A | Skipped in this free GPU-less session; record as unavailable, not as a result |
-| Foundation time-series model | Untested after free CPU feasibility check | Untested | Untested | Untested | N/A | `chronos-forecasting` installed from the free package index; Chronos imported and `amazon/chronos-t5-tiny` constructed on CPU with no token or paid service |
+| Foundation time-series model | Tested: AL0055 CPU Chronos feasibility benchmark | Untested | Untested | Untested | N/A | 20 fixed one-day forecasts ran on CPU; 65% directional accuracy is feasibility evidence only, not a costed trading result |
 | RL / online adaptive | Impossible for honest current candle data | Impossible | Untested | Untested | Impossible | Queue only if free queue/book and point-in-time labels exist |
 | LLM feature / filter / generator | Tested inherited repo phases; negative or decayed | Untested | Tested inherited; killed | Untested | Untested | Local/free-model ablations only after a bare candidate survives |
 | Memory / self-healing / regime layers | Untested as counted ablations on deep-loop survivors | Untested | Tested as prior product layers, not this ledger | N/A | N/A | Only combine with a bare research-window survivor |

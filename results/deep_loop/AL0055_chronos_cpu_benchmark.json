@@ -1,0 +1,25 @@
+{
+  "trial_id": "AL0055",
+  "hypothesis": "Free CPU Chronos tiny one-day BTC forecast benchmark is executable without paid services.",
+  "params": {
+    "model": "amazon/chronos-t5-tiny",
+    "device": "cpu",
+    "context_length": 128,
+    "prediction_length": 1,
+    "num_samples": 8,
+    "evaluation": "20 sequential one-day forecasts",
+    "data": "BTCUSDT Binance daily close",
+    "window": "2020-01-01..2025-11-30",
+    "no_lookahead": "context ends at t; target is t+1",
+    "costs": "benchmark only; no trading score"
+  },
+  "benchmark": {
+    "n_forecasts": 20,
+    "directional_accuracy": 0.65,
+    "mae_usd": 1709.2150781250007,
+    "model_load": "ok",
+    "device": "cpu"
+  },
+  "verdict": "FEASIBILITY_PASS",
+  "limitations": "Benchmark is not a costed trading strategy; no Sharpe or holdout claim."
+}
