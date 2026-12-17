@@ -35,11 +35,12 @@ The inherited auto-loop leader AL0039 has a higher reported walk-forward Sharpe 
 
 ## Current trial accounting
 
-The merged master ledger contains the deep-loop registrations through AL0051 plus inherited trials. PR #32 contains pending AL0052/AL0053 DVOL screens; do not duplicate them here. AL0054 is the distinct 90-day reversal screen from this branch. The true current count is **1967**, derived from 1915 inherited trials plus 52 unique IDs; correction metadata is appended rather than rewriting old rows. A free-data probe found no historical quarterly BTCUSD contract objects for the expected Binance lifecycle symbols, so no basis trial was registered. New grand-search trials will append to the ledger after their family seal and config are committed.
+The merged master ledger contains the deep-loop registrations through AL0051 plus inherited trials. PR #32 contains pending AL0052/AL0053 DVOL screens; do not duplicate them here. AL0054 is the distinct 90-day reversal screen from this branch. The true current count is **1967**, derived from 1915 inherited trials plus 52 unique IDs; correction metadata is appended rather than rewriting old rows. The workflow map currently has 90 cells: 23 tested, 39 untested, 8 impossible, 0 blocked, and 20 not applicable. A free-data probe found no historical quarterly BTCUSD contract objects for the expected Binance lifecycle symbols, so no basis trial was registered. New grand-search trials will append to the ledger after their family seal and config are committed.
 
 ## Next research block
 
 1. Fixed-expiry crypto basis is currently marked impossible for the tested window: Binance Vision probes found no historical quarterly BTCUSD lifecycle objects at the expected symbols. Reopen only with a different free source.
 2. Test one fixed long-horizon reversal screen with a new written reason, not a tune of AL0050.
-3. Repair/validate the sparse funding timestamp source before any seasonality score; no hour effect is registered from malformed rows.
-4. Treat inherited slow/fast trend cells as exhausted unless a new market or causal feature creates a non-duplicate trial; otherwise add the next genuinely distinct workflow cell and checkpoint after ten iterations.
+3. Funding timestamps are now interval-aware and covered by focused tests; preregister one fixed clock screen before scoring seasonality.
+4. Chronos free CPU feasibility passed (`chronos-forecasting` install, import, and tiny pipeline construction); preregister one benchmark only after committing its fixed causal screen.
+5. Treat inherited slow/fast trend cells as exhausted unless a new market or causal feature creates a non-duplicate trial; otherwise add the next genuinely distinct workflow cell and checkpoint after ten iterations.

@@ -1,6 +1,6 @@
 # Deep-loop research queue
 
-Updated: 2026-12-15. The top item is always the next trial. Items are predeclared narrowly; exact parameters may be refined only before the trial row is written. Once a row exists, the config is immutable.
+Updated: 2026-12-17. The top item is always the next trial. Items are predeclared narrowly; exact parameters may be refined only before the trial row is written. Once a row exists, the config is immutable.
 
 For a new family/market, seal the last 12 months before evaluation. Current latest complete public-data day is treated as 2026-12-14 unless the source ends earlier; therefore the default new-family seal is **2025-12-15 through 2026-12-14 inclusive**. The old 2026-06-01+ auto-loop window is consumed and now counts as research data, exactly as instructed.
 
@@ -15,7 +15,7 @@ For a new family/market, seal the last 12 months before evaluation. Current late
 8. ~~**Deribit DVOL/realized-volatility risk-premium timing**~~ — completed as AL0052/AL0053 in PR #32; corrected lagged result failed with net Sharpe 0.085 and concentration failure. No threshold tuning is justified.
 9. **Zero-shot time-series foundation model benchmark** — research-only in a consumed family or sealed only if applied to a new market. One predeclared Chronos/TimesFM/Moirai comparison, primarily as a falsification benchmark; verify free CPU feasibility before registering.
 10. **Slow/fast multi-asset trend speed ensemble** — consumed ETF/futures-proxy family, research-only. Explicit new reason = Man speed diversification; must not repeat auto-loop vote/12m configs.
-11. ~~**Funding-clock volatility/liquidity seasonality**~~ — descriptive probe blocked by malformed sparse off-cycle funding timestamps; repair source/loader before any scored rule.
+11. **Funding-clock volatility/liquidity seasonality** — timestamp root cause resolved: Binance rows carry per-symbol funding intervals (mostly 8h, with legitimate 2h/4h schedules); normalize each event against its row interval before a scored rule. Coverage is in `tests/test_funding_carry_timestamps.py`; next step is one fixed clock screen.
 12. **Self-healing/drift layer ablation** — only after a bare candidate has positive gross or near-passing net performance. Counted separately against the bare strategy.
 13. **Memory/case-based regime layer ablation** — same rule: only against a bare candidate.
 14. **Meta-allocation layer** — only if at least two independent candidates survive research-window kills.
