@@ -15,7 +15,7 @@ For a new family/market, seal the last 12 months before evaluation. Current late
 8. ~~**Deribit DVOL/realized-volatility risk-premium timing**~~ — completed as AL0052/AL0053 in PR #32; corrected lagged result failed with net Sharpe 0.085 and concentration failure. No threshold tuning is justified.
 9. ~~**Zero-shot time-series foundation model benchmark**~~ — completed as AL0055: free CPU Chronos tiny loaded and ran 20 fixed one-day BTC forecasts. Feasibility only; no costed alpha claim.
 10. **Slow/fast multi-asset trend speed ensemble** — consumed ETF/futures-proxy family, research-only. Explicit new reason = Man speed diversification; must not repeat auto-loop vote/12m configs.
-11. **Funding-clock volatility/liquidity seasonality** — timestamp root cause resolved: Binance rows carry per-symbol funding intervals (mostly 8h, with legitimate 2h/4h schedules); normalize each event against its row interval before a scored rule. Coverage is in `tests/test_funding_carry_timestamps.py`; next step is one fixed clock screen.
+11. ~~**Funding-clock volatility/liquidity seasonality**~~ — completed as AL0056: interval-aware descriptive screen over 94,070 events, with valid 2h/4h/8h schedules. No costed strategy claim.
 12. **Self-healing/drift layer ablation** — only after a bare candidate has positive gross or near-passing net performance. Counted separately against the bare strategy.
 13. **Memory/case-based regime layer ablation** — same rule: only against a bare candidate.
 14. **Meta-allocation layer** — only if at least two independent candidates survive research-window kills.

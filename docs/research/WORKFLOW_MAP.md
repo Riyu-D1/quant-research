@@ -4,7 +4,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 
 ## Map totals
 
-**90 cells:** 24 tested, 38 untested, 8 impossible, 0 blocked, 20 not applicable. Funding-clock timestamp normalization passed tests; AL0055 also completed the free CPU Chronos feasibility benchmark. Totals are updated whenever a cell changes status.
+**90 cells:** 25 tested, 37 untested, 8 impossible, 0 blocked, 20 not applicable. AL0056 completed the fixed interval-aware funding-clock descriptive screen; totals are updated whenever a cell changes status.
 
 ## Status matrix
 
@@ -17,7 +17,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 | Mean reversion / reversal | Tested: AL0050, AL0054; killed | Untested | Tested inherited; killed | Untested | N/A | 90-day screen AL0054 was gross-positive but cost-negative; no horizon tuning justified |
 | Pairs / stat-arb / cointegration | Tested: AL0051; killed | N/A | Untested | Untested | N/A | Major-pair alternatives are untested; no tuning of BTC/ETH |
 | Volatility risk premium | Tested: AL0052/AL0053 in PR #32; corrected result killed | Untested | Untested | Untested | N/A | DVOL lane screened negative; option-chain execution not reconstructed |
-| Seasonality / calendar / event | Untested after timestamp fix | Untested | Untested | Untested | Untested | Funding intervals legitimately changed for some symbols; normalize by each row's interval, then preregister one simple clock screen |
+| Seasonality / calendar / event | Tested: AL0056 fixed funding-clock descriptive screen | Untested | Untested | Untested | Untested | 94,070 cached events across 15 symbols and valid 2h/4h/8h intervals; descriptive only, no costed strategy claim |
 | Valuation / on-chain | Tested: AL0042, AL0044, AL0047, AL0049; AL0049 survives research window | Tested through same trials | N/A | N/A | N/A | AL0049 sealed holdout remains untouched |
 | Linear / regularised ML | Tested inherited phases; generally killed | Untested | Tested inherited; killed | Untested | N/A | New cell requires a clearly different market or label |
 | GBDT / LightGBM | Tested: AL0010, AL0026, AL0028-0030; killed | Untested | Tested inherited; killed | Untested | N/A | Do not rerun without a written new reason |

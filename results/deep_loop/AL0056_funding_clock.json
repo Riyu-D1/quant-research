@@ -1,0 +1,70 @@
+{
+  "trial_id": "AL0056",
+  "hypothesis": "Funding-rate magnitude and sign differ by the valid settlement slot after interval-aware normalization; measure the fixed slot effect without tuning.",
+  "params": {
+    "family": "crypto_funding_clock",
+    "name": "fixed_interval_funding_clock_screen",
+    "hypothesis": "Funding-rate magnitude and sign differ by the valid settlement slot after interval-aware normalization; measure the fixed slot effect without tuning.",
+    "data": {
+      "source": "Binance Vision USD-M funding archives",
+      "start": "2020-01-01",
+      "end": "2025-11-30",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "BNBUSDT",
+        "XRPUSDT",
+        "SOLUSDT",
+        "ADAUSDT",
+        "DOGEUSDT",
+        "TRXUSDT",
+        "LTCUSDT",
+        "BCHUSDT",
+        "LINKUSDT",
+        "DOTUSDT",
+        "AVAXUSDT",
+        "ETCUSDT",
+        "XLMUSDT"
+      ]
+    },
+    "evaluation": {
+      "event_slot": "settlement_hour_mod_interval",
+      "minimum_events_per_bucket": 100,
+      "no_lookahead": true,
+      "score": "descriptive_only",
+      "costs": "not_applicable"
+    }
+  },
+  "data_rows": 94070,
+  "symbols": 15,
+  "valid_intervals": [
+    2,
+    4,
+    8
+  ],
+  "bucket_summary": [
+    {
+      "interval_hours": 8,
+      "hour": 0,
+      "count": 31316,
+      "mean": 9.55091442074339e-05,
+      "std": 0.0003570105541962754
+    },
+    {
+      "interval_hours": 8,
+      "hour": 8,
+      "count": 31324,
+      "mean": 0.00010640843666198443,
+      "std": 0.00037980905111311813
+    },
+    {
+      "interval_hours": 8,
+      "hour": 16,
+      "count": 31329,
+      "mean": 0.0001071304842159022,
+      "std": 0.00039219618486163954
+    }
+  ],
+  "verdict": "DESCRIPTIVE_SCREEN_COMPLETE",
+  "limitations": "No return series or costed trading score; this validates the repaired timestamp/interval data only."
+}
