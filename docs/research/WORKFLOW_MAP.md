@@ -1,6 +1,10 @@
 # Grand-search workflow map
 
-Updated: 2026-12-16. This is a research inventory, not a claim that every cell is executable. A cell is **tested** only when its trial ID exists in the append-only ledger; **impossible** means the free-data limitation is documented; **untested** means it remains in the ranked queue. New families must be sealed before evaluation.
+Updated: 2026-12-17. This is a research inventory, not a claim that every cell is executable. A cell is **tested** only when its trial ID exists in the append-only ledger; **impossible** means the free-data limitation is documented; **untested** means it remains in the ranked queue. New families must be sealed before evaluation.
+
+## Map totals
+
+**90 cells:** 23 tested, 37 untested, 8 impossible, 2 blocked, 20 not applicable. These totals are updated whenever a cell changes status; cells are not silently removed.
 
 ## Status matrix
 
