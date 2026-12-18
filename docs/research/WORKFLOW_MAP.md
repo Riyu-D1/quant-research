@@ -4,7 +4,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 
 ## Map totals
 
-**90 cells:** 27 tested, 35 untested, 8 impossible, 0 blocked, 20 not applicable. AL0057 and AL0058 converted the foundation and funding-clock lanes into costed screens; totals are updated whenever a cell changes status.
+**90 cells:** 28 tested, 34 untested, 8 impossible, 0 blocked, 20 not applicable. AL0059 completed the fixed CPU TCN screen; totals are updated whenever a cell changes status.
 
 ## Status matrix
 
@@ -22,7 +22,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 | Valuation / on-chain | Tested: AL0042, AL0044, AL0047, AL0049; AL0049 survives research window | Tested through same trials | N/A | N/A | N/A | AL0049 sealed holdout remains untouched |
 | Linear / regularised ML | Tested inherited phases; generally killed | Untested | Tested inherited; killed | Untested | N/A | New cell requires a clearly different market or label |
 | GBDT / LightGBM | Tested: AL0010, AL0026, AL0028-0030; killed | Untested | Tested inherited; killed | Untested | N/A | Do not rerun without a written new reason |
-| TCN / transformer sequence model | Untested | Untested | Untested | Untested | N/A | Skipped in this free GPU-less session; record as unavailable, not as a result |
+| TCN / transformer sequence model | Tested: AL0059 fixed CPU BTC TCN | Untested | Untested | Untested | N/A | AL0059 killed: net Sharpe 0.098, beta/concentration fail; ex-best-year unavailable because the test window is 2025 only |
 | Foundation time-series model | Tested: AL0055 feasibility; AL0057 costed Chronos screen | Untested | Untested | Untested | N/A | AL0057 killed after costs and drawdown; no model tuning or holdout |
 
 | RL / online adaptive | Impossible for honest current candle data | Impossible | Untested | Untested | Impossible | Queue only if free queue/book and point-in-time labels exist |
