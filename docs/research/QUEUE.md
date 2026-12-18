@@ -6,20 +6,20 @@ For a new family/market, seal the last 12 months before evaluation. Current late
 
 ## Queue
 
-1. **Open-interest/price quadrant cross-sectional crypto** — family `crypto_open_interest_cross_section`; seal 2025-12-15..2026-12-14. Predeclared top liquid USD-M perp universe; 4h or daily causal quadrant/momentum features; market-neutral cross-sectional book.
-3. **Polymarket calibration/favorite-longshot execution test** — family `prediction_market_calibration`; seal the last 12 months available in the selected dataset/API. Conservative spread/fees, volume/liquidity constraints, resolved point-in-time universe. Expected result is negative; run because it is a genuinely new market.
-4. **Crypto long-horizon reversal** — family already partially explored as `crypto_cross_section`; because the old 2026-06+ window is consumed there is no untouched holdout for this family. Research-only trial: 30-90 day loser-minus-winner reversal, market-neutral, existing Binance archive, explicit new reason = literature horizon differs from failed 7-day tests.
+1. ~~**Open-interest/price quadrant cross-sectional crypto**~~ — completed as AL0045; gross edge was negative and no slower variant is justified.
+3. ~~**Polymarket calibration/favorite-longshot execution test**~~ — impossible for the tested window: free Gamma metadata is terminal-only and the public CLOB history endpoint returned HTTP 410; no execution backtest can be reconstructed.
+4. ~~**Crypto long-horizon reversal**~~ — completed as AL0054; 90-day reversal failed after costs and no horizon rescue is justified.
 5. ~~**Daily crypto cointegration/pairs**~~ — completed as AL0051; fixed BTC/ETH 60-day spread reversal failed all core gates.
 6. ~~**GPU TCN sequence model on crypto microstructure**~~ — completed as AL0059 with a fixed CPU tiny TCN feasibility screen; killed on net Sharpe 0.098 and beta/concentration gates. No GPU tuning or holdout.
 7. ~~**Fixed-expiry crypto basis/cash-and-carry**~~ — free Binance Vision probe found no historical quarterly BTCUSD lifecycle objects at expected symbols; marked impossible for the tested window, no trial registered.
 8. ~~**Deribit DVOL/realized-volatility risk-premium timing**~~ — completed as AL0052/AL0053 in PR #32; corrected lagged result failed with net Sharpe 0.085 and concentration failure. No threshold tuning is justified.
 9. ~~**Zero-shot time-series foundation model benchmark**~~ — completed as AL0055: free CPU Chronos tiny loaded and ran 20 fixed one-day BTC forecasts. Feasibility only; no costed alpha claim.
-10. **Slow/fast multi-asset trend speed ensemble** — consumed ETF/futures-proxy family, research-only. Explicit new reason = Man speed diversification; must not repeat auto-loop vote/12m configs.
+10. ~~**Slow/fast multi-asset trend speed ensemble**~~ — no distinct causal feature or market remains after inherited trend screens; marked not applicable rather than retuned.
 11. ~~**Funding-clock volatility/liquidity seasonality**~~ — completed as AL0056: interval-aware descriptive screen over 94,070 events, with valid 2h/4h/8h schedules. No costed strategy claim.
-12. **Self-healing/drift layer ablation** — only after a bare candidate has positive gross or near-passing net performance. Counted separately against the bare strategy.
-13. **Memory/case-based regime layer ablation** — same rule: only against a bare candidate.
-14. **Meta-allocation layer** — only if at least two independent candidates survive research-window kills.
-15. **Market making/RL** — currently blocked on adequate free current book/queue data. Do not run candle-based pseudo-market-making.
+12. ~~**Self-healing/drift layer ablation**~~ — not applicable: no bare candidate currently survives the required research-window gates.
+13. ~~**Memory/case-based regime layer ablation**~~ — not applicable: no bare candidate currently survives the required research-window gates.
+14. ~~**Meta-allocation layer**~~ — not applicable: fewer than two independent candidates survive the research-window gates.
+15. ~~**Market making/RL**~~ — impossible for this free-data window: no historical order-book/queue data is available, and candle-based pseudo-market-making would be invalid.
 
 ## Follow-up triggers
 

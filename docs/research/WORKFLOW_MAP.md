@@ -33,12 +33,11 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 
 ## Ranking of remaining cells
 
-1. Fixed-expiry crypto basis with explicit contract lifecycle, roll, margin, and liquidation stress.
-2. Crypto long-horizon reversal at a genuinely slower horizon than AL0050.
-3. Funding-clock seasonality as a low-cost descriptive screen followed by a full-cost strategy only if gross edge exists.
-4. Zero-shot foundation-model benchmark as a falsification test, not an alpha claim.
-5. Cross-market slow/fast trend diversification using already available free proxies.
-6. LLM, memory, self-healing, and meta ablations only on candidates that survive alone.
+1. Point-in-time non-crypto market/workflow cells with a free executable history and no inherited duplicate.
+2. On-chain, linear-ML, and GBDT cells in markets not already consumed, with a predeclared causal label.
+3. Distinct cross-market trend or carry screens only when the data source and execution model are genuinely new.
+4. LLM, memory, self-healing, and meta layers remain ineligible until a bare candidate passes every kill rule.
+5. Market making/RL and Polymarket execution remain impossible under the documented free-data limitations; no candle pseudo-market-making.
 
 ## Accounting rules
 
