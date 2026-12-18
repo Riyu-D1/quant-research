@@ -85,7 +85,7 @@ class TrialLedger:
             "hypothesis": hypothesis, "params_json": json.dumps(params, sort_keys=True),
             "data_start": str(pd.Timestamp(data_start).date()), "data_end": str(pd.Timestamp(data_end).date()),
             "final_holdout": str(bool(final_holdout)).lower(), "status": "registered_before_run",
-            "trial_count": self.prior_trials + n,
+            "trial_count": self.total_trials(),
         })
         return tid
 

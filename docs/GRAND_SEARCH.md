@@ -1,8 +1,8 @@
 # Grand-search scoreboard
 
-Updated: 2026-12-17. This scoreboard compares research-window results only. It is not a paper-trading recommendation and does not authorize live or paper trading. The current branch starts from merged master; AL0052/AL0053 remain pending in PR #32 and are listed as a reviewed negative screen, not as merged master history.
+Updated: 2026-12-18. This scoreboard compares research-window results only. It is not a paper-trading recommendation and does not authorize live or paper trading. The current branch starts from merged master; AL0052/AL0053 remain pending in PR #32 and are listed as a reviewed negative screen, not as merged master history.
 
-**Ledger count:** 1967 true trials = `AUTO_LOOP_BASE_TRIALS` 1915 + 52 unique trial IDs in the append-only ledger. The AL0054 correction row records this count; old inconsistent result-row metadata is retained unchanged.
+**Ledger count:** 1969 true trials = `AUTO_LOOP_BASE_TRIALS` 1915 + 54 unique trial IDs in the append-only ledger. The appended AL0055/AL0056 correction rows settle the later ordinal-count metadata; historical rows remain unchanged.
 
 ## Current best overall
 
@@ -14,7 +14,7 @@ The inherited auto-loop leader AL0039 has a higher reported walk-forward Sharpe 
 
 | rank | trial | workflow / market | net Sharpe | 2x-cost Sharpe | ex-best-year | DSR @1969 | PBO | max drawdown | turnover | beta | status | complexity / capacity note |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
-| 1 | AL0049 | PIT top-20 CoinMetrics MVRV / Binance spot | 0.746 | 0.719 | 0.500 | pending raw returns | pending | n/a in summary | 2.66 | 0.199 | research-window survivor, borderline | base ex-best-year 0.5001; 2x-cost ex-best-year 0.473; no retuning |
+| 1 | AL0049 | PIT top-20 CoinMetrics MVRV / Binance spot | 0.746 | 0.719 | 0.500 | pending raw returns | pending | -22.6% | 2.66 | 0.199 | research-window survivor, borderline | base ex-best-year 0.5001; 2x-cost ex-best-year 0.473; no retuning |
 | 2 | AL0044 | weekly volatility-scaled MVRV basket / Binance spot | 0.963 | 0.945 | 0.767 | pending raw returns | pending | -23.7% | 1.71 | 0.175 | research-window survivor; static-universe limitation | slow, low turnover; sealed holdout untouched |
 | 3 | AL0039 | amortized monthly crypto funding carry | 3.041 | pending | pending | pending | pending | -2.3% | n/a | 0.00 | inherited candidate, not accepted winner | depends on amortized-cost assumption; later evidence killed the family |
 | 4 | AL0042 | lagged MVRV seven-asset basket | 1.029 | 0.993 | 0.696 | pending | pending | -34.6% | 6.50 | 0.327 | KILL | beta cap failure |
