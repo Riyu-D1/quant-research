@@ -160,8 +160,8 @@ def run_crypto_pairs() -> str:
         raise
 
 
-def run_crypto_reversal() -> str:
-    cfg = yaml.safe_load((REPO / "configs" / "experiments" / "deeploop_crypto_reversal.yaml").read_text())
+def run_crypto_reversal(config_name: str = "deeploop_crypto_reversal.yaml", artifact_name: str = "crypto_reversal") -> str:
+    cfg = yaml.safe_load((REPO / "configs" / "experiments" / config_name).read_text())
     family = cfg["family"]
     data_start, data_end = cfg["data"]["start"], cfg["data"]["end"]
     led = ledger()
@@ -193,7 +193,7 @@ def run_crypto_reversal() -> str:
             "data_rows": {"prices": len(prices), "funding": len(funding), "aligned": len(frame)},
         }
         OUT_DIR.mkdir(parents=True, exist_ok=True)
-        oi.write_json(OUT_DIR / f"{tid}_crypto_reversal.json", jsonable(artifact))
+        oi.write_json(OUT_DIR / f"{tid}_{artifact_name}.json", jsonable(artifact))
         results = {
             "net_sharpe": base["net_sharpe"], "gross_sharpe": base["gross_sharpe"],
             "max_drawdown": base["mdd"], "turnover": base["turnover_ann"],
@@ -201,7 +201,7 @@ def run_crypto_reversal() -> str:
             "top_symbol_pnl_share": base["top_symbol_pnl_share"],
             "sharpe_ex_best_year": base["sharpe_ex_best_year"],
             "stress_net_sharpe": stress["net_sharpe"], "kill_reasons": kills,
-            "verdict": artifact["verdict"], "artifact": str(OUT_DIR / f"{tid}_crypto_reversal.json"),
+            "verdict": artifact["verdict"], "artifact": str(OUT_DIR / f"{tid}_{artifact_name}.json"),
         }
         led.complete(tid, results)
         log(f"{tid} {artifact['verdict']} net Sharpe {base['net_sharpe']:.3f}; kills={len(kills)}")
@@ -364,6 +364,7 @@ def main() -> None:
     sub.add_parser("run-oi-quadrant")
     sub.add_parser("run-onchain-mvrv-pit")
     sub.add_parser("run-crypto-reversal")
+    sub.add_parser("run-crypto-long-reversal")
     sub.add_parser("run-crypto-pairs")
     args = ap.parse_args()
     if args.cmd == "run-onchain-mvrv":
@@ -376,6 +377,8 @@ def main() -> None:
         run_onchain_mvrv_pit()
     elif args.cmd == "run-crypto-reversal":
         run_crypto_reversal()
+    elif args.cmd == "run-crypto-long-reversal":
+        run_crypto_reversal("deeploop_crypto_long_reversal.yaml", "crypto_long_reversal")
     elif args.cmd == "run-crypto-pairs":
         run_crypto_pairs()
 

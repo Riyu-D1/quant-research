@@ -1,0 +1,14 @@
+{
+  "trial_id": "AL0060",
+  "hypothesis": "The fixed 00 UTC funding-direction rule transfers to ETH without slot or threshold tuning.",
+  "data_rows": 2159,
+  "base": {"sharpe": -0.7525926921230184, "mdd": -0.997861180831052, "ex_best_year_sharpe": -1.1101341102959001, "best_year": 2022, "annual_sharpes": {"2020": -2.2657740370256625, "2021": -1.2382203153064966, "2022": 0.9161360524348171, "2023": -1.1263257231458297, "2024": -0.6308467407113422, "2025": 0.05102863368604936}},
+  "stress_2x": {"sharpe": -0.9312089860118304, "mdd": -0.9990590143970149, "ex_best_year_sharpe": -1.2442946763691414, "best_year": 2022, "annual_sharpes": {"2020": -2.305155661076565, "2021": -1.29083997764505, "2022": 0.5278702034993039, "2023": -1.4442220893134452, "2024": -0.7183028512696731, "2025": -0.2883263497988754}},
+  "gross": {"sharpe": -0.573968708068063, "mdd": -0.995149723706504, "ex_best_year_sharpe": -0.9758098394009037},
+  "turnover_ann": 105.66234367762853,
+  "beta_btc": 1.0,
+  "top_symbol_pnl_share": 1.0,
+  "kill_reasons": ["net_sharpe", "ex_best_year_sharpe", "stress_sharpe", "beta", "concentration"],
+  "verdict": "KILL",
+  "limitations": "Single ETH symbol; self-proxy beta and concentration fail by construction. Fixed rule was evaluated once with no slot or threshold tuning."
+}

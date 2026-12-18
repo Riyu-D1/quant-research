@@ -1,0 +1,60 @@
+{
+  "n_trials": 1969,
+  "source_candidates": [
+    "AL0042",
+    "AL0043",
+    "AL0045",
+    "AL0044"
+  ],
+  "pbo_method": "chronological two-half split; selected in-sample Sharpe is a PBO event when its out-of-sample Sharpe is below the cross-candidate median",
+  "pbo": 1.0,
+  "selected_in_sample": "AL0043",
+  "selected_oos_sharpe": -0.21225282077615745,
+  "oos_median_sharpe": -0.21225047174489675,
+  "candidates": {
+    "AL0042": {
+      "DSR": 2.0708629643776533e-75,
+      "SR_daily": 0.053879021045014526,
+      "SR_ann": 0.8553029434123431,
+      "SR_star": 6.991466404656003,
+      "n_trials": 1969,
+      "skew": 1.1788216762553398,
+      "kurtosis": 33.05726130137107,
+      "T": 2161,
+      "pbo": null
+    },
+    "AL0043": {
+      "DSR": 1.554233360131522e-73,
+      "SR_daily": 0.05042006347562747,
+      "SR_ann": 0.8003936942676075,
+      "SR_star": 6.991466404656003,
+      "n_trials": 1969,
+      "skew": 0.07031047850857955,
+      "kurtosis": 10.794238371081256,
+      "T": 2161,
+      "pbo": 1.0
+    },
+    "AL0045": {
+      "DSR": 2.6856226615099585e-156,
+      "SR_daily": -0.20423681033201657,
+      "SR_ann": -3.242158852221498,
+      "SR_star": 6.991466404656003,
+      "n_trials": 1969,
+      "skew": 0.7537261692098852,
+      "kurtosis": 126.68893054799959,
+      "T": 4200,
+      "pbo": null
+    },
+    "AL0044": {
+      "DSR": 1.5543061965832117e-73,
+      "SR_daily": 0.050420539297468134,
+      "SR_ann": 0.8004012477051602,
+      "SR_star": 6.991466404656003,
+      "n_trials": 1969,
+      "skew": 0.07035379881038153,
+      "kurtosis": 10.794143175966163,
+      "T": 2161,
+      "pbo": null
+    }
+  }
+}

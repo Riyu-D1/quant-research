@@ -10,6 +10,8 @@ import pandas as pd
 from quant_research.holdout_guard import assert_research_window
 
 AUTO_LOOP_BASE_TRIALS = 1915
+# IDs already preregistered on the open DVOL PR must not be reused here.
+RESERVED_TRIAL_IDS = {"AL0052", "AL0053"}
 
 
 FIELDS = [
@@ -75,13 +77,15 @@ class TrialLedger:
         assert_research_window(data_start, data_end, f"trial preregistration: {hypothesis}",
                                final_holdout=final_holdout, family=family, seal_path=seal_path)
         n = len(self.trial_ids()) + 1
+        while f"AL{n:04d}" in RESERVED_TRIAL_IDS or f"AL{n:04d}" in self.trial_ids():
+            n += 1
         tid = f"AL{n:04d}"
         self._append({
             "event": "preregistered", "trial_id": tid, "timestamp": pd.Timestamp.now().isoformat(),
             "hypothesis": hypothesis, "params_json": json.dumps(params, sort_keys=True),
             "data_start": str(pd.Timestamp(data_start).date()), "data_end": str(pd.Timestamp(data_end).date()),
             "final_holdout": str(bool(final_holdout)).lower(), "status": "registered_before_run",
-            "trial_count": self.prior_trials + n,
+            "trial_count": self.total_trials(),
         })
         return tid
 

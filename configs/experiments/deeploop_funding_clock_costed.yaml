@@ -1,0 +1,23 @@
+family: crypto_funding_clock
+name: fixed_00utc_funding_direction_costed
+hypothesis: >-
+  A fixed 00 UTC funding-direction position, using only the completed 00 UTC
+  event and held through the next daily open, survives realistic costs; no
+  slot or threshold tuning is permitted.
+data:
+  source: Binance Vision BTCUSDT daily klines and funding archives
+  start: '2020-01-01'
+  end: '2025-11-30'
+evaluation:
+  symbol: BTCUSDT
+  event_hour_utc: 0
+  signal: short_when_funding_positive_long_when_negative
+  holding: next_daily_open_to_following_daily_open
+  fee_bps_per_side: 5.0
+  slippage_bps_per_side: 2.0
+  stress_multiplier: 2.0
+kill_rules:
+  net_sharpe_minimum: 0.7
+  ex_best_year_sharpe_minimum: 0.5
+  stress_edge_must_survive: true
+  max_abs_beta_btc: 0.3

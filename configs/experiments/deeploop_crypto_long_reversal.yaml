@@ -1,0 +1,31 @@
+family: crypto_cross_section
+name: crypto_90d_weekly_reversal
+hypothesis: >-
+  A genuinely slower 90-day loser-minus-winner reversal horizon, motivated by the
+  long-horizon reversal literature, survives costs where the fixed 30-day AL0050 screen did not.
+data:
+  source: Binance Vision daily USD-M perpetual klines and funding archives
+  start: '2020-01-01'
+  end: '2025-11-30'
+  symbols: [BTCUSDT, ETHUSDT, BNBUSDT, XRPUSDT, SOLUSDT, ADAUSDT, DOGEUSDT, TRXUSDT, LTCUSDT, BCHUSDT, LINKUSDT, DOTUSDT, AVAXUSDT, ETCUSDT, XLMUSDT]
+evaluation:
+  start: '2020-04-01'
+  end: '2025-11-30'
+  lookback_days: 90
+  losers: 3
+  winners: 3
+  min_adv20_usd: 5000000.0
+  rebalance_weekday: 0
+  execution: next open after completed prior-day rank; weekly Monday rebalance
+  model: fixed causal rule; no fitting or tuning
+costs:
+  perp_fee_bps_per_side: 5.0
+  slippage_bps_per_side: 2.0
+  funding: daily realized Binance funding rate
+  stress_multiplier: 2.0
+kill_rules:
+  net_sharpe_minimum: 0.7
+  ex_best_year_sharpe_minimum: 0.5
+  stress_edge_must_survive: true
+  max_abs_beta_btc: 0.3
+  max_top_symbol_pnl_share: 0.5

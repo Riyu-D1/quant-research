@@ -1,0 +1,25 @@
+family: foundation_timeseries
+name: chronos_tiny_directional_btc_costed
+hypothesis: >-
+  The fixed CPU Chronos tiny one-day BTC direction rule remains useful after
+  next-day execution costs; this is a single untuned costed screen, not a tune.
+data:
+  source: Binance Vision BTCUSDT daily klines
+  start: '2020-01-01'
+  end: '2025-11-30'
+evaluation:
+  model: amazon/chronos-t5-tiny
+  device: cpu
+  context_length: 128
+  prediction_length: 1
+  num_samples: 8
+  signal: long_if_median_forecast_above_current_close_else_short
+  execution: next_daily_open_proxy
+  fee_bps_per_side: 5.0
+  slippage_bps_per_side: 2.0
+  stress_multiplier: 2.0
+kill_rules:
+  net_sharpe_minimum: 0.7
+  ex_best_year_sharpe_minimum: 0.5
+  stress_edge_must_survive: true
+  max_abs_beta_btc: 0.3

@@ -8,6 +8,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
+from quant_research import auto_loop
 from quant_research.auto_loop import TrialLedger, prior_trial_count
 from quant_research.holdout_guard import (
     FinalHoldoutViolation,
@@ -63,6 +64,13 @@ def test_trial_ledger_preregisters_before_results_and_never_rewrites(tmp_path):
         ledger.preregister("bad", {}, "2026-01-01", "2026-06-01", family="unit_family", seal_path=seal_path)
     ledger.record_seal("unit_family", "2026-01-01", "2026-12-31")
     assert ledger.total_trials() == 1916
+
+
+def test_preregister_skips_reserved_open_pr_ids(tmp_path, monkeypatch):
+    path = tmp_path / "trials.csv"
+    ledger = TrialLedger(path, prior_trials=1915)
+    monkeypatch.setattr(auto_loop, "RESERVED_TRIAL_IDS", {"AL0001", "AL0002"})
+    assert ledger.preregister("unit hypothesis", {"x": 1}, "2024-01-01", "2024-12-31") == "AL0003"
 
 
 def test_prior_trial_count_reads_existing_jsonl(tmp_path):
