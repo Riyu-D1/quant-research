@@ -13,6 +13,6 @@
     "AL0044": {"DSR": 1.464935029795275e-73, "n_trials": 1973, "SR_star": 6.992582027852129},
     "AL0057": {"DSR": null, "PBO": null, "n_trials": 1973, "not_computable": "Chronos sampling seed was absent from the original preregistration; a free CPU rerun produced a different daily series."},
     "AL0058": {"DSR": 1.0484234303620444e-20, "PBO": null, "n_trials": 1973, "not_computable": "PBO matrix did not select AL0058 in the available candidate set."},
-    "AL0060": {"DSR": null, "PBO": null, "n_trials": 1973, "not_computable": "Daily returns were recomputed session-locally for the fixed screen; the raw series is intentionally not committed."}
+    "AL0060": {"DSR": 1.277672724804555e-70, "PBO": null, "n_trials": 1973, "SR_ann": -0.625336581325953, "SR_star": 5.470667936844767, "not_computable": "PBO matrix was not rerun for the transfer screen; raw daily series remains intentionally uncommitted."}
   }
 }
