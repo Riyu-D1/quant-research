@@ -4,7 +4,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 
 ## Map totals
 
-**90 cells:** 29 tested, 30 untested, 11 impossible, 0 blocked, 20 not applicable. AL0059 completed the fixed CPU TCN screen; totals are updated whenever a cell changes status.
+**90 cells:** 26 tested, 33 untested, 11 impossible, 0 blocked, 20 not applicable. These totals are counted directly from the five market-status columns below; inherited trials count as tested only when the cell names a trial ID. AL0059 completed the fixed CPU TCN screen; totals are updated whenever a cell changes status.
 
 ## Status matrix
 
@@ -17,7 +17,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 | Mean reversion / reversal | Tested: AL0050, AL0054; killed | Untested | Tested inherited; killed | Untested | N/A | 90-day screen AL0054 was gross-positive but cost-negative; no horizon tuning justified |
 | Pairs / stat-arb / cointegration | Tested: AL0051; killed | N/A | Untested | Untested | N/A | Major-pair alternatives are untested; no tuning of BTC/ETH |
 | Volatility risk premium | Tested: AL0052/AL0053 in PR #32; corrected result killed | Untested | Untested | Untested | N/A | DVOL lane screened negative; option-chain execution not reconstructed |
-| Seasonality / calendar / event | Tested: AL0056 descriptive; AL0058 BTC and AL0060 ETH fixed 00 UTC costed screens | Untested | Untested | Untested | Untested | AL0058 and AL0060 both killed after costs; ETH net Sharpe -0.753, 2x -0.931, ex-best-year -1.110; beta/concentration fail |
+| Seasonality / calendar / event | Tested: AL0056 descriptive; AL0058 fixed 00 UTC BTC costed screen | Untested | Untested | Untested | Untested | AL0058 killed after costs; AL0060 was corrected as a duplicate and is not a new map cell |
 
 | Valuation / on-chain | Tested: AL0042, AL0044, AL0047, AL0049; AL0049 survives research window | Tested through same trials | N/A | N/A | N/A | AL0049 sealed holdout remains untouched |
 | Linear / regularised ML | Tested inherited phases; generally killed | Untested | Tested inherited; killed | Untested | N/A | New cell requires a clearly different market or label |
