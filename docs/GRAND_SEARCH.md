@@ -12,7 +12,7 @@ The inherited auto-loop leader AL0039 has a higher reported walk-forward Sharpe 
 
 ## Head-to-head table
 
-| rank | trial | workflow / market | net Sharpe | 2x-cost Sharpe | ex-best-year | DSR @1972 | PBO | max drawdown | turnover | beta | status | complexity / capacity note |
+| rank | trial | workflow / market | net Sharpe | 2x-cost Sharpe | ex-best-year | DSR @1973 | PBO | max drawdown | turnover | beta | status | complexity / capacity note |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
 | 1 | AL0049 | PIT top-20 CoinMetrics MVRV / Binance spot | 0.746 | 0.719 | 0.500 | not computable: raw daily series absent | not computable: no reconstructable matrix | -22.6% | 2.66 | 0.199 | research-window survivor, borderline | base ex-best-year 0.5001; 2x-cost ex-best-year 0.473; no retuning |
 | 2 | AL0044 | weekly volatility-scaled MVRV basket / Binance spot | 0.963 | 0.945 | 0.767 | 1.49e-73 | PBO unavailable: not selected in two-half test | -23.7% | 1.71 | 0.175 | research-window survivor; static-universe limitation | slow, low turnover; sealed holdout untouched |
@@ -26,6 +26,7 @@ The inherited auto-loop leader AL0039 has a higher reported walk-forward Sharpe 
 | 10 | AL0057 | CPU Chronos tiny one-day BTC costed direction | -1.034 | -1.364 | -1.203 | not computable: stochastic seed absent from prereg | not computable: rerun changed series | -99.5% | 231.66 | 1.000* | KILL | gross -0.702; beta self-proxy; drawdown and costs fail |
 | 11 | AL0058 | fixed 00 UTC BTC funding direction | -0.351 | -0.457 | -0.736 | 1.05e-20 | PBO unavailable: not selected in two-half test | -97.4% | 78.17 | 1.000 | KILL | corrected position application; beta and concentration fail |
 | 12 | AL0059 | fixed CPU TCN BTC direction | 0.098 | 0.096 | n/a | not computable: one-year test | not computable: no matrix | -40.6% | 0.76 | 1.000 | KILL | 2025-only ex-best-year unavailable; beta/concentration fail |
+| 13 | AL0060 | fixed CPU 00 UTC ETH funding direction | -0.753 | -0.931 | -1.110 | not computable: raw daily series session-local | not computable: no matrix | -99.8% | 105.66 | 1.000 | KILL | fixed ETH transfer screen; beta/concentration fail |
 | 9 | AL0045 | 4h price/OI quadrant cross-section | -9.558 | -16.30 | n/a | 2.53e-156 | PBO unavailable: not selected in two-half test | -82.7% | 740.3 | near 0 | KILL | gross edge negative; execution uneconomic |
 | 12 | AL0032 | hedged weekly funding carry | 2.005 | not computable: no raw series | not computable | not computable | -0.4% | n/a | 0.00 | KILL | best-year dependence / cost stress |
 | 10 | AL0003 | ETF vote trend / inverse-vol target | 0.515 | not computable: legacy artifact | not computable | not computable: no raw series | not computable: no matrix | -15.1% | n/a | 0.13 | KILL | inherited broad-market screen |
@@ -34,13 +35,13 @@ The inherited auto-loop leader AL0039 has a higher reported walk-forward Sharpe 
 ## Decision rules
 
 - Net Sharpe below 0.7, ex-best-year Sharpe below 0.5, failed 2x costs, absolute market beta above 0.3, or positive P&L concentration above 50% kills a candidate.
-- DSR and PBO are computed where committed or reconstructable daily series exist. Rows marked `not computable` identify an explicit data or preregistration reproducibility failure; no statistic is fabricated. Computed values use `n_trials=1971`; PBO uses the documented chronological two-half matrix.
+- DSR and PBO are computed where committed or reconstructable daily series exist. Rows marked `not computable` identify an explicit data or preregistration reproducibility failure; no statistic is fabricated. Computed values use the current unique-ID count (`n_trials=1973`); PBO uses the documented chronological two-half matrix.
 - Combinations are tested only after their component candidates survive alone. No LLM, memory, self-healing, or meta layer is allowed to rescue a killed bare strategy.
 - At most three finalists per family may read their sealed holdout, and only when the queue is exhausted or the session is actually ending.
 
 ## Current trial accounting
 
-The merged master ledger contains the deep-loop registrations through AL0051 plus inherited trials. PR #32 contains pending AL0052/AL0053 DVOL screens; do not duplicate them here. AL0054 is the distinct 90-day reversal screen from this branch. The true current count is **1972**, defined as `AUTO_LOOP_BASE_TRIALS` 1915 plus 57 unique nonempty trial IDs in `trials.csv`; correction metadata is appended rather than rewriting old rows. The workflow map currently has 90 cells: 28 tested, 34 untested, 8 impossible, 0 blocked, and 20 not applicable. A free-data probe found no historical quarterly BTCUSD contract objects for the expected Binance lifecycle symbols, so no basis trial was registered. New grand-search trials will append to the ledger after their family seal and config are committed.
+The merged master ledger contains the deep-loop registrations through AL0051 plus inherited trials. PR #32 contains pending AL0052/AL0053 DVOL screens; do not duplicate them here. AL0054 is the distinct 90-day reversal screen from this branch. The true current count is **1973**, defined as `AUTO_LOOP_BASE_TRIALS` 1915 plus 58 unique nonempty trial IDs in `trials.csv`; correction metadata is appended rather than rewriting old rows. The workflow map currently has 90 cells: 29 tested, 30 untested, 11 impossible, 0 blocked, and 20 not applicable. A free-data probe found no historical quarterly BTCUSD contract objects for the expected Binance lifecycle symbols, so no basis trial was registered. New grand-search trials will append to the ledger after their family seal and config are committed.
 
 ## Next research block
 

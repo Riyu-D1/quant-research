@@ -1,0 +1,18 @@
+{
+  "n_trials": 1973,
+  "source_candidates": ["AL0042", "AL0043", "AL0045", "AL0044"],
+  "pbo_method": "chronological two-half split; selected in-sample Sharpe is a PBO event when its out-of-sample Sharpe is below the cross-candidate median",
+  "pbo": 1.0,
+  "selected_in_sample": "AL0043",
+  "selected_oos_sharpe": -0.21225282077615745,
+  "oos_median_sharpe": -0.21225047174489675,
+  "candidates": {
+    "AL0042": {"DSR": 1.947684925645379e-75, "n_trials": 1973, "SR_star": 6.992582027852129},
+    "AL0043": {"DSR": 1.4648519324717337e-73, "n_trials": 1973, "pbo": 1.0, "SR_star": 6.992582027852129},
+    "AL0045": {"DSR": 2.4858477706248366e-156, "n_trials": 1973, "SR_star": 6.992582027852129},
+    "AL0044": {"DSR": 1.464935029795275e-73, "n_trials": 1973, "SR_star": 6.992582027852129},
+    "AL0057": {"DSR": null, "PBO": null, "n_trials": 1973, "not_computable": "Chronos sampling seed was absent from the original preregistration; a free CPU rerun produced a different daily series."},
+    "AL0058": {"DSR": 1.0484234303620444e-20, "PBO": null, "n_trials": 1973, "not_computable": "PBO matrix did not select AL0058 in the available candidate set."},
+    "AL0060": {"DSR": null, "PBO": null, "n_trials": 1973, "not_computable": "Daily returns were recomputed session-locally for the fixed screen; the raw series is intentionally not committed."}
+  }
+}
