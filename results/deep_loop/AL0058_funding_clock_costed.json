@@ -1,0 +1,13 @@
+{
+  "trial_id": "AL0058",
+  "hypothesis": "A fixed 00 UTC funding-direction position, using only the completed 00 UTC event and held through the next daily open, survives realistic costs; no slot or threshold tuning is permitted.",
+  "data_rows": 2160,
+  "base": {"sharpe": -0.35146955906717153, "mdd": -0.9744163006767047, "ex_best_year_sharpe": -0.7363092220617898, "best_year": 2022, "annual_sharpes": {"2020": -0.6150679937390553, "2021": -0.5501002010210629, "2022": 1.487257294814022, "2023": -1.5429736580836275, "2024": -0.6500903704676619, "2025": -0.7618546307654286}},
+  "stress_2x": {"sharpe": -0.45660307620397056, "mdd": -0.9835890313304899, "ex_best_year_sharpe": -0.8279580556175682, "best_year": 2022, "annual_sharpes": {"2020": -0.690743170533625, "2021": -0.5968824314011967, "2022": 1.3165913734099597, "2023": -1.6731033974885068, "2024": -0.7244261934229583, "2025": -0.984003850505934}},
+  "gross": {"sharpe": -0.30954255631610067, "mdd": -0.9691585721035234, "ex_best_year_sharpe": -0.714553228205036, "best_year": 2022, "annual_sharpes": {"2020": -0.6159765552153423, "2021": -0.6076297335065675, "2022": 1.626549830118859, "2023": -1.462571370393259, "2024": -0.6383434101711124, "2025": -0.574863000921431}},
+  "turnover_ann": 78.16666666666666,
+  "beta_btc": 1.0,
+  "top_symbol_pnl_share": 1.0,
+  "verdict": "KILL",
+  "limitations": "Corrected artifact applies the fixed direction to market returns; prior result rows are retained in the append-only ledger. Single BTC symbol necessarily fails beta and concentration gates; no rescue tuning."
+}

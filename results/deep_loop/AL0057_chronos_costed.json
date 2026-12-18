@@ -1,0 +1,79 @@
+{
+  "trial_id": "AL0057",
+  "hypothesis": "The fixed CPU Chronos tiny one-day BTC direction rule remains useful after next-day execution costs; this is a single untuned costed screen, not a tune.",
+  "params": {
+    "family": "foundation_timeseries",
+    "name": "chronos_tiny_directional_btc_costed",
+    "hypothesis": "The fixed CPU Chronos tiny one-day BTC direction rule remains useful after next-day execution costs; this is a single untuned costed screen, not a tune.",
+    "data": {
+      "source": "Binance Vision BTCUSDT daily klines",
+      "start": "2020-01-01",
+      "end": "2025-11-30"
+    },
+    "evaluation": {
+      "model": "amazon/chronos-t5-tiny",
+      "device": "cpu",
+      "context_length": 128,
+      "prediction_length": 1,
+      "num_samples": 8,
+      "signal": "long_if_median_forecast_above_current_close_else_short",
+      "execution": "next_daily_open_proxy",
+      "fee_bps_per_side": 5.0,
+      "slippage_bps_per_side": 2.0,
+      "stress_multiplier": 2.0
+    },
+    "kill_rules": {
+      "net_sharpe_minimum": 0.7,
+      "ex_best_year_sharpe_minimum": 0.5,
+      "stress_edge_must_survive": true,
+      "max_abs_beta_btc": 0.3
+    }
+  },
+  "data_rows": 2032,
+  "base": {
+    "sharpe": -1.0336925200193126,
+    "mdd": -0.994935407679495,
+    "ex_best_year_sharpe": -1.20267718537941,
+    "best_year": 2020,
+    "annual_sharpes": {
+      "2020": 0.28649949462221025,
+      "2021": -0.27204642069645485,
+      "2022": -2.281861331034095,
+      "2023": -1.7682147061026876,
+      "2024": -1.3179717132608202,
+      "2025": -0.8416275538195297
+    }
+  },
+  "stress_2x": {
+    "sharpe": -1.3643060299852385,
+    "mdd": -0.9985086054722166,
+    "ex_best_year_sharpe": -1.528444560687028,
+    "best_year": 2020,
+    "annual_sharpes": {
+      "2020": -0.08080001521566164,
+      "2021": -0.49978355096242855,
+      "2022": -2.5718648800795036,
+      "2023": -2.17948384981389,
+      "2024": -1.700988077823449,
+      "2025": -1.3194427469852017
+    }
+  },
+  "gross": {
+    "sharpe": -0.7020146820346084,
+    "mdd": -0.9861103332109359,
+    "ex_best_year_sharpe": -0.8756533989913254,
+    "best_year": 2020,
+    "annual_sharpes": {
+      "2020": 0.653268147277129,
+      "2021": -0.04437835621055793,
+      "2022": -1.9899979444814746,
+      "2023": -1.353762749802485,
+      "2024": -0.9334274789829325,
+      "2025": -0.35906628348968245
+    }
+  },
+  "turnover_ann": 231.66141732283467,
+  "beta_btc_self_proxy": 1.0000000000000004,
+  "verdict": "KILL",
+  "limitations": "BTC-only directional screen; beta is self-referential proxy, so no independent BTC beta claim."
+}

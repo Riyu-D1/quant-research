@@ -4,7 +4,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 
 ## Map totals
 
-**90 cells:** 25 tested, 37 untested, 8 impossible, 0 blocked, 20 not applicable. AL0056 completed the fixed interval-aware funding-clock descriptive screen; totals are updated whenever a cell changes status.
+**90 cells:** 27 tested, 35 untested, 8 impossible, 0 blocked, 20 not applicable. AL0057 and AL0058 converted the foundation and funding-clock lanes into costed screens; totals are updated whenever a cell changes status.
 
 ## Status matrix
 
@@ -17,12 +17,14 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 | Mean reversion / reversal | Tested: AL0050, AL0054; killed | Untested | Tested inherited; killed | Untested | N/A | 90-day screen AL0054 was gross-positive but cost-negative; no horizon tuning justified |
 | Pairs / stat-arb / cointegration | Tested: AL0051; killed | N/A | Untested | Untested | N/A | Major-pair alternatives are untested; no tuning of BTC/ETH |
 | Volatility risk premium | Tested: AL0052/AL0053 in PR #32; corrected result killed | Untested | Untested | Untested | N/A | DVOL lane screened negative; option-chain execution not reconstructed |
-| Seasonality / calendar / event | Tested: AL0056 fixed funding-clock descriptive screen | Untested | Untested | Untested | Untested | 94,070 cached events across 15 symbols and valid 2h/4h/8h intervals; descriptive only, no costed strategy claim |
+| Seasonality / calendar / event | Tested: AL0056 descriptive; AL0058 corrected costed fixed 00 UTC BTC screen | Untested | Untested | Untested | Untested | AL0058 corrected net Sharpe -0.351, 2x -0.457, ex-best-year -0.736; beta and concentration fail; no retuning |
+
 | Valuation / on-chain | Tested: AL0042, AL0044, AL0047, AL0049; AL0049 survives research window | Tested through same trials | N/A | N/A | N/A | AL0049 sealed holdout remains untouched |
 | Linear / regularised ML | Tested inherited phases; generally killed | Untested | Tested inherited; killed | Untested | N/A | New cell requires a clearly different market or label |
 | GBDT / LightGBM | Tested: AL0010, AL0026, AL0028-0030; killed | Untested | Tested inherited; killed | Untested | N/A | Do not rerun without a written new reason |
 | TCN / transformer sequence model | Untested | Untested | Untested | Untested | N/A | Skipped in this free GPU-less session; record as unavailable, not as a result |
-| Foundation time-series model | Tested: AL0055 CPU Chronos feasibility benchmark | Untested | Untested | Untested | N/A | 20 fixed one-day forecasts ran on CPU; 65% directional accuracy is feasibility evidence only, not a costed trading result |
+| Foundation time-series model | Tested: AL0055 feasibility; AL0057 costed Chronos screen | Untested | Untested | Untested | N/A | AL0057 killed after costs and drawdown; no model tuning or holdout |
+
 | RL / online adaptive | Impossible for honest current candle data | Impossible | Untested | Untested | Impossible | Queue only if free queue/book and point-in-time labels exist |
 | LLM feature / filter / generator | Tested inherited repo phases; negative or decayed | Untested | Tested inherited; killed | Untested | Untested | Local/free-model ablations only after a bare candidate survives |
 | Memory / self-healing / regime layers | Untested as counted ablations on deep-loop survivors | Untested | Tested as prior product layers, not this ledger | N/A | N/A | Only combine with a bare research-window survivor |
