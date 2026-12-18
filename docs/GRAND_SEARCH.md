@@ -44,7 +44,7 @@ The merged master ledger contains the deep-loop registrations through AL0051 plu
 
 ## Next research block
 
-1. Fixed-expiry crypto basis is impossible for the tested window; do not fabricate a missing contract history.
-2. AL0057 and AL0058 are costed kills; no survivor currently justifies a layer combination.
-3. The next remaining cells are the GPU/TCN feasibility decision, distinct market/workflow cells, then only survivor-qualified ablations.
+1. Fixed-expiry crypto basis, Polymarket execution, and market making are impossible for the documented free-data windows; do not fabricate missing histories.
+2. AL0057, AL0058, and the invalid duplicate AL0060 do not create survivors; no layer combination is currently justified.
+3. Continue with the remaining matrix cells in queue order, beginning with genuinely distinct free-data markets/workflows; keep inherited duplicates and unavailable execution cells explicitly untested or impossible.
 4. Refresh this ranking after each cell and checkpoint every ten new trials.
