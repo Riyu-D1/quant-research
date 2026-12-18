@@ -4,7 +4,7 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 
 ## Map totals
 
-**90 cells:** 28 tested, 34 untested, 8 impossible, 0 blocked, 20 not applicable. AL0059 completed the fixed CPU TCN screen; totals are updated whenever a cell changes status.
+**90 cells:** 28 tested, 31 untested, 11 impossible, 0 blocked, 20 not applicable. AL0059 completed the fixed CPU TCN screen; totals are updated whenever a cell changes status.
 
 ## Status matrix
 
@@ -26,10 +26,10 @@ Updated: 2026-12-17. This is a research inventory, not a claim that every cell i
 | Foundation time-series model | Tested: AL0055 feasibility; AL0057 costed Chronos screen | Untested | Untested | Untested | N/A | AL0057 killed after costs and drawdown; no model tuning or holdout |
 
 | RL / online adaptive | Impossible for honest current candle data | Impossible | Untested | Untested | Impossible | Queue only if free queue/book and point-in-time labels exist |
-| LLM feature / filter / generator | Tested inherited repo phases; negative or decayed | Untested | Tested inherited; killed | Untested | Untested | Local/free-model ablations only after a bare candidate survives |
+| LLM feature / filter / generator | Tested inherited repo phases; negative or decayed | Untested | Tested inherited; killed | Untested | Impossible | Local/free-model ablations only after a bare candidate survives; Polymarket execution history unavailable |
 | Memory / self-healing / regime layers | Untested as counted ablations on deep-loop survivors | Untested | Tested as prior product layers, not this ledger | N/A | N/A | Only combine with a bare research-window survivor |
 | Meta allocation / ensembles | Tested inherited phases; no qualifying independent deep-loop pair yet | N/A | Tested inherited; killed | N/A | N/A | Block until at least two independent candidates survive |
-| Maker / market making | Impossible: inadequate free queue/position history | Impossible | Untested | Untested | Impossible | Do not use candle pseudo-market-making |
+| Maker / market making | Impossible: inadequate free queue/position history | Impossible | Impossible: no free historical queue/position history | Impossible: no free historical queue/position history | Impossible | Do not use candle pseudo-market-making |
 
 ## Ranking of remaining cells
 
