@@ -1,0 +1,27 @@
+family: crypto_tcn_sequence
+name: tiny_tcn_cpu_btc_direction
+hypothesis: >-
+  A fixed tiny causal TCN trained only on the pre-2025 BTC daily window can
+  produce a cost-surviving next-day direction signal; one CPU feasibility
+  screen, no hyperparameter tuning.
+data:
+  source: Binance Vision BTCUSDT daily klines
+  start: '2020-01-01'
+  end: '2025-11-30'
+evaluation:
+  train_end: '2024-12-31'
+  context_length: 32
+  channels: 8
+  kernel_size: 3
+  dilations: [1, 2, 4]
+  epochs: 5
+  learning_rate: 0.001
+  batch_size: 64
+  fee_bps_per_side: 5.0
+  slippage_bps_per_side: 2.0
+  stress_multiplier: 2.0
+kill_rules:
+  net_sharpe_minimum: 0.7
+  ex_best_year_sharpe_minimum: 0.5
+  stress_edge_must_survive: true
+  max_abs_beta_btc: 0.3
