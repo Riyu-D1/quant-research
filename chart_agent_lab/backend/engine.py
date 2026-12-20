@@ -139,7 +139,7 @@ class PaperBroker:
             mdd = min(mdd, value / peak - 1)
         wins = [t.pnl for t in self.trades if t.pnl is not None and t.pnl > 0]
         losses = [-t.pnl for t in self.trades if t.pnl is not None and t.pnl < 0]
-        return {"net_return": values[-1] / self.initial_cash - 1, "net_sharpe": sharpe, "max_drawdown": mdd, "win_rate": len(wins) / len(self.trades) if self.trades else 0.0, "profit_factor": sum(wins) / sum(losses) if losses else float("inf"), "trade_count": len(self.trades), "fee_drag": sum(t.fee for t in self.trades)}
+        return {"net_return": values[-1] / self.initial_cash - 1, "net_sharpe": sharpe, "max_drawdown": mdd, "win_rate": len(wins) / len(self.trades) if self.trades else 0.0, "profit_factor": sum(wins) / sum(losses) if losses else (0.0 if not wins else None), "trade_count": len(self.trades), "fee_drag": sum(t.fee for t in self.trades)}
 
 
 class AgentTools:
