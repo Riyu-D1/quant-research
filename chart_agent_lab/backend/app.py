@@ -330,7 +330,7 @@ async def live_socket(
                             "snapshot": snapshot,
                         })
                     latest_bar = raw_bars[-1]
-                    if latest_bar.open_time >= last_closed_time:
+                    if latest_bar.open_time > last_closed_time:
                         await websocket.send_json({
                             "event": "candle_tick",
                             "source": poll_source,
