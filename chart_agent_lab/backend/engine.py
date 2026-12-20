@@ -50,6 +50,7 @@ class Trade:
     pnl_pct: float | None = None
     r_multiple: float | None = None
     opened_index: int = 0
+    signal_index: int | None = None
     closed_index: int | None = None
     opened_time: int = 0
     closed_time: int | None = None
@@ -96,6 +97,7 @@ class PaperBroker:
         regime_label: str = "unknown",
         regime_vector: dict[str, float] | None = None,
         drawings_summary: str = "",
+        signal_index: int | None = None,
     ) -> None:
         if self.position is None and side in {"long", "short"} and size_pct > 0:
             self.pending = {
@@ -108,6 +110,7 @@ class PaperBroker:
                 "regime_label": regime_label,
                 "regime_vector": dict(regime_vector or {}),
                 "drawings_summary": drawings_summary,
+                "signal_index": signal_index,
             }
 
     def queue_close(self, reason: str) -> None:
@@ -162,6 +165,7 @@ class PaperBroker:
                     reason=order["reason"],
                     fee=fee,
                     opened_index=index,
+                    signal_index=order.get("signal_index"),
                     opened_time=candle.open_time,
                     patterns=order.get("patterns", []),
                     regime_label=order.get("regime_label", "unknown"),
@@ -396,7 +400,9 @@ class AgentTools:
         drawings_summary: str = "",
     ) -> None:
         self._log_tool("open_paper_trade", {"side": side, "size_pct": round(size_pct, 3), "stop_loss": stop_loss, "take_profit": take_profit, "reason": reason})
-        self.broker.queue_trade(side, size_pct, stop_loss, take_profit, reason, patterns, regime_label, regime_vector, drawings_summary)
+        self.broker.queue_trade(
+            side, size_pct, stop_loss, take_profit, reason, patterns, regime_label, regime_vector, drawings_summary, signal_index=self.index
+        )
         self.audit.add(self.agent, "trade_intent", {"side": side, "size_pct": size_pct, "reason": reason, "patterns": patterns or []})
 
     def close_paper_trade(self, reason: str) -> None:
@@ -756,6 +762,23 @@ def _decide_persona_bar(
     return proposal, action, msg
 
 
+def _build_dataset_event(agent: str, closed: Trade) -> dict[str, Any]:
+    obs_index = closed.signal_index if closed.signal_index is not None else closed.opened_index
+    return {
+        "observation": {
+            "agent": agent,
+            "bar_index": obs_index,
+            "fill_index": closed.opened_index,
+            "patterns": closed.patterns,
+            "regime": closed.regime_label,
+        },
+        "action": {"side": closed.side, "size_pct": closed.size_pct, "reason": closed.reason.split(";")[0]},
+        "outcome": round(float(closed.pnl_pct or 0.0), 6),
+        "chosen": json.dumps({"side": closed.side, "reason": closed.reason.split(";")[0]}) if (closed.pnl_pct or 0) > 0 else json.dumps({"action": "hold", "reason": "avoid losing setup"}),
+        "rejected": json.dumps({"action": "hold", "reason": "missed profitable setup"}) if (closed.pnl_pct or 0) > 0 else json.dumps({"side": closed.side, "reason": closed.reason.split(";")[0]}),
+    }
+
+
 def run_replay(
     candles: list[Candle],
     agent_names: list[str] | None = None,
@@ -803,13 +826,7 @@ def run_replay(
             if closed is not None:
                 refl = _record_post_trade(name, closed, index, learner, memory)
                 reflections_feed.append(refl)
-                dataset_events.append({
-                    "observation": {"agent": name, "bar_index": closed.opened_index, "patterns": closed.patterns, "regime": closed.regime_label},
-                    "action": {"side": closed.side, "size_pct": closed.size_pct, "reason": closed.reason.split(";")[0]},
-                    "outcome": round(float(closed.pnl_pct or 0.0), 6),
-                    "chosen": json.dumps({"side": closed.side, "reason": closed.reason.split(";")[0]}) if (closed.pnl_pct or 0) > 0 else json.dumps({"action": "hold", "reason": "avoid losing setup"}),
-                    "rejected": json.dumps({"action": "hold", "reason": "missed profitable setup"}) if (closed.pnl_pct or 0) > 0 else json.dumps({"side": closed.side, "reason": closed.reason.split(";")[0]}),
-                })
+                dataset_events.append(_build_dataset_event(name, closed))
 
         if enable_committee:
             c_closed = committee_broker.process_bar(candle, index)
@@ -932,6 +949,7 @@ def run_replay(
             stress_brokers[name].finalize(last_candle.close, last_idx, last_candle.open_time)
         if closed is not None:
             reflections_feed.append(_record_post_trade(name, closed, last_idx, learner, memory))
+            dataset_events.append(_build_dataset_event(name, closed))
         final_guard = guard.status(brokers[name].trade_returns, agent=name, bar_index=last_idx)
         result_agents[name] = {
             "metrics": brokers[name].metrics(),
