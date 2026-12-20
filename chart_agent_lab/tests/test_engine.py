@@ -1,3 +1,6 @@
+import json
+
+from chart_agent_lab.backend.app import closed_candles
 from chart_agent_lab.backend.engine import (
     AgentTools,
     AuditLog,
@@ -39,3 +42,9 @@ def test_end_to_end_mock_replay_has_agents_and_baseline_data():
     result = run_replay(synthetic_candles(80))
     assert set(result["agents"]) == {"structure_smc", "orderflow_momentum", "mean_reversion_vol", "committee", "buy_and_hold"}
     assert all("metrics" in agent and "stress_2x" in agent for agent in result["agents"].values())
+    json.dumps(result, allow_nan=False)
+
+
+def test_unfinished_candles_are_not_published_as_closed():
+    candles = [Candle(0, 100, 101, 99, 100, 1), Candle(300_000, 100, 101, 99, 100, 1)]
+    assert len(closed_candles(candles, "5m", now_ms=300_000)) == 1
