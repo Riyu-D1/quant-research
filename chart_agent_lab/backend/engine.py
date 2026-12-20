@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .learner import PatternRegimeLearner
-from .llm import LLMSettings
+from .llm import LLMConfigurationError, LLMSettings
 from .memory import Episode, SelfHealingGuard, TradeMemory, build_deterministic_lesson
 from .patterns import analyze_bar, detect_htf_context, detect_market_structure, regime_bucket
 
@@ -759,6 +759,9 @@ def run_replay(
 ) -> dict[str, Any]:
     if mode == "llm":
         LLMSettings().validate()
+        raise LLMConfigurationError(
+            "Batch replay does not run live LLM tool loops synchronously; use OpenAICompatibleClient.run_tool_loop or the headless external agent API (/api/agents/*) for LLM-driven trading."
+        )
 
     agent_names = agent_names or ["structure_smc", "orderflow_momentum", "mean_reversion_vol"]
     memory = TradeMemory(db_path if str(db_path) != ":memory:" else ":memory:")
