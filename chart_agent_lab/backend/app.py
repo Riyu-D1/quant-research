@@ -316,13 +316,6 @@ async def live_socket(
                         raw_bars = []
                         poll_source = "offline_fallback"
                 if raw_bars:
-                    latest_bar = raw_bars[-1]
-                    await websocket.send_json({
-                        "event": "candle_tick",
-                        "source": poll_source,
-                        "is_closed": False,
-                        "candle": latest_bar.__dict__,
-                    })
                     closed_bars = closed_candles(raw_bars, interval)
                     if closed_bars and closed_bars[-1].open_time > last_closed_time:
                         new_closed = closed_bars[-1]
@@ -335,6 +328,14 @@ async def live_socket(
                             "is_closed": True,
                             "candle": new_closed.__dict__,
                             "snapshot": snapshot,
+                        })
+                    latest_bar = raw_bars[-1]
+                    if latest_bar.open_time >= last_closed_time:
+                        await websocket.send_json({
+                            "event": "candle_tick",
+                            "source": poll_source,
+                            "is_closed": False,
+                            "candle": latest_bar.__dict__,
                         })
                 await asyncio.sleep(5)
     except WebSocketDisconnect:

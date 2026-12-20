@@ -122,25 +122,16 @@ function App() {
       } else if (msg.event === 'candle_tick' && msg.candle) {
         setLiveStatus(`tick (${msg.source})`)
         setLiveCandles(prev => {
-          if (!prev.length) return [msg.candle]
-          const next = [...prev]
-          if (next[next.length - 1].open_time === msg.candle.open_time) {
-            next[next.length - 1] = msg.candle
-          } else {
-            next.push(msg.candle)
-          }
+          const idx = prev.findIndex(c => c.open_time === msg.candle.open_time)
+          const next = idx >= 0 ? prev.map((c, i) => (i === idx ? msg.candle : c)) : [...prev, msg.candle].sort((a, b) => a.open_time - b.open_time)
           setCursor(next.length - 1)
           return next
         })
       } else if (msg.event === 'closed_candle' && msg.candle) {
         setLiveStatus(`closed (${msg.source})`)
         setLiveCandles(prev => {
-          const next = [...prev]
-          if (next.length && next[next.length - 1].open_time === msg.candle.open_time) {
-            next[next.length - 1] = msg.candle
-          } else {
-            next.push(msg.candle)
-          }
+          const idx = prev.findIndex(c => c.open_time === msg.candle.open_time)
+          const next = idx >= 0 ? prev.map((c, i) => (i === idx ? msg.candle : c)) : [...prev, msg.candle].sort((a, b) => a.open_time - b.open_time)
           setCursor(next.length - 1)
           if (msg.snapshot) {
             setReplay(r => ({
