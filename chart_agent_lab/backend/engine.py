@@ -117,26 +117,32 @@ class PaperBroker:
     def _fill_price(self, price: float, side: str) -> float:
         return price * (1 + self.slippage_rate if side == "long" else 1 - self.slippage_rate)
 
+    def _check_stops(self, candle: Candle, index: int) -> Trade | None:
+        if self.position is None:
+            return None
+        p = self.position
+        stop_hit = p.stop_loss is not None and (
+            (p.side == "long" and candle.low <= p.stop_loss)
+            or (p.side == "short" and candle.high >= p.stop_loss)
+        )
+        take_hit = p.take_profit is not None and (
+            (p.side == "long" and candle.high >= p.take_profit)
+            or (p.side == "short" and candle.low <= p.take_profit)
+        )
+        if stop_hit or take_hit:
+            # Conservative tie-breaking: stop-loss fills first if both touch in same bar
+            return self._close(
+                p.stop_loss if stop_hit else p.take_profit,  # type: ignore[arg-type]
+                index,
+                "stop_loss" if stop_hit else "take_profit",
+                candle.open_time,
+            )
+        return None
+
     def process_bar(self, candle: Candle, index: int) -> Trade | None:
         closed_trade: Trade | None = None
         if self.position is not None:
-            p = self.position
-            stop_hit = p.stop_loss is not None and (
-                (p.side == "long" and candle.low <= p.stop_loss)
-                or (p.side == "short" and candle.high >= p.stop_loss)
-            )
-            take_hit = p.take_profit is not None and (
-                (p.side == "long" and candle.high >= p.take_profit)
-                or (p.side == "short" and candle.low <= p.take_profit)
-            )
-            if stop_hit or take_hit:
-                # Conservative tie-breaking: stop-loss fills first if both touch in same bar
-                closed_trade = self._close(
-                    p.stop_loss if stop_hit else p.take_profit,  # type: ignore[arg-type]
-                    index,
-                    "stop_loss" if stop_hit else "take_profit",
-                    candle.open_time,
-                )
+            closed_trade = self._check_stops(candle, index)
         if self.pending is not None:
             order = self.pending
             self.pending = None
@@ -162,6 +168,9 @@ class PaperBroker:
                     regime_vector=order.get("regime_vector", {}),
                     drawings_summary=order.get("drawings_summary", ""),
                 )
+                entry_bar_exit = self._check_stops(candle, index)
+                if entry_bar_exit is not None:
+                    closed_trade = entry_bar_exit
         self.equity.append(self.mark_to_market(candle.close))
         return closed_trade
 
