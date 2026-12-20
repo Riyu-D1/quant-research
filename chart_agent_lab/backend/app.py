@@ -20,7 +20,15 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 app.include_router(agent_router)
 memory = TradeMemory()
 guard = SelfHealingGuard()
-EXPORT_DIR = Path(os.getenv("LAB_EXPORT_DIR", "/tmp/chart_agent_lab_exports"))
+EXPORT_DIR = Path(os.getenv("LAB_EXPORT_DIR", f"/tmp/chart_agent_lab_exports-{os.getuid()}"))
+
+
+def secure_export_dir() -> Path:
+    EXPORT_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
+    stat = EXPORT_DIR.lstat()
+    if not EXPORT_DIR.is_dir() or stat.st_uid != os.getuid() or stat.st_mode & 0o077:
+        raise HTTPException(status_code=500, detail="export directory is not private")
+    return EXPORT_DIR
 
 
 def require_sensitive_auth(authorization: str | None) -> None:
@@ -67,17 +75,19 @@ def health() -> dict[str, str]:
 
 @app.get("/api/replay/sample")
 def sample_replay(symbol: str = "BTCUSDT", interval: str = "5m", limit: int = 240) -> dict[str, Any]:
+    requested_limit = max(1, min(limit, 1000))
+    fetch_limit = min(requested_limit + 1, 1000)
     try:
-        candles = fetch_binance(symbol, interval, limit)
+        candles = fetch_binance(symbol, interval, fetch_limit)
         source = "binance"
     except requests.RequestException:
         try:
-            candles = fetch_coinbase(symbol, interval, limit)
+            candles = fetch_coinbase(symbol, interval, fetch_limit)
             source = "coinbase_fallback"
         except requests.RequestException:
             candles = synthetic_candles(limit)
             source = "synthetic_demo"
-    candles = closed_candles(candles, interval)
+    candles = closed_candles(candles, interval)[-requested_limit:]
     if not candles:
         raise HTTPException(status_code=503, detail="no closed candles available")
     result = run_replay(candles)
@@ -113,8 +123,7 @@ def dataset_export(payload: dict[str, Any], authorization: str | None = Header(d
     filename = Path(str(payload.get("output", "chart_agent_lab.jsonl"))).name
     if filename != str(payload.get("output", "chart_agent_lab.jsonl")) or filename in {"", ".", ".."}:
         raise HTTPException(status_code=400, detail="output must be a filename, not a path")
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    output = EXPORT_DIR / filename
+    output = secure_export_dir() / filename
     count = export_jsonl(events, output, payload.get("format", "sft"), bool(payload.get("profitable_only", False)))
     return {"output": str(output), "rows": count}
 
