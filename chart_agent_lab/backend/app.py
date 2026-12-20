@@ -224,8 +224,8 @@ def _build_live_agent_update(
     slippage_bps: float,
     committee: bool,
 ) -> dict[str, Any]:
-    replay = run_replay(history[-240:], fee_bps=fee_bps, slippage_bps=slippage_bps, enable_committee=committee)
-    set_active_candles(history[-240:])
+    replay = run_replay(history, fee_bps=fee_bps, slippage_bps=slippage_bps, enable_committee=committee, liquidate_open=False)
+    set_active_candles(history)
     cursors = {
         name: (agent["cursors"][-1] if agent.get("cursors") else None)
         for name, agent in replay["agents"].items()

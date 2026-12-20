@@ -755,6 +755,7 @@ def run_replay(
     slippage_bps: float = 5.0,
     enable_committee: bool = True,
     mode: str = "mock",
+    liquidate_open: bool = True,
 ) -> dict[str, Any]:
     if mode == "llm":
         LLMSettings().validate()
@@ -909,13 +910,14 @@ def run_replay(
                 "pattern": "VETO" if c_action == "veto" else (decision["proposer"] if decision else ""),
             })
 
-    # Finalize open positions on last closed bar
+    # Finalize open positions on last closed bar when running a closed replay
     last_candle = candles[-1]
     last_idx = len(candles) - 1
     result_agents: dict[str, Any] = {}
     for name in agent_names:
-        closed = brokers[name].finalize(last_candle.close, last_idx, last_candle.open_time)
-        stress_brokers[name].finalize(last_candle.close, last_idx, last_candle.open_time)
+        closed = brokers[name].finalize(last_candle.close, last_idx, last_candle.open_time) if liquidate_open else None
+        if liquidate_open:
+            stress_brokers[name].finalize(last_candle.close, last_idx, last_candle.open_time)
         if closed is not None:
             reflections_feed.append(_record_post_trade(name, closed, last_idx, learner, memory))
         final_guard = guard.status(brokers[name].trade_returns, agent=name, bar_index=last_idx)
@@ -933,8 +935,9 @@ def run_replay(
         }
 
     if enable_committee:
-        c_closed = committee_broker.finalize(last_candle.close, last_idx, last_candle.open_time)
-        committee_stress.finalize(last_candle.close, last_idx, last_candle.open_time)
+        c_closed = committee_broker.finalize(last_candle.close, last_idx, last_candle.open_time) if liquidate_open else None
+        if liquidate_open:
+            committee_stress.finalize(last_candle.close, last_idx, last_candle.open_time)
         if c_closed is not None:
             reflections_feed.append(_record_post_trade("committee", c_closed, last_idx, learner, memory))
         c_guard_final = guard.status(committee_broker.trade_returns, agent="committee", bar_index=last_idx)
