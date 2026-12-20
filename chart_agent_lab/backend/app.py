@@ -137,7 +137,6 @@ def sample_replay(
 @app.post("/api/replay/run")
 def replay_run(payload: dict[str, Any]) -> dict[str, Any]:
     candles = [Candle(**row) for row in payload.get("candles", [])] or synthetic_candles(int(payload.get("limit", 240)))
-    set_active_candles(candles)
     try:
         return run_replay(
             candles,
