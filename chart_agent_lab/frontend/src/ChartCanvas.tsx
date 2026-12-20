@@ -392,7 +392,9 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
 
         {/* 8. Live Multiplayer Agent Cursors */}
         {agentCursors.map(c => {
-          const label = `${c.name.replace(/_/g, ' ').slice(0, 11)} · ${c.action}${c.pattern ? ` (${c.pattern.slice(0, 10)})` : ''}`
+          const safeAction = typeof c.action === 'string' ? c.action.slice(0, 14) : 'active'
+          const safePattern = typeof c.pattern === 'string' ? c.pattern.slice(0, 10) : ''
+          const label = `${String(c.name).replace(/_/g, ' ').slice(0, 11)} · ${safeAction}${safePattern ? ` (${safePattern})` : ''}`
           const w = Math.max(88, label.length * 6 + 14)
           return (
             <g key={`cur-${c.name}`} className="agent-cursor" transform={`translate(${c.x}, ${c.y})`}>

@@ -78,7 +78,18 @@ def _agent(agent_id: str) -> dict[str, Any]:
 def cursor(agent_id: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _auth(authorization)
     agent = _agent(agent_id)
-    agent["cursor"] = {**payload, "updated_at": time.time()}
+    raw_price = payload.get("price")
+    try:
+        price = float(raw_price)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="cursor price must be a finite number") from exc
+    if not (price == price and abs(price) != float("inf")):
+        raise HTTPException(status_code=422, detail="cursor price must be finite")
+    raw_action = payload.get("action", "active")
+    raw_pattern = payload.get("pattern", "")
+    action = raw_action[:40] if isinstance(raw_action, str) else "active"
+    pattern = raw_pattern[:60] if isinstance(raw_pattern, str) else ""
+    agent["cursor"] = {"price": price, "action": action, "pattern": pattern, "updated_at": time.time()}
     return agent
 
 
