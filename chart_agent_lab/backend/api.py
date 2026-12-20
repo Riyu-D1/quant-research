@@ -1,6 +1,7 @@
 """Headless external-agent API for the chart lab."""
 from __future__ import annotations
 
+import math
 import os
 import secrets
 import time
@@ -83,7 +84,7 @@ def cursor(agent_id: str, payload: dict[str, Any], authorization: str | None = H
         price = float(raw_price)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail="cursor price must be a finite number") from exc
-    if not (price == price and abs(price) != float("inf")):
+    if not math.isfinite(price):
         raise HTTPException(status_code=422, detail="cursor price must be finite")
     raw_action = payload.get("action", "active")
     raw_pattern = payload.get("pattern", "")
