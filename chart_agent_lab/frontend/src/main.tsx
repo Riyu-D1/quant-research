@@ -453,7 +453,7 @@ function App() {
                 {replay &&
                   Object.entries(replay.agents).map(([name, a]) => {
                     if (!selected[name]) return null
-                    const latest = [...a.reasoning].reverse().find(r => (r.index ?? 0) <= cursor) || a.reasoning[a.reasoning.length - 1]
+                    const latest = [...a.reasoning].reverse().find(r => (r.index ?? 0) <= cursor)
                     if (!latest) return null
                     return (
                       <div key={`r-${name}`} className="feed-card">
