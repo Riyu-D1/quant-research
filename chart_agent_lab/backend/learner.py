@@ -1,0 +1,227 @@
+"""Strictly online Bayesian/EWMA pattern & regime expectancy learner."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class SetupStats:
+    trades: int = 0
+    wins: int = 0
+    losses: int = 0
+    alpha: float = 2.0
+    beta: float = 2.0
+    ewma_r: float = 0.0
+    ewma_net_pnl_pct: float = 0.0
+    sum_r: float = 0.0
+    sum_net_pnl_pct: float = 0.0
+    sum_fee_drag: float = 0.0
+
+    @property
+    def posterior_win_rate(self) -> float:
+        return self.alpha / (self.alpha + self.beta)
+
+    @property
+    def avg_r(self) -> float:
+        return self.sum_r / self.trades if self.trades else 0.0
+
+    @property
+    def expectancy_pct(self) -> float:
+        return self.sum_net_pnl_pct / self.trades if self.trades else 0.0
+
+    def update(self, net_pnl_pct: float, r_multiple: float, fee_drag: float, ewma_alpha: float = 0.3) -> None:
+        self.trades += 1
+        if net_pnl_pct > 0:
+            self.wins += 1
+            self.alpha += 1.0
+        else:
+            self.losses += 1
+            self.beta += 1.0
+        if self.trades == 1:
+            self.ewma_r = r_multiple
+            self.ewma_net_pnl_pct = net_pnl_pct
+        else:
+            self.ewma_r = ewma_alpha * r_multiple + (1.0 - ewma_alpha) * self.ewma_r
+            self.ewma_net_pnl_pct = ewma_alpha * net_pnl_pct + (1.0 - ewma_alpha) * self.ewma_net_pnl_pct
+        self.sum_r += r_multiple
+        self.sum_net_pnl_pct += net_pnl_pct
+        self.sum_fee_drag += fee_drag
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "trades": self.trades,
+            "wins": self.wins,
+            "losses": self.losses,
+            "win_rate": round(self.wins / self.trades, 4) if self.trades else 0.0,
+            "posterior_win_rate": round(self.posterior_win_rate, 4),
+            "avg_r": round(self.avg_r, 4),
+            "ewma_r": round(self.ewma_r, 4),
+            "expectancy_pct": round(self.expectancy_pct, 5),
+            "ewma_expectancy_pct": round(self.ewma_net_pnl_pct, 5),
+            "fee_drag": round(self.sum_fee_drag, 4),
+        }
+
+
+@dataclass
+class ClosedTradeRecord:
+    bar_index: int
+    agent: str
+    patterns: list[str]
+    regime: str
+    net_pnl_pct: float
+    r_multiple: float
+    fee_drag: float
+
+
+@dataclass
+class PatternRegimeLearner:
+    """Online learner updated strictly after trades close (zero future leakage)."""
+
+    ewma_alpha: float = 0.3
+    max_kelly_fraction: float = 0.5
+    min_size_multiplier: float = 0.15
+    _by_agent_pattern: dict[str, dict[str, SetupStats]] = field(default_factory=dict)
+    _by_agent_pattern_regime: dict[str, dict[tuple[str, str], SetupStats]] = field(default_factory=dict)
+    _history: dict[str, list[ClosedTradeRecord]] = field(default_factory=dict)
+
+    def record_closed_trade(
+        self,
+        agent: str,
+        patterns: list[str],
+        regime: str,
+        net_pnl_pct: float,
+        r_multiple: float,
+        fee_drag: float,
+        bar_index: int = 0,
+    ) -> None:
+        tags = list(dict.fromkeys(patterns)) or ["unclassified"]
+        agent_pats = self._by_agent_pattern.setdefault(agent, {})
+        agent_pr = self._by_agent_pattern_regime.setdefault(agent, {})
+        for tag in tags:
+            stats = agent_pats.setdefault(tag, SetupStats())
+            stats.update(net_pnl_pct, r_multiple, fee_drag, self.ewma_alpha)
+            pr_stats = agent_pr.setdefault((tag, regime), SetupStats())
+            pr_stats.update(net_pnl_pct, r_multiple, fee_drag, self.ewma_alpha)
+        self._history.setdefault(agent, []).append(
+            ClosedTradeRecord(
+                bar_index=bar_index,
+                agent=agent,
+                patterns=tags,
+                regime=regime,
+                net_pnl_pct=net_pnl_pct,
+                r_multiple=r_multiple,
+                fee_drag=fee_drag,
+            )
+        )
+
+    def score_setup(self, agent: str, patterns: list[str], regime: str) -> dict[str, Any]:
+        """Compute online confidence and Kelly-capped size multiplier from past closed trades only."""
+        tags = list(dict.fromkeys(patterns)) or ["unclassified"]
+        agent_pats = self._by_agent_pattern.get(agent, {})
+        agent_pr = self._by_agent_pattern_regime.get(agent, {})
+
+        win_rates: list[float] = []
+        ewma_rs: list[float] = []
+        expectancies: list[float] = []
+        sample_count = 0
+
+        for tag in tags:
+            pr_stats = agent_pr.get((tag, regime))
+            p_stats = agent_pats.get(tag)
+            chosen = pr_stats if (pr_stats and pr_stats.trades >= 2) else p_stats
+            if chosen and chosen.trades > 0:
+                win_rates.append(chosen.posterior_win_rate)
+                ewma_rs.append(chosen.ewma_r)
+                expectancies.append(chosen.ewma_net_pnl_pct)
+                sample_count += chosen.trades
+
+        if sample_count == 0:
+            return {
+                "samples": 0,
+                "posterior_win_rate": 0.5,
+                "ewma_r": 0.0,
+                "expectancy_pct": 0.0,
+                "confidence": 0.5,
+                "kelly_size_multiplier": 0.55,
+                "downweighted": False,
+            }
+
+        p_win = sum(win_rates) / len(win_rates)
+        avg_r = sum(ewma_rs) / len(ewma_rs)
+        exp_pct = sum(expectancies) / len(expectancies)
+
+        # Conservative half-Kelly sizing capped to [min_size_multiplier, 1.0]
+        # Positive expectancy scales up; negative after-fee expectancy sharply downweights.
+        if exp_pct <= 0.0 or avg_r <= -0.15:
+            # Losing after fees: shrink size aggressively
+            penalty = max(0.0, min(1.0, abs(avg_r) * 0.5 + (0.5 - p_win)))
+            size_mult = max(self.min_size_multiplier, 0.55 * (1.0 - penalty))
+            confidence = max(0.05, min(0.45, p_win * 0.8))
+            downweighted = True
+        else:
+            payoff_ratio = max(0.5, min(3.0, 1.0 + avg_r))
+            raw_kelly = p_win - (1.0 - p_win) / payoff_ratio
+            half_kelly = max(0.0, min(self.max_kelly_fraction, raw_kelly * 0.5))
+            # Map [0, max_kelly_fraction] -> [0.55, 1.0]
+            size_mult = min(1.0, 0.55 + (half_kelly / self.max_kelly_fraction) * 0.45)
+            confidence = max(0.5, min(0.95, p_win + min(0.2, avg_r * 0.1)))
+            downweighted = False
+
+        return {
+            "samples": sample_count,
+            "posterior_win_rate": round(p_win, 4),
+            "ewma_r": round(avg_r, 4),
+            "expectancy_pct": round(exp_pct, 5),
+            "confidence": round(confidence, 4),
+            "kelly_size_multiplier": round(size_mult, 4),
+            "downweighted": downweighted,
+        }
+
+    def pattern_table(self, agent: str) -> list[dict[str, Any]]:
+        agent_pats = self._by_agent_pattern.get(agent, {})
+        rows = [{"pattern": pat, **stats.to_dict()} for pat, stats in agent_pats.items()]
+        rows.sort(key=lambda r: (-r["trades"], -r["expectancy_pct"]))
+        return rows
+
+    def learning_curve(self, agent: str) -> dict[str, Any]:
+        records = self._history.get(agent, [])
+        n = len(records)
+        if n == 0:
+            return {
+                "total_closed": 0,
+                "early_expectancy_pct": 0.0,
+                "recent_expectancy_pct": 0.0,
+                "improvement_pct": 0.0,
+                "rolling_sharpe": [],
+                "cumulative_expectancy": [],
+                "pattern_table": [],
+            }
+        mid = max(1, n // 2)
+        early = records[:mid]
+        recent = records[mid:] or early
+        early_exp = sum(r.net_pnl_pct for r in early) / len(early)
+        recent_exp = sum(r.net_pnl_pct for r in recent) / len(recent)
+
+        rolling_sharpe: list[dict[str, Any]] = []
+        cum_exp: list[dict[str, Any]] = []
+        running_sum = 0.0
+        for i, rec in enumerate(records):
+            running_sum += rec.net_pnl_pct
+            cum_exp.append({"trade": i + 1, "bar_index": rec.bar_index, "expectancy_pct": round(running_sum / (i + 1), 5)})
+            win = [r.net_pnl_pct for r in records[max(0, i - 9) : i + 1]]
+            mean = sum(win) / len(win)
+            var = sum((x - mean) ** 2 for x in win) / max(1, len(win) - 1) if len(win) > 1 else 0.0
+            sr = (mean / math.sqrt(var) * math.sqrt(len(win))) if var > 1e-12 else 0.0
+            rolling_sharpe.append({"trade": i + 1, "bar_index": rec.bar_index, "sharpe": round(sr, 3)})
+
+        return {
+            "total_closed": n,
+            "early_expectancy_pct": round(early_exp, 5),
+            "recent_expectancy_pct": round(recent_exp, 5),
+            "improvement_pct": round(recent_exp - early_exp, 5),
+            "rolling_sharpe": rolling_sharpe,
+            "cumulative_expectancy": cum_exp,
+            "pattern_table": self.pattern_table(agent),
+        }

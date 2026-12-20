@@ -1,26 +1,34 @@
+"""FastAPI server for Chart Agent Lab v2: replay, real-time WS feed, headless API, and static UI."""
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from pathlib import Path
 from typing import Any
 
 import requests
+import websockets
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 
 from .api import router as agent_router
+from .api import set_active_candles
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl
+from .llm import LLMConfigurationError
 from .memory import Episode, SelfHealingGuard, TradeMemory
 
-app = FastAPI(title="Chart Agent Lab", version="0.1.0")
+app = FastAPI(title="Chart Agent Lab", version="2.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(agent_router)
 memory = TradeMemory()
 guard = SelfHealingGuard()
 EXPORT_DIR = Path(os.getenv("LAB_EXPORT_DIR", f"/tmp/chart_agent_lab_exports-{os.getuid()}"))
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
 
 def secure_export_dir() -> Path:
@@ -60,7 +68,7 @@ def fetch_binance(symbol: str, interval: str, limit: int) -> list[Candle]:
 
 
 def fetch_coinbase(symbol: str, interval: str, limit: int) -> list[Candle]:
-    granularity = {"1m": 60, "5m": 300, "15m": 900}[interval]
+    granularity = {"1m": 60, "5m": 300, "15m": 900}.get(interval, 300)
     product = symbol.replace("USDT", "-USD")
     response = requests.get(f"https://api.exchange.coinbase.com/products/{product}/candles", params={"granularity": granularity}, timeout=10)
     response.raise_for_status()
@@ -68,30 +76,59 @@ def fetch_coinbase(symbol: str, interval: str, limit: int) -> list[Candle]:
     return [Candle(int(row[0]) * 1000, float(row[3]), float(row[2]), float(row[1]), float(row[4]), float(row[5])) for row in rows]
 
 
+def _load_candles(symbol: str, interval: str, limit: int, source_pref: str = "auto") -> tuple[list[Candle], str]:
+    requested_limit = max(1, min(limit, 1000))
+    fetch_limit = min(requested_limit + 1, 1000)
+    if source_pref == "synthetic":
+        return synthetic_candles(requested_limit), "synthetic_demo"
+    try:
+        raw = fetch_binance(symbol, interval, fetch_limit)
+        closed = closed_candles(raw, interval)[-requested_limit:]
+        if closed:
+            return closed, "binance"
+    except requests.RequestException:
+        pass
+    try:
+        raw = fetch_coinbase(symbol, interval, fetch_limit)
+        closed = closed_candles(raw, interval)[-requested_limit:]
+        if closed:
+            return closed, "coinbase_fallback"
+    except requests.RequestException:
+        pass
+    return synthetic_candles(requested_limit), "synthetic_demo"
+
+
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "mode": "paper_only"}
+    return {"status": "ok", "mode": "paper_only", "version": "2.0.0"}
 
 
 @app.get("/api/replay/sample")
-def sample_replay(symbol: str = "BTCUSDT", interval: str = "5m", limit: int = 240) -> dict[str, Any]:
-    requested_limit = max(1, min(limit, 1000))
-    fetch_limit = min(requested_limit + 1, 1000)
-    try:
-        candles = fetch_binance(symbol, interval, fetch_limit)
-        source = "binance"
-    except requests.RequestException:
-        try:
-            candles = fetch_coinbase(symbol, interval, fetch_limit)
-            source = "coinbase_fallback"
-        except requests.RequestException:
-            candles = synthetic_candles(limit)
-            source = "synthetic_demo"
-    candles = closed_candles(candles, interval)[-requested_limit:]
+def sample_replay(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    limit: int = 240,
+    source: str = "auto",
+    fee_bps: float = 10.0,
+    slippage_bps: float = 5.0,
+    committee: bool = True,
+    mode: str = "mock",
+) -> dict[str, Any]:
+    candles, resolved_source = _load_candles(symbol, interval, limit, source)
     if not candles:
         raise HTTPException(status_code=503, detail="no closed candles available")
-    result = run_replay(candles)
-    result["source"] = source
+    set_active_candles(candles)
+    try:
+        result = run_replay(
+            candles,
+            fee_bps=max(0.0, fee_bps),
+            slippage_bps=max(0.0, slippage_bps),
+            enable_committee=committee,
+            mode=mode,
+        )
+    except LLMConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    result["source"] = resolved_source
     result["symbol"] = symbol
     result["interval"] = interval
     return result
@@ -100,7 +137,18 @@ def sample_replay(symbol: str = "BTCUSDT", interval: str = "5m", limit: int = 24
 @app.post("/api/replay/run")
 def replay_run(payload: dict[str, Any]) -> dict[str, Any]:
     candles = [Candle(**row) for row in payload.get("candles", [])] or synthetic_candles(int(payload.get("limit", 240)))
-    return run_replay(candles, payload.get("agents"))
+    set_active_candles(candles)
+    try:
+        return run_replay(
+            candles,
+            payload.get("agents"),
+            fee_bps=float(payload.get("fee_bps", 10.0)),
+            slippage_bps=float(payload.get("slippage_bps", 5.0)),
+            enable_committee=bool(payload.get("committee", True)),
+            mode=str(payload.get("mode", "mock")),
+        )
+    except LLMConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/memory")
@@ -112,7 +160,22 @@ def memory_state(agent: str | None = None, authorization: str | None = Header(de
 @app.post("/api/memory/episodes")
 def memory_episode(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, str]:
     require_sensitive_auth(authorization)
-    memory.add(Episode(agent=str(payload.get("agent", "external")), regime=payload.get("regime", {}), setup=str(payload.get("setup", "")), lesson=str(payload.get("lesson", "")), pnl_pct=float(payload.get("pnl_pct", 0)), r_multiple=float(payload.get("r_multiple", 0)), fee_drag=float(payload.get("fee_drag", 0)), created_at=time.time()))
+    memory.add(
+        Episode(
+            agent=str(payload.get("agent", "external")),
+            regime=payload.get("regime", {}),
+            setup=str(payload.get("setup", "")),
+            lesson=str(payload.get("lesson", "")),
+            pnl_pct=float(payload.get("pnl_pct", 0)),
+            r_multiple=float(payload.get("r_multiple", 0)),
+            fee_drag=float(payload.get("fee_drag", 0)),
+            created_at=time.time(),
+            patterns=list(payload.get("patterns", [])),
+            drawings_summary=str(payload.get("drawings_summary", "")),
+            reasoning=str(payload.get("reasoning", "")),
+            regime_label=str(payload.get("regime_label", "unknown")),
+        )
+    )
     return {"status": "stored"}
 
 
@@ -128,21 +191,165 @@ def dataset_export(payload: dict[str, Any], authorization: str | None = Header(d
     return {"output": str(output), "rows": count}
 
 
+@app.post("/api/dataset/format", response_class=PlainTextResponse)
+def dataset_format(payload: dict[str, Any]) -> str:
+    """Format replay decision events to SFT or DPO JSONL text without writing to disk."""
+    events = payload.get("events", [])
+    fmt = str(payload.get("format", "sft"))
+    profitable_only = bool(payload.get("profitable_only", False))
+    rows = []
+    for event in events:
+        if profitable_only and float(event.get("outcome", 0)) <= 0:
+            continue
+        if fmt == "sft":
+            rows.append({
+                "messages": [
+                    {"role": "user", "content": json.dumps(event.get("observation", {}), sort_keys=True)},
+                    {"role": "assistant", "content": json.dumps(event.get("action", {}), sort_keys=True)},
+                ],
+                "outcome": event.get("outcome"),
+            })
+        elif fmt == "dpo" and event.get("chosen") and event.get("rejected"):
+            rows.append({
+                "prompt": json.dumps(event.get("observation", {}), sort_keys=True),
+                "chosen": event["chosen"],
+                "rejected": event["rejected"],
+                "outcome": event.get("outcome"),
+            })
+    return "\n".join(json.dumps(row, sort_keys=True) for row in rows) + ("\n" if rows else "")
+
+
+def _build_live_agent_update(
+    history: list[Candle],
+    fee_bps: float,
+    slippage_bps: float,
+    committee: bool,
+) -> dict[str, Any]:
+    replay = run_replay(history[-240:], fee_bps=fee_bps, slippage_bps=slippage_bps, enable_committee=committee)
+    set_active_candles(history[-240:])
+    cursors = {
+        name: (agent["cursors"][-1] if agent.get("cursors") else None)
+        for name, agent in replay["agents"].items()
+    }
+    return {
+        "agents": replay["agents"],
+        "cursors": cursors,
+        "patterns_feed": replay["patterns_feed"][-10:],
+        "tool_calls": replay["tool_calls"][-15:],
+        "committee_decisions": replay["committee_decisions"][-10:],
+        "guard_events": replay["guard_events"][-10:],
+    }
+
+
 @app.websocket("/ws/live")
-async def live_socket(websocket: WebSocket, symbol: str = "BTCUSDT", interval: str = "5m") -> None:
+async def live_socket(
+    websocket: WebSocket,
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    fee_bps: float = 10.0,
+    slippage_bps: float = 5.0,
+    committee: bool = True,
+) -> None:
     await websocket.accept()
-    await websocket.send_json({"event": "connected", "source": "binance_vision", "paper_only": True})
+    history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
+    stream_url = f"wss://data-stream.binance.vision/ws/{symbol.lower()}@kline_{interval}"
+    await websocket.send_json({
+        "event": "connected",
+        "source": seed_source,
+        "stream_url": stream_url,
+        "symbol": symbol,
+        "interval": interval,
+        "paper_only": True,
+        "candles": [c.__dict__ for c in history],
+        "snapshot": await asyncio.to_thread(_build_live_agent_update, history, fee_bps, slippage_bps, committee),
+    })
+
     try:
-        while True:
-            try:
-                candles = await asyncio.to_thread(fetch_binance, symbol, interval, 2)
-                source = "binance_vision"
-            except requests.RequestException:
-                candles = await asyncio.to_thread(fetch_coinbase, symbol, interval, 2)
-                source = "coinbase_fallback"
-            candles = closed_candles(candles, interval)
-            if candles:
-                await websocket.send_json({"event": "closed_candle", "source": source, "candle": candles[-1].__dict__})
-            await asyncio.sleep(5)
-    except (WebSocketDisconnect, requests.RequestException):
+        try:
+            async with websockets.connect(stream_url, open_timeout=6, ping_interval=20) as upstream:
+                while True:
+                    raw = await asyncio.wait_for(upstream.recv(), timeout=30)
+                    msg = json.loads(raw)
+                    k = msg.get("k")
+                    if not k:
+                        continue
+                    candle = Candle(
+                        int(k["t"]),
+                        float(k["o"]),
+                        float(k["h"]),
+                        float(k["l"]),
+                        float(k["c"]),
+                        float(k["v"]),
+                    )
+                    is_closed = bool(k.get("x"))
+                    if not is_closed:
+                        await websocket.send_json({
+                            "event": "candle_tick",
+                            "source": "binance_ws",
+                            "is_closed": False,
+                            "candle": candle.__dict__,
+                        })
+                    else:
+                        if not history or history[-1].open_time != candle.open_time:
+                            history.append(candle)
+                        else:
+                            history[-1] = candle
+                        snapshot = await asyncio.to_thread(_build_live_agent_update, history, fee_bps, slippage_bps, committee)
+                        await websocket.send_json({
+                            "event": "closed_candle",
+                            "source": "binance_ws",
+                            "is_closed": True,
+                            "candle": candle.__dict__,
+                            "snapshot": snapshot,
+                        })
+        except (OSError, TimeoutError, websockets.WebSocketException):
+            # Fallback to Binance Vision REST / Coinbase REST polling if upstream WS is blocked
+            last_closed_time = history[-1].open_time if history else 0
+            while True:
+                try:
+                    raw_bars = await asyncio.to_thread(fetch_binance, symbol, interval, 3)
+                    poll_source = "binance_rest_fallback"
+                except requests.RequestException:
+                    try:
+                        raw_bars = await asyncio.to_thread(fetch_coinbase, symbol, interval, 3)
+                        poll_source = "coinbase_rest_fallback"
+                    except requests.RequestException:
+                        raw_bars = []
+                        poll_source = "offline_fallback"
+                if raw_bars:
+                    latest_bar = raw_bars[-1]
+                    await websocket.send_json({
+                        "event": "candle_tick",
+                        "source": poll_source,
+                        "is_closed": False,
+                        "candle": latest_bar.__dict__,
+                    })
+                    closed_bars = closed_candles(raw_bars, interval)
+                    if closed_bars and closed_bars[-1].open_time > last_closed_time:
+                        new_closed = closed_bars[-1]
+                        last_closed_time = new_closed.open_time
+                        history.append(new_closed)
+                        snapshot = await asyncio.to_thread(_build_live_agent_update, history, fee_bps, slippage_bps, committee)
+                        await websocket.send_json({
+                            "event": "closed_candle",
+                            "source": poll_source,
+                            "is_closed": True,
+                            "candle": new_closed.__dict__,
+                            "snapshot": snapshot,
+                        })
+                await asyncio.sleep(5)
+    except WebSocketDisconnect:
         return
+
+
+# Serve built frontend dist on the same port when present
+if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="frontend-assets")
+
+
+@app.get("/", include_in_schema=False)
+def serve_frontend() -> Any:
+    index_file = FRONTEND_DIST / "index.html"
+    if index_file.exists():
+        return FileResponse(str(index_file))
+    return {"status": "ok", "message": "Frontend not built yet. Run: cd chart_agent_lab/frontend && npm run build"}
