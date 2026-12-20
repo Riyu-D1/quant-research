@@ -37,5 +37,5 @@ def test_stop_loss_and_take_profit_fill_on_next_bar():
 
 def test_end_to_end_mock_replay_has_agents_and_baseline_data():
     result = run_replay(synthetic_candles(80))
-    assert set(result["agents"]) == {"structure", "momentum", "mean_reversion"}
+    assert set(result["agents"]) == {"structure_smc", "orderflow_momentum", "mean_reversion_vol", "committee", "buy_and_hold"}
     assert all("metrics" in agent and "stress_2x" in agent for agent in result["agents"].values())

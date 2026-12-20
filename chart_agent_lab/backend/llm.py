@@ -1,0 +1,90 @@
+"""OpenAI-compatible async client with deterministic tool-call parsing."""
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+
+class LLMConfigurationError(RuntimeError):
+    pass
+
+
+@dataclass
+class LLMSettings:
+    base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
+    api_key: str = os.getenv("LLM_API_KEY", "")
+    model: str = os.getenv("LLM_MODEL", "llama3.2")
+    timeout_seconds: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "8"))
+
+    @property
+    def local(self) -> bool:
+        return "localhost" in self.base_url or "127.0.0.1" in self.base_url
+
+    def validate(self) -> None:
+        if not self.local and not self.api_key:
+            raise LLMConfigurationError("LLM_API_KEY is required for non-local LLM_BASE_URL; mock mode remains available.")
+
+
+TOOLS = [{"type": "function", "function": {"name": name, "description": description, "parameters": schema}} for name, description, schema in [
+    ("get_candles", "Read closed candles up to the current replay bar.", {"type": "object", "properties": {"limit": {"type": "integer"}}, "required": []}),
+    ("get_indicators", "Read causal indicators for the current bar.", {"type": "object", "properties": {}, "required": []}),
+    ("hold", "Do not trade and explain why.", {"type": "object", "properties": {"reason": {"type": "string"}}, "required": ["reason"]}),
+    ("open_paper_trade", "Queue a paper trade for the next bar open.", {"type": "object", "properties": {"side": {"type": "string", "enum": ["long", "short"]}, "size_pct": {"type": "number"}, "stop_loss": {"type": ["number", "null"]}, "take_profit": {"type": ["number", "null"]}, "reason": {"type": "string"}}, "required": ["side", "size_pct", "reason"]}),
+]]
+
+
+def parse_json_fallback(content: str) -> dict[str, Any] | None:
+    text = content.strip()
+    if text.startswith("```"):
+        text = text.strip("`").replace("json", "", 1).strip()
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+class OpenAICompatibleClient:
+    def __init__(self, settings: LLMSettings | None = None, client: httpx.AsyncClient | None = None) -> None:
+        self.settings = settings or LLMSettings()
+        self.client = client or httpx.AsyncClient(timeout=self.settings.timeout_seconds)
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+    async def complete(self, messages: list[dict[str, Any]], model: str | None = None) -> dict[str, Any]:
+        self.settings.validate()
+        response = await self.client.post(
+            self.settings.base_url.rstrip("/") + "/chat/completions",
+            headers={"Authorization": f"Bearer {self.settings.api_key}"} if self.settings.api_key else {},
+            json={"model": model or self.settings.model, "messages": messages, "tools": TOOLS, "tool_choice": "auto"},
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def run_tool_loop(self, system: str, observation: dict[str, Any], execute: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]], model: str | None = None, max_turns: int = 6) -> list[dict[str, Any]]:
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(observation, sort_keys=True)}]
+        trace: list[dict[str, Any]] = []
+        for _ in range(max_turns):
+            payload = await self.complete(messages, model)
+            choice = payload.get("choices", [{}])[0].get("message", {})
+            tool_calls = choice.get("tool_calls") or []
+            content = choice.get("content") or ""
+            if not tool_calls:
+                fallback = parse_json_fallback(content)
+                trace.append({"type": "final", "content": fallback or content})
+                return trace
+            messages.append(choice)
+            for call in tool_calls:
+                name = call.get("function", {}).get("name", "")
+                args = json.loads(call.get("function", {}).get("arguments", "{}"))
+                result = await execute(name, args)
+                trace.append({"type": "tool", "name": name, "args": args, "result": result})
+                messages.append({"role": "tool", "tool_call_id": call.get("id", name), "content": json.dumps(result)})
+        trace.append({"type": "error", "content": "max tool turns reached"})
+        return trace
