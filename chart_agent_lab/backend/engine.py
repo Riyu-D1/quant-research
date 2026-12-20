@@ -133,13 +133,15 @@ class PaperBroker:
             or (p.side == "short" and candle.low <= p.take_profit)
         )
         if stop_hit or take_hit:
-            # Conservative tie-breaking: stop-loss fills first if both touch in same bar
-            return self._close(
-                p.stop_loss if stop_hit else p.take_profit,  # type: ignore[arg-type]
-                index,
-                "stop_loss" if stop_hit else "take_profit",
-                candle.open_time,
-            )
+            # Conservative tie-breaking: stop-loss fills first if both touch in same bar.
+            # Gap-through stops fill at candle.open so a gap past the stop never books phantom profit.
+            if stop_hit:
+                stop_px = p.stop_loss  # type: ignore[assignment]
+                fill_px = min(candle.open, stop_px) if p.side == "long" else max(candle.open, stop_px)
+                return self._close(fill_px, index, "stop_loss", candle.open_time)
+            tp_px = p.take_profit  # type: ignore[assignment]
+            fill_px = max(candle.open, tp_px) if p.side == "long" else min(candle.open, tp_px)
+            return self._close(fill_px, index, "take_profit", candle.open_time)
         return None
 
     def process_bar(self, candle: Candle, index: int) -> Trade | None:
