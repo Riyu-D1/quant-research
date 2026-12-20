@@ -125,7 +125,6 @@ class PatternRegimeLearner:
         win_rates: list[float] = []
         ewma_rs: list[float] = []
         expectancies: list[float] = []
-        sample_count = 0
 
         for tag in tags:
             pr_stats = agent_pr.get((tag, regime))
@@ -135,9 +134,11 @@ class PatternRegimeLearner:
                 win_rates.append(chosen.posterior_win_rate)
                 ewma_rs.append(chosen.ewma_r)
                 expectancies.append(chosen.ewma_net_pnl_pct)
-                sample_count += chosen.trades
 
-        if sample_count == 0:
+        tag_set = set(tags)
+        sample_count = sum(1 for rec in self._history.get(agent, []) if tag_set.intersection(rec.patterns))
+
+        if sample_count == 0 or not win_rates:
             return {
                 "samples": 0,
                 "posterior_win_rate": 0.5,
