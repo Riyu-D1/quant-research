@@ -1,5 +1,6 @@
 import json
 
+from chart_agent_lab.backend import app as app_module
 from chart_agent_lab.backend.app import closed_candles
 from chart_agent_lab.backend.engine import (
     AgentTools,
@@ -48,3 +49,11 @@ def test_end_to_end_mock_replay_has_agents_and_baseline_data():
 def test_unfinished_candles_are_not_published_as_closed():
     candles = [Candle(0, 100, 101, 99, 100, 1), Candle(300_000, 100, 101, 99, 100, 1)]
     assert len(closed_candles(candles, "5m", now_ms=300_000)) == 1
+
+
+def test_sample_replay_keeps_requested_closed_window(monkeypatch):
+    candles = [Candle(i * 300_000, 100, 101, 99, 100, 1) for i in range(3)]
+    monkeypatch.setattr(app_module, "fetch_binance", lambda symbol, interval, limit: candles)
+    monkeypatch.setattr(app_module.time, "time", lambda: 600.0)
+    result = app_module.sample_replay(limit=2)
+    assert len(result["candles"]) == 2
