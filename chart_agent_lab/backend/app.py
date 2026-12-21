@@ -396,6 +396,19 @@ def autopsy_snapshot(payload: dict[str, Any], authorization: str | None = Header
     opened_index = int(payload.get("opened_index", 0))
     closed_index = payload.get("closed_index")
     trade = payload.get("trade") if isinstance(payload.get("trade"), dict) else None
+    if (
+        tournament_run_id
+        and isinstance(trade, dict)
+        and trade.get("fold_start") is not None
+        and trade.get("fold_end") is not None
+    ):
+        f_start = max(0, int(trade["fold_start"]))
+        f_end = min(len(candles), int(trade["fold_end"]))
+        if f_end > f_start:
+            candles = candles[f_start:f_end]
+            opened_index = max(0, opened_index - f_start)
+            if closed_index is not None:
+                closed_index = max(0, int(closed_index) - f_start)
 
     drawings = payload.get("drawings")
     if not isinstance(drawings, list):
@@ -658,19 +671,28 @@ async def _build_live_agent_update(
     collector: LiveOrderflowCollector | None = None,
     runner: SwarmManager | None = None,
     symbol: str = "BTCUSDT",
+    process_stops: bool = False,
+    interval: str = "1m",
 ) -> dict[str, Any]:
     active_runner = runner or swarm_manager
-    if risk_guard.emergency_paused:
+    if active_runner is not swarm_manager:
+        active_runner.set_swarm_paused(risk_guard.emergency_paused)
+    elif risk_guard.emergency_paused:
         active_runner.set_swarm_paused(True)
-    if history:
+    if process_stops and history:
         latest = history[-1]
+        cfg = config_store.load_raw()
+        server_fee = float(cfg.get("default_fee_bps", 10.0))
+        server_slip = float(cfg.get("default_slippage_bps", 5.0))
+        candle_close_ms = int(latest.open_time) + interval_milliseconds(interval)
         risk_guard.process_candle(
             symbol,
             high=latest.high,
             low=latest.low,
             close=latest.close,
-            fee_bps=fee_bps,
-            slippage_bps=slippage_bps,
+            candle_close_ms=candle_close_ms,
+            fee_bps=server_fee,
+            slippage_bps=server_slip,
         )
     if use_swarm and active_runner.agents:
         replay = await active_runner.run_swarm_async(
@@ -758,7 +780,7 @@ async def live_socket(
                         if not history or bar.open_time > history[-1].open_time:
                             history.append(bar)
                             snapshot = await _build_live_agent_update(
-                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol
+                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
                             )
                             await websocket.send_json({
                                 "event": "closed_candle",
@@ -838,7 +860,7 @@ async def live_socket(
                         else:
                             history[-1] = candle
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
@@ -875,7 +897,7 @@ async def live_socket(
                         last_closed_time = new_closed.open_time
                         history.append(new_closed)
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
                         )
                         await websocket.send_json({
                             "event": "closed_candle",

@@ -482,6 +482,8 @@ def run_walk_forward_tournament(
                         "reason": t.reason,
                         "opened_index": sp.test_start + t.opened_index,
                         "closed_index": sp.test_start + (t.closed_index if t.closed_index is not None else t.opened_index),
+                        "fold_start": sp.test_start,
+                        "fold_end": sp.test_end,
                         "patterns": list(t.patterns),
                         "regime_label": t.regime_label,
                     })
