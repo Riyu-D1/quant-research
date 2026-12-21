@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import sys
@@ -858,6 +859,7 @@ async def _build_live_agent_update(
     symbol: str = "BTCUSDT",
     process_stops: bool = False,
     interval: str = "1m",
+    expose_alerts: bool = True,
 ) -> dict[str, Any]:
     active_runner = runner or swarm_manager
     if active_runner is not swarm_manager:
@@ -905,8 +907,14 @@ async def _build_live_agent_update(
     triggered_alerts: list[dict[str, Any]] = []
     if process_stops and history:
         latest = history[-1]
+        latest_idx = len(history) - 1
+        latest_time = int(latest.open_time)
         pat_names: list[str] = []
-        for p in (replay.get("patterns_feed") or [])[-5:]:
+        for p in replay.get("patterns_feed") or []:
+            p_time = p.get("time")
+            p_idx = p.get("bar_index")
+            if p_time != latest_time and p_idx != latest_idx:
+                continue
             tags = p.get("tags")
             if isinstance(tags, list):
                 pat_names.extend(str(t) for t in tags if t)
@@ -916,12 +924,10 @@ async def _build_live_agent_update(
         triggered_alerts = alert_engine.evaluate(
             symbol=symbol,
             price=latest.close,
-            bar_time=int(latest.open_time),
+            bar_time=latest_time,
             patterns=pat_names,
             consensus=consensus_dict,
         )
-    # Do not leak saved alert events to unauthenticated WS clients when LAB_API_TOKEN is set
-    expose_alerts = not bool(os.environ.get("LAB_API_TOKEN") or config_store.load_raw().get("lab_api_token"))
     return {
         "agents": replay["agents"],
         "cursors": cursors,
@@ -936,6 +942,19 @@ async def _build_live_agent_update(
     }
 
 
+def _ws_alerts_authorized(websocket: WebSocket, query_token: str | None) -> bool:
+    """Allow live WS alert events when no API token is configured or the caller supplies the valid token."""
+    expected = str(os.environ.get("LAB_API_TOKEN") or config_store.load_raw().get("lab_api_token") or "").strip()
+    if not expected:
+        return True
+    candidate = (query_token or "").strip()
+    if not candidate:
+        auth_hdr = (websocket.headers.get("authorization") or "").strip()
+        if auth_hdr.lower().startswith("bearer "):
+            candidate = auth_hdr[7:].strip()
+    return bool(candidate) and hmac.compare_digest(candidate, expected)
+
+
 @app.websocket("/ws/live")
 async def live_socket(
     websocket: WebSocket,
@@ -946,8 +965,10 @@ async def live_socket(
     committee: bool = True,
     swarm: bool = True,
     preset_id: str | None = None,
+    token: str | None = None,
 ) -> None:
     await websocket.accept()
+    ws_alerts_allowed = _ws_alerts_authorized(websocket, token)
     runner = _resolve_swarm_runner(preset_id)
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
     iv_ms = interval_milliseconds(interval)
@@ -969,7 +990,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval, expose_alerts=ws_alerts_allowed
         ),
     })
 
@@ -985,7 +1006,7 @@ async def live_socket(
                         if not history or bar.open_time > history[-1].open_time:
                             history.append(bar)
                             snapshot = await _build_live_agent_update(
-                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
+                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval, expose_alerts=ws_alerts_allowed
                             )
                             await websocket.send_json({
                                 "event": "closed_candle",
@@ -1065,7 +1086,7 @@ async def live_socket(
                         else:
                             history[-1] = candle
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval, expose_alerts=ws_alerts_allowed
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
@@ -1102,7 +1123,7 @@ async def live_socket(
                         last_closed_time = new_closed.open_time
                         history.append(new_closed)
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval, expose_alerts=ws_alerts_allowed
                         )
                         await websocket.send_json({
                             "event": "closed_candle",

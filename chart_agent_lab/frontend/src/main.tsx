@@ -378,7 +378,8 @@ function App() {
     setPlaying(false)
     setErrorMsg(null)
     setLiveStatus('connecting…')
-    const url = `${wsBaseUrl()}/ws/live?symbol=${symbol}&interval=${interval}&fee_bps=${feeBps}&slippage_bps=${slippageBps}&committee=${enableCommittee}&swarm=true`
+    const tok = apiToken ? `&token=${encodeURIComponent(apiToken)}` : ''
+    const url = `${wsBaseUrl()}/ws/live?symbol=${symbol}&interval=${interval}&fee_bps=${feeBps}&slippage_bps=${slippageBps}&committee=${enableCommittee}&swarm=true${tok}`
     const ws = new WebSocket(url)
     wsRef.current = ws
     ws.onmessage = evt => {
@@ -493,7 +494,7 @@ function App() {
       ws.close()
       wsRef.current = null
     }
-  }, [runMode, symbol, interval, feeBps, slippageBps, enableCommittee])
+  }, [runMode, symbol, interval, feeBps, slippageBps, enableCommittee, apiToken])
 
   // Playback timer
   useEffect(() => {
