@@ -82,6 +82,7 @@ interface Props {
 export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
   const [status, setStatus] = useState<AutopilotStatus | null>(null)
   const [candidates, setCandidates] = useState<RankedCandidate[]>([])
+  const [testedTarget, setTestedTarget] = useState<{ symbol: string; interval: string } | null>(null)
   const [running, setRunning] = useState(false)
   const [checkingDrift, setCheckingDrift] = useState(false)
   const [allowOverride, setAllowOverride] = useState(false)
@@ -103,20 +104,33 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
     refresh()
   }, [refresh])
 
+  // Clear stale tournament candidates whenever the chart symbol or timeframe changes
+  useEffect(() => {
+    if (testedTarget && (testedTarget.symbol !== symbol || testedTarget.interval !== interval)) {
+      setCandidates([])
+      setTestedTarget(null)
+    }
+  }, [symbol, interval, testedTarget])
+
   const runTournament = async () => {
     setRunning(true)
     setError(null)
     setNotice(null)
+    const reqSymbol = symbol
+    const reqInterval = interval
     try {
       const res = await fetch(`${API_BASE}/api/autopilot/run-tournament`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ symbol, interval, source: 'auto', limit: 240, n_splits: 3 }),
+        body: JSON.stringify({ symbol: reqSymbol, interval: reqInterval, source: 'auto', limit: 240, n_splits: 3 }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`)
+      const targetSym = String(data.symbol || reqSymbol)
+      const targetInt = String(data.interval || reqInterval)
       setCandidates(data.ranked_candidates || [])
-      setNotice(`Ranked ${(data.ranked_candidates || []).length} candidates on ${symbol} ${interval} (${data.source}).`)
+      setTestedTarget({ symbol: targetSym, interval: targetInt })
+      setNotice(`Ranked ${(data.ranked_candidates || []).length} candidates on ${targetSym} ${targetInt} (${data.source}).`)
     } catch (e: any) {
       setError(e?.message || 'Tournament run failed')
     } finally {
@@ -127,16 +141,18 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
   const promote = async (cand: RankedCandidate, override: boolean) => {
     setError(null)
     setNotice(null)
+    const targetSym = testedTarget?.symbol || symbol
+    const targetInt = testedTarget?.interval || interval
     try {
       const res = await fetch(`${API_BASE}/api/autopilot/promote`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ candidate: cand, symbol, interval, manual_override: override }),
+        body: JSON.stringify({ candidate: cand, symbol: targetSym, interval: targetInt, manual_override: override }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`)
       setStatus(data.status)
-      setNotice(`Promoted ${cand.name} to Live Paper Desk.`)
+      setNotice(`Promoted ${cand.name} (${targetSym} ${targetInt}) to Live Paper Desk.`)
     } catch (e: any) {
       setError(e?.message || 'Promotion failed')
     }
