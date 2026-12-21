@@ -488,8 +488,20 @@ def run_walk_forward_tournament(
             for a in preset["agents"]:
                 agent_1x_folds[a["name"]].append(oos["agents_1x"][a["name"]])
                 agent_2x_folds[a["name"]].append(oos["agents_2x"][a["name"]])
-            preset_committee_events.extend(oos["committee_events"])
-            preset_agent_events.extend(oos["agent_events"])
+            for ev in oos["committee_events"]:
+                obs = ev.get("observation")
+                if isinstance(obs, dict):
+                    local_idx = max(0, min(int(obs.get("bar_index", 0)), len(test_candles) - 1))
+                    obs["open_time"] = int(test_candles[local_idx].open_time)
+                    obs["global_bar_index"] = int(sp.test_start + local_idx)
+                preset_committee_events.append(ev)
+            for ev in oos["agent_events"]:
+                obs = ev.get("observation")
+                if isinstance(obs, dict):
+                    local_idx = max(0, min(int(obs.get("bar_index", 0)), len(test_candles) - 1))
+                    obs["open_time"] = int(test_candles[local_idx].open_time)
+                    obs["global_bar_index"] = int(sp.test_start + local_idx)
+                preset_agent_events.append(ev)
 
         has_llm_specs = any(a.get("engine") == "llm" for a in preset["agents"])
         preset_label = f"{preset['name']} [Algo-Persona Sim]" if has_llm_specs else preset["name"]
@@ -655,6 +667,13 @@ def run_walk_forward_tournament(
                     if key not in seen_keys:
                         seen_keys.add(key)
                         profitable_events.append(ev)
+
+    profitable_events.sort(
+        key=lambda ev: (
+            int((ev.get("observation") or {}).get("open_time", 0)),
+            int((ev.get("observation") or {}).get("global_bar_index", (ev.get("observation") or {}).get("bar_index", 0))),
+        )
+    )
 
     return {
         "run_id": uuid.uuid4().hex[:12],
