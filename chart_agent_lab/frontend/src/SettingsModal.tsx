@@ -3,11 +3,13 @@ import { AppSettings } from './types'
 
 type Props = {
   open: boolean
+  apiToken: string
+  onTokenChange: (token: string) => void
   onClose: () => void
   onSaved: (settings: AppSettings) => void
 }
 
-export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved }) => {
+export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, onClose, onSaved }) => {
   const [llmBaseUrl, setLlmBaseUrl] = useState('')
   const [llmApiKey, setLlmApiKey] = useState('')
   const [llmApiKeySet, setLlmApiKeySet] = useState(false)
@@ -44,13 +46,21 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved }) => {
 
   if (!open) return null
 
+  const authHeaders = (): Record<string, string> => {
+    const h: Record<string, string> = { 'Content-Type': 'application/json' }
+    const activeToken =
+      (labApiToken && !labApiToken.includes('••••') ? labApiToken.trim() : '') || apiToken
+    if (activeToken) h.Authorization = `Bearer ${activeToken}`
+    return h
+  }
+
   const handleSave = async () => {
     setSaving(true)
     setStatusMsg(null)
     try {
       const res = await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(),
         body: JSON.stringify({
           llm_base_url: llmBaseUrl,
           llm_api_key: llmApiKey,
@@ -61,7 +71,15 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved }) => {
           default_slippage_bps: slippageBps,
         }),
       })
-      const saved: AppSettings = await res.json()
+      const payload = await res.json()
+      if (!res.ok) {
+        setStatusMsg({ ok: false, text: payload.detail || `Failed to save settings (${res.status}).` })
+        return
+      }
+      const saved: AppSettings = payload
+      if (labApiToken && !labApiToken.includes('••••')) {
+        onTokenChange(labApiToken.trim())
+      }
       setLlmApiKey(saved.llm_api_key_set ? saved.llm_api_key_masked : '')
       setLlmApiKeySet(Boolean(saved.llm_api_key_set))
       setLabApiToken(saved.lab_api_token_set ? saved.lab_api_token_masked : '')
@@ -81,7 +99,7 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved }) => {
     try {
       const res = await fetch('/api/settings/test-llm', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(),
         body: JSON.stringify({
           llm_base_url: llmBaseUrl,
           llm_api_key: llmApiKey,
@@ -89,13 +107,17 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved }) => {
         }),
       })
       const out = await res.json()
+      if (!res.ok) {
+        setStatusMsg({ ok: false, text: out.detail || `Connection test rejected (${res.status}).` })
+        return
+      }
       if (out.ok) {
         setStatusMsg({
           ok: true,
-          text: `Connected (${out.model}, ${out.latency_ms}ms): ${out.reply || 'OK'}`,
+          text: `Connected (${out.model}, ${out.latency_ms}ms): ${out.message || 'OK'}`,
         })
       } else {
-        setStatusMsg({ ok: false, text: out.error || 'Connection test failed.' })
+        setStatusMsg({ ok: false, text: out.message || out.error || 'Connection test failed.' })
       }
     } catch {
       setStatusMsg({ ok: false, text: 'Network error testing LLM endpoint.' })

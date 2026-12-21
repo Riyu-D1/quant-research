@@ -136,18 +136,22 @@ class ConfigStore:
         current = self.load_raw()
         clear_flags: dict[str, bool] = {}
 
+        prev_url = str(current.get("llm_base_url") or "").strip().rstrip("/")
+        url_changed = False
         if "llm_base_url" in updates and isinstance(updates["llm_base_url"], str):
-            current["llm_base_url"] = updates["llm_base_url"].strip()
+            new_url = updates["llm_base_url"].strip()
+            url_changed = bool(new_url.rstrip("/") != prev_url)
+            current["llm_base_url"] = new_url
         if "llm_model" in updates and isinstance(updates["llm_model"], str):
             current["llm_model"] = updates["llm_model"].strip()
 
-        if updates.get("clear_llm_api_key"):
+        raw_key_in = updates.get("llm_api_key")
+        provided_new_key = isinstance(raw_key_in, str) and bool(raw_key_in.strip()) and MASK_SENTINEL not in raw_key_in
+        if updates.get("clear_llm_api_key") or (url_changed and not provided_new_key):
             current["llm_api_key"] = ""
             clear_flags["_clear_llm_api_key"] = True
-        elif "llm_api_key" in updates and isinstance(updates["llm_api_key"], str):
-            val = updates["llm_api_key"].strip()
-            if val and MASK_SENTINEL not in val:
-                current["llm_api_key"] = val
+        elif provided_new_key:
+            current["llm_api_key"] = str(raw_key_in).strip()
 
         if updates.get("clear_lab_api_token"):
             current["lab_api_token"] = ""

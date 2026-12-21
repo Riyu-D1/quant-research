@@ -53,6 +53,7 @@ function App() {
   const [swarmBusy, setSwarmBusy] = useState(false)
   const [overlayFilter, setOverlayFilter] = useState<OverlayFilter>('top3')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [apiToken, setApiToken] = useState('')
 
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [externalState, setExternalState] = useState<ExternalAgentState>({ agents: [], drawings: [], trades: [] })
@@ -127,12 +128,19 @@ function App() {
     async (path: string, method: 'POST' | 'DELETE', body?: Record<string, unknown>) => {
       setSwarmBusy(true)
       try {
+        const headers: Record<string, string> = {}
+        if (body) headers['Content-Type'] = 'application/json'
+        if (apiToken) headers.Authorization = `Bearer ${apiToken}`
         const res = await fetch(`${API}${path}`, {
           method,
-          headers: body ? { 'Content-Type': 'application/json' } : undefined,
+          headers: Object.keys(headers).length ? headers : undefined,
           body: body ? JSON.stringify(body) : undefined,
         })
         const out = await res.json()
+        if (!res.ok) {
+          setErrorMsg(out.detail || `Swarm request failed (${res.status})`)
+          return
+        }
         const st: SwarmState | undefined = out.swarm || (out.agents ? out : undefined)
         if (st) {
           setSwarm(st)
@@ -145,7 +153,7 @@ function App() {
         setSwarmBusy(false)
       }
     },
-    [runMode, loadReplay]
+    [runMode, loadReplay, apiToken]
   )
 
   // Load replay whenever replay parameters change in replay mode
@@ -370,6 +378,8 @@ function App() {
 
       <SettingsModal
         open={settingsOpen}
+        apiToken={apiToken}
+        onTokenChange={setApiToken}
         onClose={() => setSettingsOpen(false)}
         onSaved={cfg => {
           setFeeBps(cfg.default_fee_bps)

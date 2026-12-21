@@ -637,9 +637,9 @@ def _decide_persona_bar(
         return None, "paused", f"Self-healing drift guard active: {guard_state['reason']}."
 
     setup_score = learner.score_setup(learner_agent or name, tags, reg_label)
-    base_size = max(
-        0.05,
-        min(0.5, 0.5 * setup_score["kelly_size_multiplier"] * float(guard_state["size_multiplier"]) * float(risk_scale)),
+    base_size = min(
+        0.5,
+        0.5 * setup_score["kelly_size_multiplier"] * float(guard_state["size_multiplier"]) * float(risk_scale),
     )
     mem_hint = f" Recalled {len(recalled)} episode(s)." if recalled else ""
 
