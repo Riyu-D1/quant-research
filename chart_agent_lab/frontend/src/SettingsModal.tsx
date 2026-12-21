@@ -49,7 +49,7 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
   const authHeaders = (): Record<string, string> => {
     const h: Record<string, string> = { 'Content-Type': 'application/json' }
     const activeToken =
-      (labApiToken && !labApiToken.includes('••••') ? labApiToken.trim() : '') || apiToken
+      apiToken || (labApiToken && !labApiToken.includes('••••') ? labApiToken.trim() : '')
     if (activeToken) h.Authorization = `Bearer ${activeToken}`
     return h
   }

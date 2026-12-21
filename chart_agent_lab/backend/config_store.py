@@ -7,10 +7,21 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 
 MASK_SENTINEL = "••••••••"
+
+
+def _normalize_url(url: str) -> str:
+    raw = url.strip().rstrip("/")
+    if not raw:
+        return ""
+    parts = urlsplit(raw)
+    if not parts.scheme or not parts.netloc:
+        return raw
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}{parts.path.rstrip('/')}"
 
 
 def get_data_dir() -> Path:
@@ -136,11 +147,11 @@ class ConfigStore:
         current = self.load_raw()
         clear_flags: dict[str, bool] = {}
 
-        prev_url = str(current.get("llm_base_url") or "").strip().rstrip("/")
+        prev_url = _normalize_url(str(current.get("llm_base_url") or ""))
         url_changed = False
         if "llm_base_url" in updates and isinstance(updates["llm_base_url"], str):
             new_url = updates["llm_base_url"].strip()
-            url_changed = bool(new_url.rstrip("/") != prev_url)
+            url_changed = bool(_normalize_url(new_url) != prev_url)
             current["llm_base_url"] = new_url
         if "llm_model" in updates and isinstance(updates["llm_model"], str):
             current["llm_model"] = updates["llm_model"].strip()
@@ -192,7 +203,7 @@ class ConfigStore:
         base_url = override_url or saved_url
         model = str((override or {}).get("llm_model") or cfg.get("llm_model") or "").strip()
         raw_key = str((override or {}).get("llm_api_key") or "").strip()
-        url_changed = bool(override_url and override_url != saved_url)
+        url_changed = bool(override_url and _normalize_url(override_url) != _normalize_url(saved_url))
         if raw_key and MASK_SENTINEL not in raw_key:
             api_key = raw_key
         elif url_changed:
