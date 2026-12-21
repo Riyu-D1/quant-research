@@ -30,7 +30,9 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
   const refreshOllama = useCallback(async () => {
     setOllamaLoading(true)
     try {
-      const r = await fetch('/api/settings/ollama-models')
+      const headers: Record<string, string> = {}
+      if (apiToken) headers.Authorization = `Bearer ${apiToken}`
+      const r = await fetch('/api/settings/ollama-models', { headers })
       const data = await r.json()
       setOllamaModels(Array.isArray(data.models) ? data.models : [])
       setOllamaMsg(data.message || '')
@@ -40,7 +42,7 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
     } finally {
       setOllamaLoading(false)
     }
-  }, [])
+  }, [apiToken])
 
   useEffect(() => {
     if (!open) return

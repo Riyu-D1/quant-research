@@ -7,7 +7,7 @@ type Props = {
   feeBps: number
   slippageBps: number
   apiToken: string
-  onInspectTrade?: (agent: string, trade: TournamentTrade) => void
+  onInspectTrade?: (agent: string, trade: TournamentTrade, tournamentRunId?: string) => void
 }
 
 export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToken, onInspectTrade }: Props) {
@@ -235,7 +235,7 @@ export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToke
                   key={`oost-${idx}`}
                   type="button"
                   className="trade-click-row"
-                  onClick={() => onInspectTrade(t.agent, t)}
+                  onClick={() => onInspectTrade(t.agent, t, result?.run_id)}
                 >
                   <span>
                     <b>{t.agent}</b> · {t.side.toUpperCase()} #{t.opened_index + 1}→{(t.closed_index ?? t.opened_index) + 1}

@@ -122,7 +122,9 @@ function App() {
   const [mcpStatus, setMcpStatus] = useState<MCPStatus | null>(null)
 
   const refreshRiskStatus = useCallback(() => {
-    fetch(`${API}/api/risk/status`)
+    const headers: Record<string, string> = {}
+    if (apiToken) headers.Authorization = `Bearer ${apiToken}`
+    fetch(`${API}/api/risk/status`, { headers })
       .then(r => (r.ok ? r.json() : null))
       .then((st: GlobalRiskStatus | null) => {
         if (!st) return
@@ -132,7 +134,7 @@ function App() {
         setMaxRiskInput(st.limits.max_trade_risk_pct)
       })
       .catch(() => {})
-  }, [])
+  }, [apiToken])
 
   const saveRiskLimits = async () => {
     setRiskBusy(true)
@@ -201,22 +203,27 @@ function App() {
   }
 
   const inspectTrade = useCallback(
-    async (agentName: string, trade: Trade | TournamentTrade) => {
+    async (agentName: string, trade: Trade | TournamentTrade, tournamentRunId?: string) => {
       const openIdx = Math.max(0, trade.opened_index ?? 0)
       const closeIdx = trade.closed_index ?? openIdx
-      setPlaying(false)
-      setCursor(Math.min(Math.max(closeIdx, openIdx), Math.max(0, (replay?.candles.length || 1) - 1)))
+      if (!tournamentRunId) {
+        setPlaying(false)
+        setCursor(Math.min(Math.max(closeIdx, openIdx), Math.max(0, (replay?.candles.length || 1) - 1)))
+      }
       try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+        if (apiToken) headers.Authorization = `Bearer ${apiToken}`
         const res = await fetch(`${API}/api/autopsy/snapshot`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             agent: agentName,
             opened_index: openIdx,
             closed_index: closeIdx,
             trade,
-            drawings: replay?.agents[agentName]?.drawings || [],
-            committee_decisions: replay?.committee_decisions || [],
+            tournament_run_id: tournamentRunId || undefined,
+            drawings: tournamentRunId ? [] : (replay?.agents[agentName]?.drawings || []),
+            committee_decisions: tournamentRunId ? [] : (replay?.committee_decisions || []),
           }),
         })
         if (res.ok) {
@@ -227,7 +234,7 @@ function App() {
         // ignore transient errors
       }
     },
-    [replay]
+    [replay, apiToken]
   )
 
   const syncSelectedForAgents = useCallback((agents: Record<string, unknown>) => {
@@ -1273,33 +1280,36 @@ function App() {
             {tab === 'api' && (() => {
               const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8765'
               const sseUrl = `${origin}/mcp/sse`
+              const cursorEntry: Record<string, unknown> = { url: sseUrl }
+              if (apiToken) {
+                cursorEntry.headers = { Authorization: `Bearer ${apiToken}` }
+              }
               const cursorMcpConfig = JSON.stringify(
-                {
-                  mcpServers: {
-                    'chart-agent-lab': {
-                      url: sseUrl,
-                    },
-                  },
-                },
+                { mcpServers: { 'chart-agent-lab': cursorEntry } },
                 null,
                 2
               )
+              const stdioEnv: Record<string, string> = { CHART_LAB_URL: origin }
+              if (apiToken) {
+                stdioEnv.LAB_API_TOKEN = apiToken
+              }
               const claudeStdioConfig = JSON.stringify(
                 {
                   mcpServers: {
                     'chart-agent-lab': {
                       command: 'python',
                       args: ['-m', 'chart_agent_lab.backend.mcp_server'],
-                      env: {
-                        CHART_LAB_URL: origin,
-                      },
+                      env: stdioEnv,
                     },
                   },
                 },
                 null,
                 2
               )
-              const codexMcpConfig = `[mcp_servers.chart_agent_lab]\ncommand = "python"\nargs = ["-m", "chart_agent_lab.backend.mcp_server"]\nenv = { CHART_LAB_URL = "${origin}" }`
+              const codexEnvStr = apiToken
+                ? `{ CHART_LAB_URL = "${origin}", LAB_API_TOKEN = "${apiToken}" }`
+                : `{ CHART_LAB_URL = "${origin}" }`
+              const codexMcpConfig = `[mcp_servers.chart_agent_lab]\ncommand = "python"\nargs = ["-m", "chart_agent_lab.backend.mcp_server"]\nenv = ${codexEnvStr}`
               return (
               <div className="api-tab" data-testid="mcp-api-tab">
                 <h4>Native MCP Server ({mcpStatus?.tool_count ?? 20} Tools · SSE + Stdio)</h4>

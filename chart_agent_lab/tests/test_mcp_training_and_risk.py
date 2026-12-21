@@ -324,3 +324,55 @@ def test_trade_autopsy_snapshot_endpoint(tmp_path: Path) -> None:
     assert body["decision_index"] == 39
     assert len(body["drawings"]) == 1
     assert body["trade"]["pnl"] == 42.5
+
+
+def test_review_regressions_short_fee_daily_rollover_sl_tp_and_auth(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # 1. Short exit fee uses buyback notional (exit_price / entry_price), not notional + gross_pnl
+    rg = GlobalRiskGuard(tmp_path / "reg_risk.db", max_daily_drawdown_pct=2.0, initial_equity=10_000.0)
+    pos = rg.open_position(
+        agent="short_bot",
+        side="short",
+        market_price=100.0,
+        size_pct=0.2,
+        fee_bps=100.0,
+        slippage_bps=0.0,
+        symbol="BTCUSDT",
+    )
+    closed = rg.close_position(pos["position_id"], 80.0, fee_bps=100.0, slippage_bps=0.0)
+    assert closed is not None
+    # Notional 2000, buyback at 80 -> exit_notional 1600 -> 1% fee = 16.0 (not 24.0)
+    assert abs(closed["exit_fee"] - 16.0) < 1e-3
+
+    # 2. UTC day rollover clears daily drawdown lock
+    rg.record_realized_pnl(-700.0)
+    ok_same_day, _ = rg.check_can_open("short_bot", 0.1)
+    assert ok_same_day is False
+    rg._pnl_day = "2020-01-01"
+    ok_next_day, _ = rg.check_can_open("short_bot", 0.1)
+    assert ok_next_day is True
+
+    # 3. process_candle executes stop-loss on open MCP positions
+    pos_sl = rg.open_position(
+        agent="sl_bot",
+        side="long",
+        market_price=100.0,
+        size_pct=0.1,
+        stop_loss=95.0,
+        take_profit=110.0,
+        symbol="BTCUSDT",
+    )
+    triggered = rg.process_candle("BTCUSDT", high=102.0, low=94.0, close=96.0)
+    assert len(triggered) == 1
+    assert triggered[0]["position_id"] == pos_sl["position_id"]
+    assert triggered[0]["close_reason"] == "stop_loss"
+
+    # 4. Token auth on /api/settings/ollama-models, /api/risk/status, and /api/autopsy/snapshot
+    client = TestClient(app_mod.app)
+    monkeypatch.setenv("LAB_API_TOKEN", "strict-tok")
+    assert client.get("/api/settings/ollama-models").status_code == 401
+    assert client.get("/api/risk/status").status_code == 401
+    assert client.post("/api/autopsy/snapshot", json={"agent": "committee", "opened_index": 5}).status_code == 401
+    assert client.get("/api/risk/status", headers={"Authorization": "Bearer strict-tok"}).status_code == 200
+
