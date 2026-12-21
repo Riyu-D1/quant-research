@@ -663,10 +663,12 @@ async def live_socket(
                         })
         except (OSError, TimeoutError, websockets.WebSocketException):
             # Fallback to Binance Vision REST / Coinbase REST polling if upstream WS is blocked.
-            # Clear only the disconnected live orderbook snapshot so walls fall back to fresh
-            # candle estimates while preserving historical real trades for earlier closed bars.
+            # Clear the disconnected orderbook snapshot and drop any partial trade buckets for
+            # unclosed bars (> last_closed_time) while preserving complete historical closed bars.
             collector.latest_book = None
             last_closed_time = history[-1].open_time if history else 0
+            for k in [bar_t for bar_t in collector.trades_by_bar if bar_t > last_closed_time]:
+                collector.trades_by_bar.pop(k, None)
             while True:
                 try:
                     raw_bars = await asyncio.to_thread(fetch_binance, symbol, interval, 3)
