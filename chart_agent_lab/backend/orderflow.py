@@ -461,9 +461,30 @@ class LiveOrderflowCollector:
         )
         bucket = self.trades_by_bar.setdefault(bar_open, [])
         bucket.append(tr)
-        # Bound per-bar trade list to keep memory predictable on busy streams
+        # Bound per-bar trade list without discarding executed volume: compact the oldest
+        # slice by (rounded price, side) so delta, CVD, and price buckets stay exact.
         if len(bucket) > 5000:
-            del bucket[:1000]
+            head = bucket[:1000]
+            agg: dict[tuple[float, bool], list[float]] = {}
+            for old_tr in head:
+                key = (round(old_tr.price, 2), old_tr.is_buyer_maker)
+                entry = agg.get(key)
+                if entry is None:
+                    agg[key] = [old_tr.price * old_tr.qty, old_tr.qty, float(old_tr.trade_time_ms)]
+                else:
+                    entry[0] += old_tr.price * old_tr.qty
+                    entry[1] += old_tr.qty
+            compacted = [
+                AggTrade(
+                    price=vals[0] / vals[1],
+                    qty=vals[1],
+                    is_buyer_maker=is_bm,
+                    trade_time_ms=int(vals[2]),
+                )
+                for (_, is_bm), vals in agg.items()
+                if vals[1] > 0
+            ]
+            bucket[:1000] = compacted
         if len(self.trades_by_bar) > self.max_bars:
             oldest = sorted(self.trades_by_bar.keys())[: len(self.trades_by_bar) - self.max_bars]
             for k in oldest:
