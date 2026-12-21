@@ -14,6 +14,7 @@ import itertools
 import json
 import math
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -563,6 +564,7 @@ def run_walk_forward_tournament(
                         profitable_events.append(ev)
 
     return {
+        "run_id": uuid.uuid4().hex[:12],
         "symbol": symbol,
         "interval": interval,
         "source": source,

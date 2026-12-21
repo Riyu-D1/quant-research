@@ -333,6 +333,7 @@ export type TournamentRow = {
 }
 
 export type TournamentResult = {
+  run_id?: string
   symbol: string
   interval: string
   source: string
