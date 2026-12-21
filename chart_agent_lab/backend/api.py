@@ -22,11 +22,26 @@ _agents: dict[str, dict[str, Any]] = {}
 _drawings: list[dict[str, Any]] = []
 _trades: list[dict[str, Any]] = []
 _active_candles: list[Candle] = []
+_active_symbol: str = "BTCUSDT"
+_last_prices_by_symbol: dict[str, float] = {}
 _active_orderflow: LiveOrderflowCollector | None = None
 
 
-def set_active_candles(candles: list[Candle]) -> None:
+def set_active_candles(candles: list[Candle], symbol: str | None = None) -> None:
+    global _active_symbol
     _active_candles[:] = list(candles)
+    if symbol:
+        _active_symbol = str(symbol).upper()
+    if _active_candles:
+        _last_prices_by_symbol[_active_symbol] = float(_active_candles[-1].close)
+
+
+def get_active_symbol() -> str:
+    return _active_symbol
+
+
+def get_last_prices_by_symbol() -> dict[str, float]:
+    return dict(_last_prices_by_symbol)
 
 
 def set_active_orderflow(collector: LiveOrderflowCollector | None) -> None:

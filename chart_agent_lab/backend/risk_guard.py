@@ -51,8 +51,15 @@ class GlobalRiskGuard:
         self.emergency_paused = False
         self.pause_reason = ""
         self.daily_realized_pnl = 0.0
+        self._pnl_day = datetime.now(UTC).date().isoformat()
         self.open_positions: dict[str, dict[str, Any]] = {}
         self.closed_positions: list[dict[str, Any]] = []
+
+    def _maybe_reset_daily_pnl(self, *, today: str | None = None) -> None:
+        current_day = today or datetime.now(UTC).date().isoformat()
+        if current_day != self._pnl_day:
+            self._pnl_day = current_day
+            self.daily_realized_pnl = 0.0
 
     def _log(self, event_type: str, actor: str, details: dict[str, Any]) -> None:
         self.conn.execute(
@@ -79,6 +86,7 @@ class GlobalRiskGuard:
 
     @property
     def daily_drawdown_pct(self) -> float:
+        self._maybe_reset_daily_pnl()
         if self.initial_equity <= 0:
             return 0.0
         return max(0.0, (-self.daily_realized_pnl / self.initial_equity) * 100.0)
@@ -109,6 +117,7 @@ class GlobalRiskGuard:
         return self.status()
 
     def record_realized_pnl(self, pnl: float) -> None:
+        self._maybe_reset_daily_pnl()
         self.daily_realized_pnl += float(pnl)
 
     def check_can_open(
@@ -119,6 +128,7 @@ class GlobalRiskGuard:
         risk_pct: float | None = None,
         current_drawdown_pct: float | None = None,
     ) -> tuple[bool, str]:
+        self._maybe_reset_daily_pnl()
         if self.emergency_paused:
             return False, f"Emergency pause active: {self.pause_reason or 'kill-switch engaged'}"
         effective_dd = max(self.daily_drawdown_pct, float(current_drawdown_pct or 0.0))
@@ -223,6 +233,7 @@ class GlobalRiskGuard:
             return None
 
         pos = self.open_positions.pop(pos_id)
+        self._maybe_reset_daily_pnl()
         slip_bps = float(pos["slippage_bps"] if slippage_bps is None else slippage_bps)
         f_bps = float(pos["fee_bps"] if fee_bps is None else fee_bps)
         slip = slip_bps / 10_000.0
@@ -233,7 +244,8 @@ class GlobalRiskGuard:
             else (1.0 - exit_price / pos["entry_price"])
         )
         gross_pnl = pos["notional"] * raw_ret
-        exit_fee = abs(pos["notional"] + gross_pnl) * (f_bps / 10_000.0)
+        exit_notional = pos["notional"] * (exit_price / max(pos["entry_price"], 1e-9))
+        exit_fee = abs(exit_notional) * (f_bps / 10_000.0)
         net_pnl = gross_pnl - exit_fee - pos["entry_fee"]
         self.daily_realized_pnl += gross_pnl - exit_fee
 
@@ -252,10 +264,59 @@ class GlobalRiskGuard:
         self._log("position_closed", pos["agent"], closed)
         return closed
 
+    def process_candle(
+        self,
+        symbol: str,
+        *,
+        high: float,
+        low: float,
+        close: float,
+        fee_bps: float | None = None,
+        slippage_bps: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Process stop-loss / take-profit triggers for open positions on `symbol` (stop-first tie-break)."""
+        sym = str(symbol).upper()
+        triggered: list[dict[str, Any]] = []
+        for pid, pos in list(self.open_positions.items()):
+            if str(pos.get("symbol", "")).upper() != sym:
+                continue
+            sl = pos.get("stop_loss")
+            tp = pos.get("take_profit")
+            side = pos["side"]
+            fill_px: float | None = None
+            reason = ""
+            if side == "long":
+                if sl is not None and low <= float(sl):
+                    fill_px = float(sl)
+                    reason = "stop_loss"
+                elif tp is not None and high >= float(tp):
+                    fill_px = float(tp)
+                    reason = "take_profit"
+            else:
+                if sl is not None and high >= float(sl):
+                    fill_px = float(sl)
+                    reason = "stop_loss"
+                elif tp is not None and low <= float(tp):
+                    fill_px = float(tp)
+                    reason = "take_profit"
+            if fill_px is not None:
+                closed = self.close_position(
+                    pid,
+                    fill_px,
+                    reason=reason,
+                    fee_bps=fee_bps,
+                    slippage_bps=slippage_bps,
+                )
+                if closed is not None:
+                    triggered.append(closed)
+        return triggered
+
     def kill_switch(
         self,
         market_price: float,
         *,
+        symbol: str | None = None,
+        prices_by_symbol: dict[str, float] | None = None,
         fee_bps: float = 10.0,
         slippage_bps: float = 5.0,
         actor: str = "user",
@@ -263,12 +324,26 @@ class GlobalRiskGuard:
     ) -> dict[str, Any]:
         self.emergency_paused = True
         self.pause_reason = reason
+        price_map = {k.upper(): float(v) for k, v in (prices_by_symbol or {}).items() if float(v) > 0}
+        if symbol and market_price > 0:
+            price_map[str(symbol).upper()] = float(market_price)
         flattened: list[dict[str, Any]] = []
         for pid in list(self.open_positions.keys()):
+            pos = self.open_positions[pid]
+            pos_sym = str(pos.get("symbol", "")).upper()
+            if pos_sym in price_map:
+                px = price_map[pos_sym]
+                close_reason = "kill_switch_flatten"
+            elif symbol is None and market_price > 0:
+                px = float(market_price)
+                close_reason = "kill_switch_flatten"
+            else:
+                px = float(pos["entry_price"])
+                close_reason = "kill_switch_flatten_entry_fallback"
             closed = self.close_position(
                 pid,
-                market_price,
-                reason="kill_switch_flatten",
+                px,
+                reason=close_reason,
                 fee_bps=fee_bps,
                 slippage_bps=slippage_bps,
             )

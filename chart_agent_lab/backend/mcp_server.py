@@ -368,15 +368,21 @@ class MCPChartServer:
             agent_name = str(args.get("agent") or "mcp_agent")
             aid = self._ensure_external_agent(agent_name)
             rg = self._get_risk_guard()
+            active_sym = external_api.get_active_symbol()
+            req_sym = str(args.get("symbol") or active_sym).upper()
+            prices = external_api.get_last_prices_by_symbol()
+            fill_price = last_c.close if req_sym == active_sym else prices.get(req_sym)
+            if fill_price is None or fill_price <= 0:
+                raise ValueError(f"No active market price for {req_sym} (active chart is {active_sym})")
             pos = rg.open_position(
                 agent=agent_name,
                 side=str(args["side"]),
-                market_price=last_c.close,
+                market_price=fill_price,
                 size_pct=float(args.get("size_pct", 0.2)),
                 stop_loss=float(args["stop_loss"]) if args.get("stop_loss") is not None else None,
                 take_profit=float(args["take_profit"]) if args.get("take_profit") is not None else None,
                 reason=str(args.get("reason", "mcp_signal")),
-                symbol=str(args.get("symbol", "BTCUSDT")),
+                symbol=req_sym,
                 fee_bps=fee_bps,
                 slippage_bps=slip_bps,
             )
@@ -386,16 +392,28 @@ class MCPChartServer:
             agent_name = str(args.get("agent") or "mcp_agent")
             identifier = str(args.get("position_id") or agent_name)
             rg = self._get_risk_guard()
-            closed = rg.close_position(
-                identifier,
-                last_c.close,
-                reason=str(args.get("reason", "mcp_close")),
-                fee_bps=fee_bps,
-                slippage_bps=slip_bps,
+            target_pos = rg.open_positions.get(identifier) or next(
+                (p for p in rg.open_positions.values() if p["agent"] == identifier),
+                None,
             )
-            if closed is None:
+            if target_pos is None:
                 result = {"closed": False, "detail": f"No open paper position found for '{identifier}'"}
             else:
+                active_sym = external_api.get_active_symbol()
+                pos_sym = str(target_pos.get("symbol", active_sym)).upper()
+                prices = external_api.get_last_prices_by_symbol()
+                exit_market_price = last_c.close if pos_sym == active_sym else prices.get(pos_sym)
+                if exit_market_price is None or exit_market_price <= 0:
+                    raise ValueError(
+                        f"Cannot close {pos_sym} position using {active_sym} chart price; switch chart to {pos_sym}"
+                    )
+                closed = rg.close_position(
+                    target_pos["position_id"],
+                    exit_market_price,
+                    reason=str(args.get("reason", "mcp_close")),
+                    fee_bps=fee_bps,
+                    slippage_bps=slip_bps,
+                )
                 result = {"closed": True, "position": closed}
         elif name == "hold":
             agent_name = str(args.get("agent") or "mcp_agent")
