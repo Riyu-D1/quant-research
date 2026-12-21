@@ -64,7 +64,12 @@ def filter_candles_by_date_range(
         if (start_ms is None or int(c.open_time) >= start_ms)
         and (end_ms is None or int(c.open_time) <= end_ms)
     ]
-    return filtered if len(filtered) >= 20 else list(candles)
+    if len(filtered) < 20:
+        raise ValueError(
+            f"Requested date range ({start_date or '..'} to {end_date or '..'}) matched only {len(filtered)} bars "
+            f"(minimum 20 required) in the loaded candle window."
+        )
+    return filtered
 
 
 @dataclass
@@ -197,7 +202,7 @@ class ReplaySession:
         wins = sum(1 for t in trades if float(t.get("pnl", 0.0)) > 0)
         win_rate = round(wins / n_trades, 4) if n_trades else 0.0
 
-        eq_curve = (focus.get("equity") if focus else None) or [10_000.0]
+        eq_curve = (focus.get("equity_curve") or focus.get("equity") if focus else None) or [10_000.0]
         start_eq = float(eq_curve[0]) if eq_curve else 10_000.0
         end_eq = float(eq_curve[-1]) if eq_curve else 10_000.0
         pnl_usd = round(end_eq - start_eq, 2)

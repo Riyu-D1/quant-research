@@ -894,6 +894,7 @@ async def _build_live_agent_update(
             fee_bps=server_fee,
             slippage_bps=server_slip,
         )
+        pro_broker.process_bar(symbol, latest)
     if use_swarm and active_runner.agents:
         replay = await active_runner.run_swarm_async(
             history,
@@ -1187,6 +1188,7 @@ def current_regime_endpoint(
     interval: str = "5m",
     bar_index: int | None = None,
     source: str = "auto",
+    authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     from . import api as external_api
 
@@ -1198,13 +1200,20 @@ def current_regime_endpoint(
         candles, _ = _load_candles(req_sym, interval, 180, source)
     idx = (len(candles) - 1) if bar_index is None else max(0, min(bar_index, max(0, len(candles) - 1)))
     tag = tag_bar_regime(candles, idx) if candles else tag_bar_regime([], 0)
-    return {
+    try:
+        require_token(authorization)
+        include_weights = True
+    except HTTPException:
+        include_weights = False
+    resp: dict[str, Any] = {
         **tag,
         "symbol": req_sym,
         "interval": interval,
         "current": tag,
-        "learner_weights": regime_learner.regime_weights_table(),
     }
+    if include_weights:
+        resp["learner_weights"] = regime_learner.regime_weights_table()
+    return resp
 
 
 @app.post("/api/replay/sessions")
@@ -1222,19 +1231,22 @@ def replay_create_session(payload: dict[str, Any], authorization: str | None = H
     start_date = payload.get("start_date")
     end_date = payload.get("end_date")
     candles, used_source = _load_candles(symbol, interval, limit, source_pref)
-    sess = replay_manager.create(
-        symbol=symbol,
-        interval=interval,
-        candles=candles,
-        source=used_source,
-        fee_bps=fee_bps,
-        slippage_bps=slippage_bps,
-        enable_committee=bool(payload.get("enable_committee", True)),
-        warmup_bars=warmup_bars,
-        start_date=str(start_date) if start_date else None,
-        end_date=str(end_date) if end_date else None,
-        speed=speed,
-    )
+    try:
+        sess = replay_manager.create(
+            symbol=symbol,
+            interval=interval,
+            candles=candles,
+            source=used_source,
+            fee_bps=fee_bps,
+            slippage_bps=slippage_bps,
+            enable_committee=bool(payload.get("enable_committee", True)),
+            warmup_bars=warmup_bars,
+            start_date=str(start_date) if start_date else None,
+            end_date=str(end_date) if end_date else None,
+            speed=speed,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return sess.evaluate_at_cursor()
 
 
@@ -1287,6 +1299,9 @@ def replay_control_session(
 
 @app.websocket("/ws/replay/{session_id}")
 async def replay_socket(websocket: WebSocket, session_id: str) -> None:
+    if not _ws_alerts_authorized(websocket):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     sess = replay_manager.get(session_id)
     if sess is None:
@@ -1331,6 +1346,11 @@ def broker_state(authorization: str | None = Header(default=None)) -> dict[str, 
 @app.post("/api/broker/orders")
 def broker_place_order(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
     require_token(authorization)
+    if risk_guard.emergency_paused and not bool(payload.get("reduce_only", False)):
+        raise HTTPException(
+            status_code=409,
+            detail="Global Risk Guard emergency pause is active. Resume before placing new paper orders.",
+        )
     from . import api as external_api
 
     symbol = str(payload.get("symbol") or external_api.get_active_symbol() or "BTCUSDT").strip().upper()
@@ -1383,27 +1403,42 @@ def broker_close_position(
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     require_token(authorization)
+    from . import api as external_api
+
     body = payload or {}
+    sym = symbol.strip().upper()
     fraction = float(body.get("fraction", 1.0))
     price = float(body["price"]) if body.get("price") is not None else None
-    res = pro_broker.close_position(symbol, price=price, fraction=fraction, reason=str(body.get("reason") or "manual_close"))
+    if price is None:
+        if external_api._active_candles and sym == (external_api.get_active_symbol() or "").strip().upper():
+            price = external_api._active_candles[-1].close
+        else:
+            last_prices = external_api.get_last_prices_by_symbol()
+            if sym in last_prices:
+                price = float(last_prices[sym])
+            else:
+                try:
+                    fetched, _ = _load_candles(sym, "5m", 10, "auto")
+                    if fetched:
+                        price = float(fetched[-1].close)
+                except (OSError, ValueError, RuntimeError):
+                    price = None
+    try:
+        res = pro_broker.close_position(sym, price=price, fraction=fraction, reason=str(body.get("reason") or "manual_close"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if res is None:
         raise HTTPException(status_code=404, detail="Open position not found")
-    # Update regime-aware learner on manual close too
+    # Update regime-aware learner using the closed position's own entry (session, regime)
     pos_notional = max(res["entry_price"] * res["closed_qty"], 1e-9)
     pnl_pct = res["net_pnl"] / pos_notional
     r_mult = pnl_pct / 0.01
-    from . import api as external_api
-
-    reg_tag = (
-        tag_bar_regime(external_api._active_candles, len(external_api._active_candles) - 1)
-        if external_api._active_candles
-        else {"session": "Off-hours", "regime": "Low-Vol Range"}
-    )
+    entry_session = str(res.get("session") or "Off-hours")
+    entry_regime = str(res.get("regime") or "Low-Vol Range")
     regime_learner.record_session_regime_trade(
         "pro_broker",
-        reg_tag["session"],
-        reg_tag["regime"],
+        entry_session,
+        entry_regime,
         pnl_pct,
         r_mult,
         persist_broker=pro_broker,

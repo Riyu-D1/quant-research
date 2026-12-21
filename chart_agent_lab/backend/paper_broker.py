@@ -442,13 +442,14 @@ class ProPaperBroker:
         st = self._get_state_row()
 
         if existing is not None and str(existing["side"]) != side:
-            # Close or partially reduce opposite-side position
+            # Close or partially reduce opposite-side position; charge fee ONLY on executed close_qty
             close_qty = min(qty, float(existing["qty"]))
+            actual_fee = fill_px * close_qty * (fee_bps / 10_000.0)
             return self._reduce_position_row(
                 existing,
                 close_qty=close_qty,
                 exit_price=fill_px,
-                fee_usd=fee_usd,
+                fee_usd=actual_fee,
                 ts_ms=ts_ms,
                 reason=reason,
             )
@@ -574,6 +575,8 @@ class ProPaperBroker:
             "fee_usd": round(fee_usd, 4),
             "net_pnl": round(net_pnl, 4),
             "reason": reason,
+            "session": str(pos["session"]),
+            "regime": str(pos["regime"]),
         }
 
     def close_position(
@@ -593,7 +596,10 @@ class ProPaperBroker:
             return None
         frac = max(0.01, min(1.0, float(fraction)))
         close_qty = float(pos["qty"]) * frac
-        ref = float(price if price is not None else self._mark_prices.get(sym, float(pos["entry_price"])))
+        cached_mark = self._mark_prices.get(sym)
+        if price is None and cached_mark is None:
+            raise ValueError(f"Market price is required to close {sym} when no live mark is cached")
+        ref = float(price if price is not None else cached_mark)
         exit_side = "short" if str(pos["side"]) == "long" else "long"
         exec_res = estimate_execution_price(
             exit_side,

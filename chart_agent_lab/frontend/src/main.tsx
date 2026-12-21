@@ -1099,29 +1099,37 @@ function App() {
                 onPlotsChange={setSandboxPlots}
               />
             )}
-            {tab === 'edge' && (
-              <EdgeAnalyticsPanel
-                trades={Object.values(replay?.agents || {}).flatMap(a => a.trades || [])}
-                candles={activeCandles}
-                equityCurve={
-                  (() => {
-                    const first = Object.values(replay?.agents || {})[0]
-                    if (!first?.equity_curve?.length) return []
-                    return first.equity_curve.map((eq: number, i: number) => ({
-                      time: activeCandles[Math.min(i, activeCandles.length - 1)]?.open_time || i,
-                      equity: eq,
-                    }))
-                  })()
-                }
-                buyHoldCurve={
-                  replay?.agents?.buy_and_hold?.equity_curve?.map((eq: number, i: number) => ({
-                    time: activeCandles[Math.min(i, activeCandles.length - 1)]?.open_time || i,
+            {tab === 'edge' && (() => {
+              const visEnd = Math.min(cursor, Math.max(0, activeCandles.length - 1))
+              const visCandles = runMode === 'replay' ? activeCandles.slice(0, visEnd + 1) : activeCandles
+              const visTrades = Object.values(replay?.agents || {})
+                .flatMap(a => a.trades || [])
+                .filter(t => runMode !== 'replay' || (t.closed_index != null && t.closed_index <= visEnd))
+              const first = Object.values(replay?.agents || {})[0]
+              const rawEq = first?.equity_curve || []
+              const slicedEq = runMode === 'replay' ? rawEq.slice(0, visEnd + 1) : rawEq
+              const rawBh = replay?.agents?.buy_and_hold?.equity_curve || []
+              const slicedBh = runMode === 'replay' ? rawBh.slice(0, visEnd + 1) : rawBh
+              return (
+                <EdgeAnalyticsPanel
+                  trades={visTrades}
+                  candles={visCandles}
+                  equityCurve={slicedEq.map((eq: number, i: number) => ({
+                    time: visCandles[Math.min(i, Math.max(0, visCandles.length - 1))]?.open_time || i,
                     equity: eq,
-                  }))
-                }
-                apiToken={apiToken}
-              />
-            )}
+                  }))}
+                  buyHoldCurve={
+                    slicedBh.length
+                      ? slicedBh.map((eq: number, i: number) => ({
+                          time: visCandles[Math.min(i, Math.max(0, visCandles.length - 1))]?.open_time || i,
+                          equity: eq,
+                        }))
+                      : undefined
+                  }
+                  apiToken={apiToken}
+                />
+              )
+            })()}
             {tab === 'alerts' && (
               <AlertsPanel
                 symbol={symbol}
