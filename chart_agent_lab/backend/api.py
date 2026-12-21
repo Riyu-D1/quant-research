@@ -34,6 +34,12 @@ def set_active_orderflow(collector: LiveOrderflowCollector | None) -> None:
     _active_orderflow = collector
 
 
+def clear_active_orderflow(collector: LiveOrderflowCollector | None = None) -> None:
+    global _active_orderflow
+    if collector is None or _active_orderflow is collector:
+        _active_orderflow = None
+
+
 def _auth(authorization: str | None) -> None:
     expected = os.getenv("LAB_API_TOKEN")
     if expected and authorization != f"Bearer {expected}":

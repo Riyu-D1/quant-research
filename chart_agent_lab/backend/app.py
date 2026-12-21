@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import _auth as require_token
 from .api import router as agent_router
-from .api import set_active_candles, set_active_orderflow
+from .api import clear_active_orderflow, set_active_candles, set_active_orderflow
 from .config_store import ConfigStore, get_data_dir, get_db_path
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl
@@ -147,6 +147,7 @@ def sample_replay(
     if not candles:
         raise HTTPException(status_code=503, detail="no closed candles available")
     set_active_candles(candles)
+    clear_active_orderflow()
     try:
         result = run_replay(
             candles,
@@ -268,6 +269,7 @@ def orderflow_snapshot(
 ) -> dict[str, Any]:
     candles, resolved_source = _load_candles(symbol, interval, limit, source)
     set_active_candles(candles)
+    clear_active_orderflow()
     series = compute_orderflow_series(candles)
     series["orderbook"] = estimate_orderbook_walls_from_candles(candles, len(candles) - 1)
     series["market_source"] = resolved_source
@@ -435,6 +437,7 @@ async def swarm_replay(
 ) -> dict[str, Any]:
     candles, resolved_source = await asyncio.to_thread(_load_candles, symbol, interval, limit, source)
     set_active_candles(candles)
+    clear_active_orderflow()
     result = await swarm_manager.run_swarm_async(
         candles,
         fee_bps=max(0.0, fee_bps),
@@ -669,6 +672,8 @@ async def live_socket(
                 await asyncio.sleep(5)
     except WebSocketDisconnect:
         return
+    finally:
+        clear_active_orderflow(collector)
 
 
 # Serve built frontend dist on the same port when present
