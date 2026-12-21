@@ -844,11 +844,24 @@ def swarm_pause(payload: dict[str, Any], authorization: str | None = Header(defa
     return swarm_manager.set_swarm_paused(bool(payload.get("paused", False)))
 
 
-def _resolve_swarm_runner(preset_id: str | None) -> SwarmManager:
+def _resolve_swarm_runner(preset_id: str | None, *, symbol: str | None = None) -> SwarmManager:
     if preset_id and preset_id in SWARM_PRESETS:
         runner = SwarmManager(concurrency=swarm_manager.concurrency)
         runner.load_preset(preset_id)
         return runner
+    if symbol:
+        ap_st = autopilot_desk.status()
+        promo = ap_st.get("active_promotion")
+        if (
+            promo
+            and promo.get("status") == "active"
+            and not ap_st.get("paused")
+            and str(promo.get("symbol") or "").upper() == symbol.strip().upper()
+            and str(promo.get("preset_id") or "") in SWARM_PRESETS
+        ):
+            runner = SwarmManager(concurrency=swarm_manager.concurrency)
+            runner.load_preset(str(promo["preset_id"]))
+            return runner
     return swarm_manager
 
 
@@ -981,6 +994,54 @@ async def _build_live_agent_update(
             patterns=pat_names,
             consensus=consensus_dict,
         )
+        # Paper-only Autopilot execution: when an active unpaused promotion matches this symbol,
+        # route high-conviction consensus decisions into ProPaperBroker with causal regime tagging.
+        if expose_alerts and not risk_guard.emergency_paused:
+            ap_st = autopilot_desk.status()
+            promo = ap_st.get("active_promotion")
+            if (
+                promo
+                and promo.get("status") == "active"
+                and not ap_st.get("paused")
+                and str(promo.get("symbol") or "").upper() == symbol.strip().upper()
+            ):
+                direction = str(consensus_dict.get("direction") or "").lower()
+                conviction = float(consensus_dict.get("conviction_pct", 0.0) or 0.0)
+                if direction in {"long", "short"} and conviction >= 60.0 and latest.close > 0:
+                    existing_pos = next(
+                        (p for p in pro_broker.list_positions() if str(p.get("symbol") or "").upper() == symbol.strip().upper()),
+                        None,
+                    )
+                    if existing_pos is not None and str(existing_pos.get("side")) != direction:
+                        pro_broker.close_position(
+                            symbol,
+                            latest.close,
+                            ts_ms=latest_time,
+                            reason="autopilot_flip",
+                        )
+                        existing_pos = None
+                        _run_autopilot_drift_check()
+                    if existing_pos is None:
+                        snap = pro_broker.snapshot()
+                        risk_notional = max(float(snap.get("equity", 10_000.0)) * 0.02, 10.0)
+                        qty = round(risk_notional / latest.close, 6)
+                        if qty > 0:
+                            reg = tag_bar_regime(history)
+                            sl = latest.close * (0.985 if direction == "long" else 1.015)
+                            tp = latest.close * (1.03 if direction == "long" else 0.97)
+                            pro_broker.place_order(
+                                symbol=symbol,
+                                side=direction,
+                                order_type="bracket",
+                                qty=qty,
+                                price=latest.close,
+                                stop_loss=round(sl, 6),
+                                take_profit=round(tp, 6),
+                                session=reg.session,
+                                regime=reg.regime,
+                                ts_ms=latest_time,
+                                notes=f"autopilot:{promo.get('id')}",
+                            )
     return {
         "agents": replay["agents"],
         "cursors": cursors,
@@ -1018,7 +1079,7 @@ async def live_socket(
 ) -> None:
     await websocket.accept()
     price_poller.register_active_feed(symbol)
-    runner = _resolve_swarm_runner(preset_id)
+    runner = _resolve_swarm_runner(preset_id, symbol=symbol)
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
     iv_ms = interval_milliseconds(interval)
     collector = LiveOrderflowCollector(symbol=symbol, interval_ms=iv_ms)
@@ -1593,6 +1654,11 @@ def autopilot_promote_endpoint(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    pid = str(promo.get("preset_id") or "")
+    if pid in SWARM_PRESETS:
+        swarm_manager.load_preset(pid)
+    if not risk_guard.emergency_paused:
+        swarm_manager.set_swarm_paused(False)
     return {"promotion": promo, "status": autopilot_desk.status()}
 
 
@@ -1682,12 +1748,15 @@ def autopilot_pause_endpoint(
 ) -> dict[str, Any]:
     require_token(authorization)
     reason = str((payload or {}).get("reason") or "Manual pause from Autopilot UI")
+    swarm_manager.set_swarm_paused(True)
     return autopilot_desk.pause(reason)
 
 
 @app.post("/api/autopilot/resume")
 def autopilot_resume_endpoint(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     require_token(authorization)
+    if not risk_guard.emergency_paused:
+        swarm_manager.set_swarm_paused(False)
     return autopilot_desk.resume()
 
 
