@@ -7,6 +7,8 @@ const fs = require('fs')
 
 let mainWindow = null
 let backendProc = null
+let backendExited = false
+let backendSpawnError = null
 let activePort = null
 
 function getDataDir() {
@@ -77,6 +79,7 @@ function checkHealth(port) {
 async function waitForBackend(port, timeoutMs = 30000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
+    if (backendSpawnError || backendExited) return false
     if (await checkHealth(port)) return true
     await new Promise((r) => setTimeout(r, 250))
   }
@@ -181,26 +184,39 @@ async function createWindow() {
     },
   })
 
+  mainWindow.webContents.session.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(permission === 'notifications')
+  })
+
   await mainWindow.loadFile(path.join(__dirname, 'loading.html'))
 
   try {
     activePort = await findFreePort()
     const spec = resolveBackendCommand(activePort, dataDir)
+    backendExited = false
+    backendSpawnError = null
     backendProc = spawn(spec.cmd, spec.args, {
       env: spec.env,
       cwd: spec.cwd || dataDir,
       stdio: 'ignore',
     })
+    backendProc.on('error', (err) => {
+      backendSpawnError = err
+      backendProc = null
+    })
     backendProc.on('exit', () => {
+      backendExited = true
       backendProc = null
     })
 
     const ready = await waitForBackend(activePort, 30000)
     if (!ready) {
-      dialog.showErrorBox(
-        'Chart Agent Lab Backend Error',
-        `Local backend did not respond on 127.0.0.1:${activePort}/api/health within 30s.`
-      )
+      const detail = backendSpawnError
+        ? `Failed to spawn backend (${backendSpawnError.message}).`
+        : backendExited
+          ? `Local backend exited before becoming ready on 127.0.0.1:${activePort}.`
+          : `Local backend did not respond on 127.0.0.1:${activePort}/api/health within 30s.`
+      dialog.showErrorBox('Chart Agent Lab Backend Error', detail)
       app.quit()
       return
     }

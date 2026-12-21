@@ -10,6 +10,11 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException
 
 from .engine import Candle, synthetic_candles
+from .orderflow import (
+    LiveOrderflowCollector,
+    compute_orderflow_at,
+    estimate_orderbook_walls_from_candles,
+)
 from .patterns import analyze_bar
 
 router = APIRouter(prefix="/api/agents", tags=["external-agents"])
@@ -17,10 +22,16 @@ _agents: dict[str, dict[str, Any]] = {}
 _drawings: list[dict[str, Any]] = []
 _trades: list[dict[str, Any]] = []
 _active_candles: list[Candle] = []
+_active_orderflow: LiveOrderflowCollector | None = None
 
 
 def set_active_candles(candles: list[Candle]) -> None:
     _active_candles[:] = list(candles)
+
+
+def set_active_orderflow(collector: LiveOrderflowCollector | None) -> None:
+    global _active_orderflow
+    _active_orderflow = collector
 
 
 def _auth(authorization: str | None) -> None:
@@ -67,6 +78,27 @@ def query_patterns(payload: dict[str, Any], authorization: str | None = Header(d
     index = max(0, min(index, len(candles) - 1))
     htf_factor = max(2, int(payload.get("htf_factor", 12)))
     return analyze_bar(candles, index, htf_factor=htf_factor)
+
+
+@router.get("/orderflow")
+def get_orderflow_state(index: int | None = None, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    """Headless agent tool: causal delta, CVD, divergence, imbalances, session POC/VAH/VAL."""
+    _auth(authorization)
+    candles = _active_candles if _active_candles else synthetic_candles(120)
+    idx = len(candles) - 1 if index is None else max(0, min(index, len(candles) - 1))
+    real_trades = _active_orderflow.trades_by_bar if _active_orderflow else None
+    return compute_orderflow_at(candles, idx, real_trades_by_bar=real_trades)
+
+
+@router.get("/orderbook-walls")
+def get_orderbook_walls(index: int | None = None, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    """Headless agent tool: top-20 bid/ask liquidity imbalance and nearest resting walls."""
+    _auth(authorization)
+    candles = _active_candles if _active_candles else synthetic_candles(120)
+    if _active_orderflow and _active_orderflow.latest_book is not None and index is None:
+        return _active_orderflow.orderbook_walls(candles)
+    idx = len(candles) - 1 if index is None else max(0, min(index, len(candles) - 1))
+    return estimate_orderbook_walls_from_candles(candles, idx)
 
 
 def _agent(agent_id: str) -> dict[str, Any]:

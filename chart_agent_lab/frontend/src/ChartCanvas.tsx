@@ -7,7 +7,15 @@ import {
   SeriesMarker,
   Time,
 } from 'lightweight-charts'
-import { AGENT_COLORS, Candle, Drawing, ExternalAgentState, ReplayData } from './types'
+import {
+  AGENT_COLORS,
+  Candle,
+  Drawing,
+  ExternalAgentState,
+  OrderflowData,
+  OrderflowLayers,
+  ReplayData,
+} from './types'
 
 type Props = {
   candles: Candle[]
@@ -15,17 +23,42 @@ type Props = {
   cursor: number
   selected: Record<string, boolean>
   externalState: ExternalAgentState
+  orderflow?: OrderflowData | null
+  orderflowLayers?: OrderflowLayers
+  height?: number
+  syncedTime?: number | null
+  onCrosshairTime?: (timeSec: number | null) => void
+  compact?: boolean
 }
 
 const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]
+const DEFAULT_LAYERS: OrderflowLayers = {
+  volumeProfile: true,
+  cvdPane: true,
+  footprintWalls: true,
+}
 
-export function ChartCanvas({ candles, replay, cursor, selected, externalState }: Props) {
+export function ChartCanvas({
+  candles,
+  replay,
+  cursor,
+  selected,
+  externalState,
+  orderflow,
+  orderflowLayers = DEFAULT_LAYERS,
+  height = 460,
+  syncedTime = null,
+  onCrosshairTime,
+  compact = false,
+}: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
+  const onCrosshairRef = useRef(onCrosshairTime)
+  onCrosshairRef.current = onCrosshairTime
   const [renderTick, setRenderTick] = useState(0)
-  const [dims, setDims] = useState({ width: 800, height: 480 })
+  const [dims, setDims] = useState({ width: 800, height })
   const colorOf = (name: string, fallback = '#68d5bc') => replay?.agents[name]?.color || AGENT_COLORS[name] || fallback
 
   // Initialize lightweight-charts once
@@ -44,7 +77,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
       crosshair: { mode: 0 },
       rightPriceScale: { borderColor: '#1d2c40' },
       timeScale: { borderColor: '#1d2c40', timeVisible: true, secondsVisible: false },
-      height: 480,
+      height,
     })
     const series = chart.addCandlestickSeries({
       upColor: '#43d19e',
@@ -59,12 +92,17 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
     const bump = () => setRenderTick(t => t + 1)
     chart.timeScale().subscribeVisibleLogicalRangeChange(bump)
     chart.timeScale().subscribeVisibleTimeRangeChange(bump)
+    chart.subscribeCrosshairMove(param => {
+      if (!onCrosshairRef.current) return
+      const t = typeof param.time === 'number' ? param.time : null
+      onCrosshairRef.current(t)
+    })
 
     const onResize = () => {
       if (!containerRef.current) return
       const w = containerRef.current.clientWidth || 800
-      chart.applyOptions({ width: w, height: 480 })
-      setDims({ width: w, height: 480 })
+      chart.applyOptions({ width: w, height })
+      setDims({ width: w, height })
       bump()
     }
     onResize()
@@ -79,7 +117,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
       chartRef.current = null
       seriesRef.current = null
     }
-  }, [])
+  }, [height])
 
   // Push visible candles & native trade markers into lightweight-charts
   useEffect(() => {
@@ -407,7 +445,197 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
             </g>
           )
         })}
+
+        {/* 9. Session Volume Profile Histogram + POC / VAH / VAL */}
+        {orderflowLayers.volumeProfile && orderflow?.volume_profile?.bins?.length ? (() => {
+          const vp = orderflow.volume_profile
+          const maxVol = Math.max(...vp.bins.map(b => b.volume), 1e-9)
+          const vpWidth = Math.min(96, Math.max(48, plotRight * 0.13))
+          const barH = Math.max(3, Math.min(12, dims.height / Math.max(vp.bins.length, 12) - 1))
+          const yPoc = yOf(vp.poc)
+          const yVah = yOf(vp.vah)
+          const yVal = yOf(vp.val)
+          return (
+            <g className="vp-layer">
+              {vp.bins.map((b, i) => {
+                const y = yOf(b.price)
+                if (y === null) return null
+                const totW = (b.volume / maxVol) * vpWidth
+                const buyW = b.volume > 0 ? totW * (b.buy_vol / b.volume) : 0
+                const sellW = Math.max(0, totW - buyW)
+                return (
+                  <g key={`vp-${i}`}>
+                    <rect x={plotRight - totW} y={y - barH / 2} width={buyW} height={barH} fill="#43d19e" fillOpacity={0.32} />
+                    <rect x={plotRight - sellW} y={y - barH / 2} width={sellW} height={barH} fill="#ef6b73" fillOpacity={0.32} />
+                  </g>
+                )
+              })}
+              {yPoc !== null && (
+                <>
+                  <line x1={0} y1={yPoc} x2={plotRight} y2={yPoc} stroke="#f59e0b" strokeWidth={1.3} strokeDasharray="6 3" />
+                  <text x={plotRight - 88} y={yPoc - 3} fill="#f59e0b" fontSize={9} fontWeight={700} fontFamily="DM Mono, monospace">
+                    POC {vp.poc.toFixed(1)}
+                  </text>
+                </>
+              )}
+              {yVah !== null && (
+                <>
+                  <line x1={0} y1={yVah} x2={plotRight} y2={yVah} stroke="#38bdf8" strokeOpacity={0.65} strokeWidth={1} strokeDasharray="3 4" />
+                  <text x={plotRight - 88} y={yVah - 3} fill="#38bdf8" fontSize={8.5} fontFamily="DM Mono, monospace">
+                    VAH {vp.vah.toFixed(1)}
+                  </text>
+                </>
+              )}
+              {yVal !== null && (
+                <>
+                  <line x1={0} y1={yVal} x2={plotRight} y2={yVal} stroke="#38bdf8" strokeOpacity={0.65} strokeWidth={1} strokeDasharray="3 4" />
+                  <text x={plotRight - 88} y={yVal + 10} fill="#38bdf8" fontSize={8.5} fontFamily="DM Mono, monospace">
+                    VAL {vp.val.toFixed(1)}
+                  </text>
+                </>
+              )}
+            </g>
+          )
+        })() : null}
+
+        {/* 10. Footprint Imbalance & Orderbook Wall Markers */}
+        {orderflowLayers.footprintWalls && orderflow ? (() => {
+          const visBars = (orderflow.bars || []).filter(b => b.index <= cursor)
+          const bidWalls = orderflow.orderbook?.bid_walls || []
+          const askWalls = orderflow.orderbook?.ask_walls || []
+          return (
+            <g className="of-walls-layer">
+              {bidWalls.slice(0, 3).map((w, i) => {
+                const y = yOf(w.price)
+                if (y === null) return null
+                return (
+                  <g key={`bw-${i}`}>
+                    <line x1={0} y1={y} x2={plotRight} y2={y} stroke="#10b981" strokeOpacity={0.55} strokeWidth={1.6} />
+                    <text x={8} y={y - 3} fill="#10b981" fontSize={8.5} fontFamily="DM Mono, monospace">
+                      BID WALL {w.price.toFixed(1)} ({w.strength}x)
+                    </text>
+                  </g>
+                )
+              })}
+              {askWalls.slice(0, 3).map((w, i) => {
+                const y = yOf(w.price)
+                if (y === null) return null
+                return (
+                  <g key={`aw-${i}`}>
+                    <line x1={0} y1={y} x2={plotRight} y2={y} stroke="#f43f5e" strokeOpacity={0.55} strokeWidth={1.6} />
+                    <text x={8} y={y + 10} fill="#f43f5e" fontSize={8.5} fontFamily="DM Mono, monospace">
+                      ASK WALL {w.price.toFixed(1)} ({w.strength}x)
+                    </text>
+                  </g>
+                )
+              })}
+              {visBars.slice(-45).map(b => {
+                const x = xOf(b.open_time)
+                const c = candles[b.index]
+                if (x === null || !c) return null
+                const yHi = yOf(c.high)
+                const yLo = yOf(c.low)
+                if (yHi === null || yLo === null) return null
+                return (
+                  <g key={`fp-${b.index}`}>
+                    {b.stacked_buy_imbalances > 0 && (
+                      <circle cx={x} cy={Math.min(dims.height - 8, yLo + 7)} r={3.2} fill="#43d19e" fillOpacity={0.88} />
+                    )}
+                    {b.stacked_sell_imbalances > 0 && (
+                      <circle cx={x} cy={Math.max(8, yHi - 7)} r={3.2} fill="#ef6b73" fillOpacity={0.88} />
+                    )}
+                    {b.cvd_divergence === 'bullish_divergence' && (
+                      <text x={x - 14} y={Math.min(dims.height - 4, yLo + 17)} fill="#43d19e" fontSize={8} fontWeight={700} fontFamily="DM Mono, monospace">
+                        CVD+
+                      </text>
+                    )}
+                    {b.cvd_divergence === 'bearish_divergence' && (
+                      <text x={x - 14} y={Math.max(11, yHi - 12)} fill="#ef6b73" fontSize={8} fontWeight={700} fontFamily="DM Mono, monospace">
+                        CVD-
+                      </text>
+                    )}
+                  </g>
+                )
+              })}
+            </g>
+          )
+        })() : null}
+
+        {/* 11. Synced Multi-Chart Crosshair Line */}
+        {syncedTime !== null && (() => {
+          const sx = xOf(syncedTime * 1000)
+          if (sx === null) return null
+          return <line x1={sx} y1={0} x2={sx} y2={dims.height} stroke="#94a3b8" strokeOpacity={0.55} strokeDasharray="3 3" strokeWidth={1} />
+        })()}
       </svg>
+
+      {/* Synchronized CVD & Bar Delta Sub-Pane */}
+      {orderflowLayers.cvdPane && orderflow && orderflow.bars.length > 0 && (() => {
+        const subH = compact ? 72 : 96
+        const visBars = orderflow.bars.filter(b => b.index <= cursor)
+        const plotted = visBars
+          .map(b => ({ b, x: xOf(b.open_time) }))
+          .filter((p): p is { b: typeof visBars[number]; x: number } => p.x !== null && p.x >= 0 && p.x <= plotRight)
+        const maxAbsDelta = Math.max(...plotted.map(p => Math.abs(p.b.delta)), 1e-6)
+        const cvdVals = plotted.map(p => p.b.cvd)
+        const minCvd = cvdVals.length ? Math.min(...cvdVals) : 0
+        const maxCvd = cvdVals.length ? Math.max(...cvdVals) : 1
+        const cvdSpan = Math.max(maxCvd - minCvd, 1e-6)
+        const midY = subH * 0.56
+        const barW = plotted.length > 1 ? Math.max(2, Math.min(8, (plotRight / plotted.length) * 0.65)) : 4
+        const cvdPoints = plotted
+          .map(p => {
+            const cy = 18 + (1 - (p.b.cvd - minCvd) / cvdSpan) * (subH - 26)
+            return `${p.x.toFixed(1)},${cy.toFixed(1)}`
+          })
+          .join(' ')
+        const latest = orderflow.latest
+        const imb = orderflow.orderbook?.imbalance_ratio ?? 0
+
+        return (
+          <div className="cvd-subpane">
+            <div className="cvd-header">
+              <span className="cvd-title">CVD &amp; Bar Delta</span>
+              <span className={orderflow.is_real ? 'of-source-pill real' : 'of-source-pill est'}>
+                {orderflow.source}
+              </span>
+              <span className={latest.delta >= 0 ? 'pos' : 'neg'}>
+                Delta: {latest.delta >= 0 ? '+' : ''}{latest.delta.toFixed(1)}
+              </span>
+              <span className="cvd-val">CVD: {latest.cvd.toFixed(1)}</span>
+              {orderflow.orderbook && (
+                <span className={imb >= 0 ? 'pos' : 'neg'}>
+                  Book Imb: {(imb * 100).toFixed(1)}%
+                </span>
+              )}
+              {latest.cvd_divergence && (
+                <span className="of-div-pill">{latest.cvd_divergence.replace('_', ' ')}</span>
+              )}
+            </div>
+            <svg width="100%" height={subH} className="cvd-svg">
+              <line x1={0} y1={midY} x2={plotRight} y2={midY} stroke="#1d2c40" strokeWidth={1} />
+              {plotted.map(p => {
+                const h = Math.max(1.5, (Math.abs(p.b.delta) / maxAbsDelta) * (subH * 0.38))
+                const y = p.b.delta >= 0 ? midY - h : midY
+                return (
+                  <rect
+                    key={`d-${p.b.index}`}
+                    x={p.x - barW / 2}
+                    y={y}
+                    width={barW}
+                    height={h}
+                    fill={p.b.delta >= 0 ? '#43d19e' : '#ef6b73'}
+                    fillOpacity={0.62}
+                  />
+                )
+              })}
+              {cvdPoints && (
+                <polyline fill="none" stroke="#38bdf8" strokeWidth={1.7} points={cvdPoints} />
+              )}
+            </svg>
+          </div>
+        )
+      })()}
     </div>
   )
 }

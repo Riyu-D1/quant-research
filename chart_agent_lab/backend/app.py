@@ -18,15 +18,25 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import _auth as require_token
 from .api import router as agent_router
-from .api import set_active_candles
+from .api import set_active_candles, set_active_orderflow
 from .config_store import ConfigStore, get_data_dir, get_db_path
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl
 from .llm import LLMConfigurationError
 from .memory import Episode, SelfHealingGuard, TradeMemory
+from .orderflow import (
+    LiveOrderflowCollector,
+    compute_orderflow_series,
+    estimate_orderbook_walls_from_candles,
+)
 from .swarm import SwarmManager
+from .tournament import (
+    export_winning_trajectories,
+    fetch_historical_candles,
+    run_walk_forward_tournament,
+)
 
-app = FastAPI(title="Chart Agent Lab", version="3.0.0")
+app = FastAPI(title="Chart Agent Lab", version="4.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(agent_router)
 config_store = ConfigStore()
@@ -34,6 +44,7 @@ _initial_cfg = config_store.sync_from_disk()
 swarm_manager = SwarmManager(concurrency=int(_initial_cfg.get("swarm_concurrency", 4)))
 memory = TradeMemory(get_db_path())
 guard = SelfHealingGuard()
+_last_tournament: dict[str, Any] | None = None
 EXPORT_DIR = Path(os.getenv("LAB_EXPORT_DIR", f"/tmp/chart_agent_lab_exports-{os.getuid()}"))
 
 
@@ -240,11 +251,77 @@ def dataset_format(payload: dict[str, Any]) -> str:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "version": "3.0.0",
+        "version": "4.0.0",
         "paper_only": True,
         "data_dir": str(get_data_dir()),
         "swarm_agents": len(swarm_manager.agents),
+        "server_ts_ms": int(time.time() * 1000),
     }
+
+
+@app.get("/api/orderflow")
+def orderflow_snapshot(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    limit: int = 180,
+    source: str = "auto",
+) -> dict[str, Any]:
+    candles, resolved_source = _load_candles(symbol, interval, limit, source)
+    set_active_candles(candles)
+    series = compute_orderflow_series(candles)
+    series["orderbook"] = estimate_orderbook_walls_from_candles(candles, len(candles) - 1)
+    series["market_source"] = resolved_source
+    series["symbol"] = symbol
+    series["interval"] = interval
+    return series
+
+
+@app.post("/api/tournament/run")
+async def tournament_run(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    global _last_tournament
+    require_token(authorization)
+    symbol = str(payload.get("symbol", "BTCUSDT")).upper()
+    interval = str(payload.get("interval", "5m"))
+    bars = max(120, min(3000, int(payload.get("bars", 600))))
+    source = str(payload.get("source", "auto"))
+    fee_bps = max(0.0, float(payload.get("fee_bps", 10.0)))
+    slippage_bps = max(0.0, float(payload.get("slippage_bps", 5.0)))
+    n_splits = max(1, min(5, int(payload.get("n_splits", 3))))
+    purge_bars = max(2, min(50, int(payload.get("purge_bars", 12))))
+    preset_ids = payload.get("preset_ids")
+
+    candles, resolved_source = await asyncio.to_thread(fetch_historical_candles, symbol, interval, bars, source)
+    result = await asyncio.to_thread(
+        run_walk_forward_tournament,
+        candles,
+        symbol=symbol,
+        interval=interval,
+        source=resolved_source,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        n_splits=n_splits,
+        purge_bars=purge_bars,
+        preset_ids=preset_ids if isinstance(preset_ids, list) else None,
+    )
+    _last_tournament = result
+    # Return public payload without duplicating giant raw events list in UI state
+    return {k: v for k, v in result.items() if k != "profitable_oos_events"}
+
+
+@app.get("/api/tournament/latest")
+def tournament_latest() -> dict[str, Any]:
+    if _last_tournament is None:
+        return {"has_result": False}
+    return {"has_result": True, **{k: v for k, v in _last_tournament.items() if k != "profitable_oos_events"}}
+
+
+@app.post("/api/tournament/export")
+def tournament_export(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    if _last_tournament is None:
+        raise HTTPException(status_code=400, detail="run a tournament first before exporting trajectories")
+    prefix = str(payload.get("prefix", f"{_last_tournament.get('symbol', 'BTCUSDT')}_{_last_tournament.get('interval', '5m')}_winners"))
+    return export_winning_trajectories(_last_tournament.get("profitable_oos_events", []), prefix=prefix)
 
 
 @app.get("/api/settings")
@@ -376,6 +453,7 @@ async def _build_live_agent_update(
     slippage_bps: float,
     committee: bool,
     use_swarm: bool = True,
+    collector: LiveOrderflowCollector | None = None,
 ) -> dict[str, Any]:
     if use_swarm and swarm_manager.agents:
         replay = await swarm_manager.run_swarm_async(
@@ -384,6 +462,7 @@ async def _build_live_agent_update(
             slippage_bps=slippage_bps,
             enable_committee=committee,
             liquidate_open=False,
+            orderflow_collector=collector,
         )
     else:
         replay = await asyncio.to_thread(
@@ -395,6 +474,7 @@ async def _build_live_agent_update(
             liquidate_open=False,
         )
     set_active_candles(history)
+    set_active_orderflow(collector)
     cursors = {
         name: (agent["cursors"][-1] if agent.get("cursors") else None)
         for name, agent in replay["agents"].items()
@@ -406,6 +486,7 @@ async def _build_live_agent_update(
         "tool_calls": replay["tool_calls"][-15:],
         "committee_decisions": replay["committee_decisions"][-10:],
         "guard_events": replay["guard_events"][-10:],
+        "orderflow": replay.get("orderflow"),
         "swarm": replay.get("swarm") or swarm_manager.state(),
         "consensus": replay.get("consensus") or swarm_manager.last_consensus.to_dict(),
     }
@@ -423,7 +504,14 @@ async def live_socket(
 ) -> None:
     await websocket.accept()
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
-    stream_url = f"wss://data-stream.binance.vision/ws/{symbol.lower()}@kline_{interval}"
+    iv_ms = interval_milliseconds(interval)
+    collector = LiveOrderflowCollector(symbol=symbol, interval_ms=iv_ms)
+    set_active_orderflow(collector)
+    sym_l = symbol.lower()
+    stream_url = (
+        f"wss://data-stream.binance.vision/stream?streams="
+        f"{sym_l}@kline_{interval}/{sym_l}@aggTrade/{sym_l}@depth20@100ms"
+    )
     await websocket.send_json({
         "event": "connected",
         "source": seed_source,
@@ -431,16 +519,76 @@ async def live_socket(
         "symbol": symbol,
         "interval": interval,
         "paper_only": True,
+        "server_ts_ms": int(time.time() * 1000),
+        "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
-        "snapshot": await _build_live_agent_update(history, fee_bps, slippage_bps, committee, use_swarm=swarm),
+        "snapshot": await _build_live_agent_update(
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector
+        ),
     })
 
+    last_of_push = 0.0
     try:
         try:
             async with websockets.connect(stream_url, open_timeout=6, ping_interval=20) as upstream:
+                # Backfill any candle that closed between initial seed and WS subscription
+                try:
+                    recent_raw = await asyncio.to_thread(fetch_binance, symbol, interval, 3)
+                    recent_closed = closed_candles(recent_raw, interval)
+                    for bar in recent_closed:
+                        if not history or bar.open_time > history[-1].open_time:
+                            history.append(bar)
+                            snapshot = await _build_live_agent_update(
+                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector
+                            )
+                            await websocket.send_json({
+                                "event": "closed_candle",
+                                "source": "binance_ws_backfill",
+                                "is_closed": True,
+                                "server_ts_ms": int(time.time() * 1000),
+                                "latency_ms": round(collector.last_latency_ms, 1),
+                                "candle": bar.__dict__,
+                                "snapshot": snapshot,
+                            })
+                except requests.RequestException:
+                    pass
+
                 while True:
                     raw = await asyncio.wait_for(upstream.recv(), timeout=30)
-                    msg = json.loads(raw)
+                    envelope = json.loads(raw)
+                    stream_name = str(envelope.get("stream", ""))
+                    msg = envelope.get("data") if "data" in envelope else envelope
+                    if not isinstance(msg, dict):
+                        continue
+
+                    if "@aggTrade" in stream_name or msg.get("e") == "aggTrade":
+                        collector.ingest_agg_trade(msg)
+                        now_m = time.monotonic()
+                        if now_m - last_of_push >= 0.75:
+                            last_of_push = now_m
+                            await websocket.send_json({
+                                "event": "orderflow_tick",
+                                "source": "binance_ws",
+                                "server_ts_ms": int(time.time() * 1000),
+                                "latency_ms": round(collector.last_latency_ms, 1),
+                                "orderflow": collector.orderflow_snapshot(history),
+                            })
+                        continue
+
+                    if "@depth20" in stream_name or ("bids" in msg and "asks" in msg):
+                        collector.ingest_depth20(msg)
+                        now_m = time.monotonic()
+                        if now_m - last_of_push >= 0.75:
+                            last_of_push = now_m
+                            await websocket.send_json({
+                                "event": "orderflow_tick",
+                                "source": "binance_ws",
+                                "server_ts_ms": int(time.time() * 1000),
+                                "latency_ms": round(collector.last_latency_ms, 1),
+                                "orderflow": collector.orderflow_snapshot(history),
+                            })
+                        continue
+
                     k = msg.get("k")
                     if not k:
                         continue
@@ -452,12 +600,17 @@ async def live_socket(
                         float(k["c"]),
                         float(k["v"]),
                     )
+                    ev_ms = int(msg.get("E") or int(time.time() * 1000))
+                    now_ms = int(time.time() * 1000)
+                    lat_ms = max(0.0, float(now_ms - ev_ms))
                     is_closed = bool(k.get("x"))
                     if not is_closed:
                         await websocket.send_json({
                             "event": "candle_tick",
                             "source": "binance_ws",
                             "is_closed": False,
+                            "server_ts_ms": now_ms,
+                            "latency_ms": round(lat_ms, 1),
                             "candle": candle.__dict__,
                         })
                     else:
@@ -465,11 +618,15 @@ async def live_socket(
                             history.append(candle)
                         else:
                             history[-1] = candle
-                        snapshot = await _build_live_agent_update(history, fee_bps, slippage_bps, committee, use_swarm=swarm)
+                        snapshot = await _build_live_agent_update(
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector
+                        )
                         await websocket.send_json({
                             "event": "closed_candle",
                             "source": "binance_ws",
                             "is_closed": True,
+                            "server_ts_ms": now_ms,
+                            "latency_ms": round(lat_ms, 1),
                             "candle": candle.__dict__,
                             "snapshot": snapshot,
                         })

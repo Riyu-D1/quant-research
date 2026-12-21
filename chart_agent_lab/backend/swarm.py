@@ -26,6 +26,11 @@ from .engine import (
 from .learner import PatternRegimeLearner
 from .llm import LLMConfigurationError, LLMSettings, OpenAICompatibleClient
 from .memory import SelfHealingGuard, TradeMemory
+from .orderflow import (
+    LiveOrderflowCollector,
+    compute_orderflow_series,
+    estimate_orderbook_walls_from_candles,
+)
 from .patterns import analyze_bar, regime_bucket
 
 SWARM_PALETTE = [
@@ -409,11 +414,13 @@ class SwarmManager:
         analysis: dict[str, Any],
         learner: PatternRegimeLearner,
         g_state: dict[str, Any],
+        orderflow_collector: LiveOrderflowCollector | None = None,
     ) -> tuple[SwarmAgentConfig, dict[str, Any] | None, str, str, list[dict[str, Any]]]:
         from .engine import AgentTools
 
         async with sem:
             tools = AgentTools(agent.name, candles, index, broker, drawings, audit, memory)
+            tools._orderflow_collector = orderflow_collector
             ind = tools.get_indicators()
             recalled = tools.recall_memory({
                 "trend": 1.0 if candle.close >= candle.open else -1.0,
@@ -465,6 +472,10 @@ class SwarmManager:
                             nonlocal llm_proposal, llm_action, llm_msg
                             if tool_name == "get_patterns":
                                 return {"patterns": analysis["pattern_tags"]}
+                            if tool_name == "get_orderflow_state":
+                                return tools.get_orderflow_state()
+                            if tool_name == "get_orderbook_walls":
+                                return tools.get_orderbook_walls()
                             if tool_name == "place_paper_order":
                                 side = "long" if str(args.get("side", "long")).lower() == "long" else "short"
                                 raw_sz = float(args.get("size_pct", 0.25)) * agent.risk_scale * float(g_state["size_multiplier"])
@@ -548,6 +559,7 @@ class SwarmManager:
         enable_committee: bool = True,
         liquidate_open: bool = True,
         db_path: str = ":memory:",
+        orderflow_collector: LiveOrderflowCollector | None = None,
     ) -> dict[str, Any]:
         """Run the active swarm over candles using asyncio.gather + concurrency semaphore."""
         if not candles:
@@ -624,6 +636,7 @@ class SwarmManager:
                     analysis,
                     learner,
                     guard_states[a.name],
+                    orderflow_collector,
                 )
                 for a in active_agents
             ]
@@ -811,6 +824,12 @@ class SwarmManager:
             "guard": {"paused": False, "size_multiplier": 1.0, "state": "active", "drawdown": 0.0, "losing_streak": 0, "events": []},
         }
 
+        if orderflow_collector is not None:
+            orderflow_payload = orderflow_collector.orderflow_snapshot(candles)
+        else:
+            orderflow_payload = compute_orderflow_series(candles)
+            orderflow_payload["orderbook"] = estimate_orderbook_walls_from_candles(candles, last_idx)
+
         return {
             "candles": [c.__dict__ for c in candles],
             "agents": result_agents,
@@ -820,6 +839,7 @@ class SwarmManager:
             "committee_decisions": committee.decisions[-50:],
             "guard_events": guard.events[-40:],
             "dataset_events": dataset_events,
+            "orderflow": orderflow_payload,
             "swarm": self.state(),
             "consensus": last_consensus.to_dict(),
             "config": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "committee": enable_committee, "mode": "swarm"},
