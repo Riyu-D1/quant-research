@@ -190,15 +190,24 @@ def test_pro_broker_market_limit_stop_limit_bracket_trailing_and_sqlite(tmp_path
         trailing_stop_pct=2.0,
         session="New York",
         regime="Trending Up",
+        ts_ms=1_699_999_000_000,
     )
     assert res["status"] == "filled"
     assert len(broker.list_positions()) == 1
 
     # 3c. Working Limit order on ETHUSDT + Stop-Limit order on SOLUSDT
-    lim = broker.place_order(symbol="ETHUSDT", side="long", order_type="limit", qty=2.0, limit_price=50.0)
+    lim = broker.place_order(
+        symbol="ETHUSDT", side="long", order_type="limit", qty=2.0, limit_price=50.0, ts_ms=1_699_999_000_000
+    )
     assert lim["status"] == "working"
     stp = broker.place_order(
-        symbol="SOLUSDT", side="long", order_type="stop_limit", qty=3.0, stop_price=22.0, limit_price=22.5
+        symbol="SOLUSDT",
+        side="long",
+        order_type="stop_limit",
+        qty=3.0,
+        stop_price=22.0,
+        limit_price=22.5,
+        ts_ms=1_699_999_000_000,
     )
     assert stp["status"] == "working"
     assert len(broker.list_orders("open")) == 2

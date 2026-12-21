@@ -764,6 +764,9 @@ class ProPaperBroker:
             (sym,),
         ).fetchall()
         for o in orders:
+            # Causal guard: never fill an order on a bar opened before order submission
+            if ts_ms < int(o["created_at"]):
+                continue
             otype = str(o["order_type"])
             side = str(o["side"])
             lim = float(o["limit_price"]) if o["limit_price"] is not None else None
@@ -809,7 +812,7 @@ class ProPaperBroker:
 
         # 2. Evaluate open position trailing stop + bracket SL/TP (conservative: SL checked before TP)
         pos = self.conn.execute("SELECT * FROM positions WHERE symbol = ?", (sym,)).fetchone()
-        if pos is not None:
+        if pos is not None and ts_ms >= int(pos["opened_at"]):
             side = str(pos["side"])
             sl = float(pos["stop_loss"]) if pos["stop_loss"] is not None else None
             tp = float(pos["take_profit"]) if pos["take_profit"] is not None else None
