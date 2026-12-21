@@ -440,6 +440,8 @@ def _eval_expr(node: ast.AST, env: dict[str, Any], funcs: dict[str, Any]) -> Any
     if isinstance(node, ast.BinOp):
         left = _eval_expr(node.left, env, funcs)
         right = _eval_expr(node.right, env, funcs)
+        if not isinstance(left, (Series, int, float, bool)) or not isinstance(right, (Series, int, float, bool)):
+            raise SandboxSecurityError("Binary operations are only allowed on numbers and causal Series")
         if isinstance(node.op, ast.Add):
             return left + right
         if isinstance(node.op, ast.Sub):
@@ -498,8 +500,9 @@ def execute_sandbox_script(code: str, candles: list[Candle]) -> dict[str, Any]:
     tree = validate_sandbox_ast(code)
     n = len(candles)
     of_series = compute_orderflow_series(candles)
-    bar_deltas = [float(d.get("delta", 0.0)) for d in of_series.get("bar_deltas", [])]
-    cvds = [float(d.get("cvd", 0.0)) for d in of_series.get("bar_deltas", [])]
+    of_bars = of_series.get("bars", [])
+    bar_deltas = [float(d.get("delta", 0.0)) for d in of_bars]
+    cvds = [float(d.get("cvd", 0.0)) for d in of_bars]
     if len(bar_deltas) != n:
         bar_deltas = [0.0] * n
         cvds = [0.0] * n
@@ -612,10 +615,13 @@ def _run_slice_broker(
     *,
     fee_bps: float,
     slippage_bps: float,
+    precomputed: dict[str, Any] | None = None,
+    atr_slice: list[float | None] | None = None,
+    offset: int = 0,
 ) -> tuple[PaperBroker, PaperBroker, dict[str, Any]]:
     """Run a sandbox strategy causally on a candle slice at 1x and 2x costs."""
-    res = execute_sandbox_script(code, candles)
-    atr_vals = _atr(candles, 14).values
+    res = precomputed if precomputed is not None else execute_sandbox_script(code, candles)
+    atr_vals = atr_slice if atr_slice is not None else _atr(candles, 14).values
     b1 = PaperBroker(fee_bps=fee_bps, slippage_bps=slippage_bps)
     b2 = PaperBroker(fee_bps=fee_bps * 2.0, slippage_bps=slippage_bps * 2.0)
 
@@ -626,7 +632,7 @@ def _run_slice_broker(
     for i, c in enumerate(candles):
         b1.process_bar(c, i)
         b2.process_bar(c, i)
-        if i < 20:
+        if offset + i < 20:
             continue
         atr_v = atr_vals[i] or max(c.high - c.low, c.close * 0.005)
         if res["exit_signal"][i]:
@@ -667,8 +673,9 @@ def backtest_custom_strategy(
     if len(candles) < 60:
         raise SandboxRuntimeError("Need at least 60 candles for walk-forward backtesting")
 
-    # Full-window indicator computation for chart plotting (strictly causal)
+    # Full-window indicator computation for chart plotting and causal fold warmup
     full_exec = execute_sandbox_script(code, candles)
+    full_atr = _atr(candles, 14).values
 
     splits = build_purged_splits(len(candles), n_splits=n_splits, purge_bars=purge_bars)
     oos_1x: list[PaperBroker] = []
@@ -679,7 +686,23 @@ def backtest_custom_strategy(
 
     for sp in splits:
         test_slice = candles[sp.test_start : sp.test_end]
-        b1, b2, _ = _run_slice_broker(test_slice, code, fee_bps=fee_bps, slippage_bps=slippage_bps)
+        fold_pre = {
+            "long_entry": full_exec["long_entry"][sp.test_start : sp.test_end],
+            "short_entry": full_exec["short_entry"][sp.test_start : sp.test_end],
+            "exit_signal": full_exec["exit_signal"][sp.test_start : sp.test_end],
+            "stop_atr_mult": full_exec["stop_atr_mult"],
+            "tp_atr_mult": full_exec["tp_atr_mult"],
+            "size_pct": full_exec["size_pct"],
+        }
+        b1, b2, _ = _run_slice_broker(
+            test_slice,
+            code,
+            fee_bps=fee_bps,
+            slippage_bps=slippage_bps,
+            precomputed=fold_pre,
+            atr_slice=full_atr[sp.test_start : sp.test_end],
+            offset=sp.test_start,
+        )
         oos_1x.append(b1)
         oos_2x.append(b2)
         b1_eq = b1.equity[-1] if b1.equity else 10_000.0
