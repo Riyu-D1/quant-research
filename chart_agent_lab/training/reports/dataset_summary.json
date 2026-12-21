@@ -1,0 +1,267 @@
+{
+  "windows": {
+    "train": {
+      "name": "train",
+      "start_ms": 1764547200000,
+      "end_ms": 1786622400000,
+      "start": "2025-12-01T00:00:00+00:00",
+      "end": "2026-08-13T12:00:00+00:00"
+    },
+    "val": {
+      "name": "val",
+      "start_ms": 1786667400000,
+      "end_ms": 1791352800000,
+      "start": "2026-08-14T00:30:00+00:00",
+      "end": "2026-10-07T06:00:00+00:00"
+    },
+    "test": {
+      "name": "test",
+      "start_ms": 1791397800000,
+      "end_ms": 1796083200000,
+      "start": "2026-10-07T18:30:00+00:00",
+      "end": "2026-12-01T00:00:00+00:00"
+    }
+  },
+  "series": [
+    {
+      "symbol": "BTCUSDT",
+      "interval": "5m",
+      "source": "binance_rest",
+      "bars": {
+        "train": 73584,
+        "val": 15618
+      },
+      "stats": {
+        "train": {
+          "decision_bars": 24412,
+          "winner_bars": 1133,
+          "negative_ev_bars": 14443,
+          "sft_rows": 700,
+          "sft_wins": 350,
+          "sft_holds": 350,
+          "dpo_rows": 200,
+          "dpo_win_pairs": 100,
+          "dpo_hold_pairs": 100
+        },
+        "val": {
+          "decision_bars": 5190,
+          "winner_bars": 113,
+          "negative_ev_bars": 3254,
+          "sft_rows": 100,
+          "sft_wins": 50,
+          "sft_holds": 50,
+          "dpo_rows": 50,
+          "dpo_win_pairs": 25,
+          "dpo_hold_pairs": 25
+        }
+      },
+      "sealed": {
+        "test_bars": 15618,
+        "warmup_bars": 300,
+        "sha256": "910dbb5ea0cdc50ef021a8d97ca9570f49bf8c83a41ad88dab10b286a3d93259"
+      },
+      "seconds": 636.6
+    },
+    {
+      "symbol": "BTCUSDT",
+      "interval": "15m",
+      "source": "binance_rest",
+      "bars": {
+        "train": 24528,
+        "val": 5206
+      },
+      "stats": {
+        "train": {
+          "decision_bars": 24196,
+          "winner_bars": 3060,
+          "negative_ev_bars": 12488,
+          "sft_rows": 700,
+          "sft_wins": 350,
+          "sft_holds": 350,
+          "dpo_rows": 200,
+          "dpo_win_pairs": 100,
+          "dpo_hold_pairs": 100
+        },
+        "val": {
+          "decision_bars": 5174,
+          "winner_bars": 444,
+          "negative_ev_bars": 2927,
+          "sft_rows": 100,
+          "sft_wins": 50,
+          "sft_holds": 50,
+          "dpo_rows": 50,
+          "dpo_win_pairs": 25,
+          "dpo_hold_pairs": 25
+        }
+      },
+      "sealed": {
+        "test_bars": 5206,
+        "warmup_bars": 300,
+        "sha256": "8aa5184aba842b2b5c501190e16b9320ca7e0f1b888b1ff8482efa1de4872b9e"
+      },
+      "seconds": 636.2
+    },
+    {
+      "symbol": "ETHUSDT",
+      "interval": "5m",
+      "source": "binance_rest",
+      "bars": {
+        "train": 73584,
+        "val": 15618
+      },
+      "stats": {
+        "train": {
+          "decision_bars": 24412,
+          "winner_bars": 2044,
+          "negative_ev_bars": 13580,
+          "sft_rows": 700,
+          "sft_wins": 350,
+          "sft_holds": 350,
+          "dpo_rows": 200,
+          "dpo_win_pairs": 100,
+          "dpo_hold_pairs": 100
+        },
+        "val": {
+          "decision_bars": 5190,
+          "winner_bars": 245,
+          "negative_ev_bars": 3053,
+          "sft_rows": 100,
+          "sft_wins": 50,
+          "sft_holds": 50,
+          "dpo_rows": 50,
+          "dpo_win_pairs": 25,
+          "dpo_hold_pairs": 25
+        }
+      },
+      "sealed": {
+        "test_bars": 15618,
+        "warmup_bars": 300,
+        "sha256": "2e5789df6d19304648612152a5ee3debfc9e01da8fa0233199fb81af1300440c"
+      },
+      "seconds": 637.5
+    },
+    {
+      "symbol": "ETHUSDT",
+      "interval": "15m",
+      "source": "binance_rest",
+      "bars": {
+        "train": 24528,
+        "val": 5206
+      },
+      "stats": {
+        "train": {
+          "decision_bars": 24196,
+          "winner_bars": 4904,
+          "negative_ev_bars": 10507,
+          "sft_rows": 700,
+          "sft_wins": 350,
+          "sft_holds": 350,
+          "dpo_rows": 200,
+          "dpo_win_pairs": 100,
+          "dpo_hold_pairs": 100
+        },
+        "val": {
+          "decision_bars": 5174,
+          "winner_bars": 885,
+          "negative_ev_bars": 2566,
+          "sft_rows": 100,
+          "sft_wins": 50,
+          "sft_holds": 50,
+          "dpo_rows": 50,
+          "dpo_win_pairs": 25,
+          "dpo_hold_pairs": 25
+        }
+      },
+      "sealed": {
+        "test_bars": 5206,
+        "warmup_bars": 300,
+        "sha256": "61c6745828effd076f9871b6a3738b751d9c3a496c81bc90cde315842591cfc4"
+      },
+      "seconds": 636.4
+    },
+    {
+      "symbol": "SOLUSDT",
+      "interval": "5m",
+      "source": "binance_rest",
+      "bars": {
+        "train": 73584,
+        "val": 15618
+      },
+      "stats": {
+        "train": {
+          "decision_bars": 24412,
+          "winner_bars": 2687,
+          "negative_ev_bars": 12961,
+          "sft_rows": 700,
+          "sft_wins": 350,
+          "sft_holds": 350,
+          "dpo_rows": 200,
+          "dpo_win_pairs": 100,
+          "dpo_hold_pairs": 100
+        },
+        "val": {
+          "decision_bars": 5190,
+          "winner_bars": 522,
+          "negative_ev_bars": 2818,
+          "sft_rows": 100,
+          "sft_wins": 50,
+          "sft_holds": 50,
+          "dpo_rows": 50,
+          "dpo_win_pairs": 25,
+          "dpo_hold_pairs": 25
+        }
+      },
+      "sealed": {
+        "test_bars": 15618,
+        "warmup_bars": 300,
+        "sha256": "db71a1cac8742abf4546fb4049827ae1f5af042dcfe1eb81d31d397c5056d1e6"
+      },
+      "seconds": 643.0
+    },
+    {
+      "symbol": "SOLUSDT",
+      "interval": "15m",
+      "source": "binance_rest",
+      "bars": {
+        "train": 24528,
+        "val": 5206
+      },
+      "stats": {
+        "train": {
+          "decision_bars": 24196,
+          "winner_bars": 6162,
+          "negative_ev_bars": 9450,
+          "sft_rows": 700,
+          "sft_wins": 350,
+          "sft_holds": 350,
+          "dpo_rows": 200,
+          "dpo_win_pairs": 100,
+          "dpo_hold_pairs": 100
+        },
+        "val": {
+          "decision_bars": 5174,
+          "winner_bars": 1235,
+          "negative_ev_bars": 2068,
+          "sft_rows": 100,
+          "sft_wins": 50,
+          "sft_holds": 50,
+          "dpo_rows": 50,
+          "dpo_win_pairs": 25,
+          "dpo_hold_pairs": 25
+        }
+      },
+      "sealed": {
+        "test_bars": 5206,
+        "warmup_bars": 300,
+        "sha256": "6dc991abdb77a204d462ff8eecc73ac24b62443edafa3316e51b28191be5d44e"
+      },
+      "seconds": 634.6
+    }
+  ],
+  "files": {
+    "sft_train.jsonl": 4200,
+    "dpo_train.jsonl": 1200,
+    "sft_val.jsonl": 600,
+    "dpo_val.jsonl": 300
+  }
+}

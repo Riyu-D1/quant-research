@@ -1,0 +1,187 @@
+{
+  "verdict": "NOT RUN",
+  "reasons": [
+    "fine-tuned and/or base model replies are missing (GPU stage not executed)"
+  ],
+  "aggregate": {
+    "swarm": {
+      "net_return_pct": -0.381,
+      "sharpe": -4.153,
+      "max_drawdown_pct": -0.381,
+      "win_rate_pct": 24.24,
+      "profit_factor": 0.429,
+      "trade_count": 33,
+      "fee_drag_pct": 0.219,
+      "days": 55,
+      "sharpe_2x": -3.769,
+      "net_return_2x_pct": -0.708,
+      "validity_rate_pct": null
+    },
+    "buy_hold": {
+      "net_return_pct": -33.885,
+      "sharpe": -5.748,
+      "max_drawdown_pct": -35.658,
+      "win_rate_pct": 0.0,
+      "profit_factor": 0.0,
+      "trade_count": 6,
+      "fee_drag_pct": 0.2,
+      "days": 55,
+      "sharpe_2x": -5.804,
+      "net_return_2x_pct": -34.117,
+      "validity_rate_pct": null
+    }
+  },
+  "per_series": {
+    "BTCUSDT_5m": {
+      "swarm": {
+        "net_return": -0.003933,
+        "net_sharpe": -0.2533,
+        "max_drawdown": -0.003933,
+        "win_rate": 0.2,
+        "profit_factor": 0.1027,
+        "trade_count": 5,
+        "fee_drag": 16.6786,
+        "sharpe_2x": -0.3498
+      },
+      "buy_hold": {
+        "net_return": -0.286893,
+        "net_sharpe": -0.2217,
+        "max_drawdown": -0.343482,
+        "win_rate": 0.0,
+        "profit_factor": 0.0,
+        "trade_count": 1,
+        "fee_drag": 19.99,
+        "sharpe_2x": -0.224
+      }
+    },
+    "BTCUSDT_15m": {
+      "swarm": {
+        "net_return": -0.007367,
+        "net_sharpe": -0.4552,
+        "max_drawdown": -0.007367,
+        "win_rate": 0.25,
+        "profit_factor": 0.2299,
+        "trade_count": 8,
+        "fee_drag": 30.4407,
+        "sharpe_2x": -0.6116
+      },
+      "buy_hold": {
+        "net_return": -0.286889,
+        "net_sharpe": -0.3932,
+        "max_drawdown": -0.343162,
+        "win_rate": 0.0,
+        "profit_factor": 0.0,
+        "trade_count": 1,
+        "fee_drag": 19.99,
+        "sharpe_2x": -0.3972
+      }
+    },
+    "ETHUSDT_5m": {
+      "swarm": {
+        "net_return": -0.004483,
+        "net_sharpe": -0.2942,
+        "max_drawdown": -0.004483,
+        "win_rate": 0.2,
+        "profit_factor": 0.0799,
+        "trade_count": 5,
+        "fee_drag": 18.7236,
+        "sharpe_2x": -0.3626
+      },
+      "buy_hold": {
+        "net_return": -0.350884,
+        "net_sharpe": -0.2181,
+        "max_drawdown": -0.402805,
+        "win_rate": 0.0,
+        "profit_factor": 0.0,
+        "trade_count": 1,
+        "fee_drag": 19.99,
+        "sharpe_2x": -0.22
+      }
+    },
+    "ETHUSDT_15m": {
+      "swarm": {
+        "net_return": -0.003724,
+        "net_sharpe": -0.5116,
+        "max_drawdown": -0.003857,
+        "win_rate": 0.0,
+        "profit_factor": 0.0,
+        "trade_count": 3,
+        "fee_drag": 9.6188,
+        "sharpe_2x": -0.5533
+      },
+      "buy_hold": {
+        "net_return": -0.351339,
+        "net_sharpe": -0.3925,
+        "max_drawdown": -0.400539,
+        "win_rate": 0.0,
+        "profit_factor": 0.0,
+        "trade_count": 1,
+        "fee_drag": 19.99,
+        "sharpe_2x": -0.3958
+      }
+    },
+    "SOLUSDT_5m": {
+      "swarm": {
+        "net_return": -0.003994,
+        "net_sharpe": -0.3368,
+        "max_drawdown": -0.003994,
+        "win_rate": 0.0,
+        "profit_factor": 0.0,
+        "trade_count": 3,
+        "fee_drag": 12.734,
+        "sharpe_2x": -0.3485
+      },
+      "buy_hold": {
+        "net_return": -0.378898,
+        "net_sharpe": -0.2178,
+        "max_drawdown": -0.440247,
+        "win_rate": 0.0,
+        "profit_factor": 0.0,
+        "trade_count": 1,
+        "fee_drag": 19.99,
+        "sharpe_2x": -0.2195
+      }
+    },
+    "SOLUSDT_15m": {
+      "swarm": {
+        "net_return": 0.000636,
+        "net_sharpe": 0.0154,
+        "max_drawdown": -0.009363,
+        "win_rate": 0.4444,
+        "profit_factor": 1.0471,
+        "trade_count": 9,
+        "fee_drag": 43.3447,
+        "sharpe_2x": -0.13
+      },
+      "buy_hold": {
+        "net_return": -0.378203,
+        "net_sharpe": -0.386,
+        "max_drawdown": -0.439911,
+        "win_rate": 0.0,
+        "profit_factor": 0.0,
+        "trade_count": 1,
+        "fee_drag": 19.99,
+        "sharpe_2x": -0.3891
+      }
+    }
+  },
+  "validity": {},
+  "test_window": {
+    "start": "2026-10-07T18:30:00+00:00",
+    "end": "2026-12-01T00:00:00+00:00"
+  },
+  "test_bars": {
+    "BTCUSDT_5m": 15618,
+    "BTCUSDT_15m": 5206,
+    "ETHUSDT_5m": 15618,
+    "ETHUSDT_15m": 5206,
+    "SOLUSDT_5m": 15618,
+    "SOLUSDT_15m": 5206
+  },
+  "swarm_preset": "smc_orderflow_5",
+  "decision_stride": {
+    "5m": 24,
+    "15m": 8
+  },
+  "generation": {}
+}
