@@ -1,0 +1,235 @@
+import React, { useEffect, useState } from 'react'
+import { AppSettings } from './types'
+
+type Props = {
+  open: boolean
+  apiToken: string
+  onTokenChange: (token: string) => void
+  onClose: () => void
+  onSaved: (settings: AppSettings) => void
+}
+
+export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, onClose, onSaved }) => {
+  const [llmBaseUrl, setLlmBaseUrl] = useState('')
+  const [llmApiKey, setLlmApiKey] = useState('')
+  const [llmApiKeySet, setLlmApiKeySet] = useState(false)
+  const [llmModel, setLlmModel] = useState('')
+  const [labApiToken, setLabApiToken] = useState('')
+  const [labApiTokenSet, setLabApiTokenSet] = useState(false)
+  const [concurrency, setConcurrency] = useState(4)
+  const [feeBps, setFeeBps] = useState(10)
+  const [slippageBps, setSlippageBps] = useState(5)
+  const [dataDir, setDataDir] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    setStatusMsg(null)
+    fetch('/api/settings')
+      .then((r) => r.json())
+      .then((cfg: AppSettings) => {
+        setLlmBaseUrl(cfg.llm_base_url || '')
+        setLlmApiKey(cfg.llm_api_key_set ? cfg.llm_api_key_masked : '')
+        setLlmApiKeySet(Boolean(cfg.llm_api_key_set))
+        setLlmModel(cfg.llm_model || '')
+        setLabApiToken(cfg.lab_api_token_set ? cfg.lab_api_token_masked : '')
+        setLabApiTokenSet(Boolean(cfg.lab_api_token_set))
+        setConcurrency(Number(cfg.swarm_concurrency || 4))
+        setFeeBps(Number(cfg.default_fee_bps ?? 10))
+        setSlippageBps(Number(cfg.default_slippage_bps ?? 5))
+        setDataDir(cfg.data_dir || '')
+      })
+      .catch(() => setStatusMsg({ ok: false, text: 'Failed to load settings' }))
+  }, [open])
+
+  if (!open) return null
+
+  const authHeaders = (): Record<string, string> => {
+    const h: Record<string, string> = { 'Content-Type': 'application/json' }
+    const activeToken =
+      apiToken || (labApiToken && !labApiToken.includes('••••') ? labApiToken.trim() : '')
+    if (activeToken) h.Authorization = `Bearer ${activeToken}`
+    return h
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    setStatusMsg(null)
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          llm_base_url: llmBaseUrl,
+          llm_api_key: llmApiKey,
+          llm_model: llmModel,
+          lab_api_token: labApiToken,
+          swarm_concurrency: concurrency,
+          default_fee_bps: feeBps,
+          default_slippage_bps: slippageBps,
+        }),
+      })
+      const payload = await res.json()
+      if (!res.ok) {
+        setStatusMsg({ ok: false, text: payload.detail || `Failed to save settings (${res.status}).` })
+        return
+      }
+      const saved: AppSettings = payload
+      if (labApiToken && !labApiToken.includes('••••')) {
+        onTokenChange(labApiToken.trim())
+      }
+      setLlmApiKey(saved.llm_api_key_set ? saved.llm_api_key_masked : '')
+      setLlmApiKeySet(Boolean(saved.llm_api_key_set))
+      setLabApiToken(saved.lab_api_token_set ? saved.lab_api_token_masked : '')
+      setLabApiTokenSet(Boolean(saved.lab_api_token_set))
+      setStatusMsg({ ok: true, text: 'Settings saved to persistent app-data directory.' })
+      onSaved(saved)
+    } catch {
+      setStatusMsg({ ok: false, text: 'Failed to save settings.' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleTestLlm = async () => {
+    setTesting(true)
+    setStatusMsg(null)
+    try {
+      const res = await fetch('/api/settings/test-llm', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          llm_base_url: llmBaseUrl,
+          llm_api_key: llmApiKey,
+          llm_model: llmModel,
+        }),
+      })
+      const out = await res.json()
+      if (!res.ok) {
+        setStatusMsg({ ok: false, text: out.detail || `Connection test rejected (${res.status}).` })
+        return
+      }
+      if (out.ok) {
+        setStatusMsg({
+          ok: true,
+          text: `Connected (${out.model}, ${out.latency_ms}ms): ${out.message || 'OK'}`,
+        })
+      } else {
+        setStatusMsg({ ok: false, text: out.message || out.error || 'Connection test failed.' })
+      }
+    } catch {
+      setStatusMsg({ ok: false, text: 'Network error testing LLM endpoint.' })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Settings">
+        <div className="modal-header">
+          <div>
+            <h2>Settings &amp; Model Configuration</h2>
+            <p className="muted">Paper-only local config · stored in {dataDir || 'app data dir'}</p>
+          </div>
+          <button className="btn-xs" onClick={onClose}>Close</button>
+        </div>
+
+        <div className="modal-body">
+          <label className="field">
+            <span>LLM Base URL (OpenAI, OpenRouter, Ollama, Groq, LM Studio)</span>
+            <input
+              type="text"
+              placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1"
+              value={llmBaseUrl}
+              onChange={(e) => setLlmBaseUrl(e.target.value)}
+            />
+          </label>
+
+          <label className="field">
+            <span>LLM API Key {llmApiKeySet ? '(saved — masked)' : '(optional for local Ollama)'}</span>
+            <input
+              type="password"
+              placeholder="sk-... (never shown in logs or responses)"
+              value={llmApiKey}
+              onChange={(e) => setLlmApiKey(e.target.value)}
+            />
+          </label>
+
+          <label className="field">
+            <span>Default LLM Model</span>
+            <input
+              type="text"
+              placeholder="gpt-4o-mini / llama3.1 / qwen2.5:7b"
+              value={llmModel}
+              onChange={(e) => setLlmModel(e.target.value)}
+            />
+          </label>
+
+          <label className="field">
+            <span>Optional Headless API Token (LAB_API_TOKEN) {labApiTokenSet ? '(saved)' : ''}</span>
+            <input
+              type="password"
+              placeholder="Bearer token for external headless agents"
+              value={labApiToken}
+              onChange={(e) => setLabApiToken(e.target.value)}
+            />
+          </label>
+
+          <div className="field-grid">
+            <label className="field">
+              <span>Swarm Concurrency ({concurrency})</span>
+              <input
+                type="number"
+                min={1}
+                max={16}
+                value={concurrency}
+                onChange={(e) => setConcurrency(Number(e.target.value))}
+              />
+            </label>
+            <label className="field">
+              <span>Default Fee (bps)</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={feeBps}
+                onChange={(e) => setFeeBps(Number(e.target.value))}
+              />
+            </label>
+            <label className="field">
+              <span>Default Slippage (bps)</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={slippageBps}
+                onChange={(e) => setSlippageBps(Number(e.target.value))}
+              />
+            </label>
+          </div>
+
+          {statusMsg && (
+            <div className={`settings-status ${statusMsg.ok ? 'ok' : 'err'}`}>
+              {statusMsg.text}
+            </div>
+          )}
+        </div>
+
+        <div className="modal-footer">
+          <button onClick={handleTestLlm} disabled={testing || saving}>
+            {testing ? 'Testing...' : 'Test LLM Connection'}
+          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={onClose}>Cancel</button>
+            <button className="primary" onClick={handleSave} disabled={saving}>
+              {saving ? 'Saving...' : 'Save Settings'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

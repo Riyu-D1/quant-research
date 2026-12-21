@@ -1,0 +1,90 @@
+name: Build Chart Agent Lab macOS App
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'chart-lab-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install backend & PyInstaller dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install fastapi "uvicorn[standard]" websockets requests httpx pydantic pyinstaller
+
+      - name: Build frontend
+        working-directory: chart_agent_lab/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build standalone backend binary (PyInstaller)
+        working-directory: chart_agent_lab/backend
+        run: |
+          pyinstaller --clean --noconfirm chart_lab_backend.spec
+
+      - name: Smoke-test packaged backend binary
+        run: |
+          mkdir -p /tmp/chart-lab-smoke
+          CHART_LAB_DATA_DIR=/tmp/chart-lab-smoke ./chart_agent_lab/backend/dist/chart-lab-backend --host 127.0.0.1 --port 18765 &
+          PID=$!
+          trap "kill $PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18765/api/health; then
+              echo ""
+              echo "Packaged backend health check passed!"
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "Backend failed health check"
+          exit 1
+
+      - name: Stage backend binary for Electron
+        run: |
+          mkdir -p chart_agent_lab/desktop/bin
+          cp chart_agent_lab/backend/dist/chart-lab-backend chart_agent_lab/desktop/bin/chart-lab-backend
+          chmod +x chart_agent_lab/desktop/bin/chart-lab-backend
+
+      - name: Install Electron desktop dependencies and package macOS DMG/ZIP
+        working-directory: chart_agent_lab/desktop
+        run: |
+          npm install
+          npm run check
+          npm run dist:mac
+
+      - name: Upload macOS .dmg and .zip artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChartAgentLab-macos-arm64
+          path: |
+            chart_agent_lab/desktop/release/*.dmg
+            chart_agent_lab/desktop/release/*.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on chart-lab-v* tag
+        if: startsWith(github.ref, 'refs/tags/chart-lab-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            chart_agent_lab/desktop/release/*.dmg
+            chart_agent_lab/desktop/release/*.zip

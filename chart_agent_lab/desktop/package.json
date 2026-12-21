@@ -1,0 +1,61 @@
+{
+  "name": "chart-agent-lab-desktop",
+  "productName": "ChartAgentLab",
+  "version": "3.0.0",
+  "description": "Standalone macOS desktop app for Chart Agent Lab — real-time multi-agent swarms, causal pattern recognition, and paper-only online learning.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac --arm64 --publish never",
+    "check": "node --check main.js"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.chartagentlab.desktop",
+    "productName": "ChartAgentLab",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "loading.html",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bin",
+        "to": "bin",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.finance",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "title": "ChartAgentLab",
+      "artifactName": "ChartAgentLab-${version}-arm64.dmg"
+    }
+  }
+}

@@ -26,6 +26,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const [renderTick, setRenderTick] = useState(0)
   const [dims, setDims] = useState({ width: 800, height: 480 })
+  const colorOf = (name: string, fallback = '#68d5bc') => replay?.agents[name]?.color || AGENT_COLORS[name] || fallback
 
   // Initialize lightweight-charts once
   useEffect(() => {
@@ -102,7 +103,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
     if (replay) {
       for (const [name, agent] of Object.entries(replay.agents)) {
         if (!selected[name]) continue
-        const color = AGENT_COLORS[name] || '#68d5bc'
+        const color = colorOf(name)
         for (const t of agent.trades) {
           if (t.opened_index <= cursor && t.opened_time) {
             markers.push({
@@ -183,7 +184,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
       if (x !== null && y !== null) {
         agentCursors.push({
           name,
-          color: AGENT_COLORS[name] || '#68d5bc',
+          color: colorOf(name),
           x: Math.max(24, Math.min(dims.width - 140, x - idxOffset * 6)),
           y: Math.max(18, Math.min(dims.height - 28, y + (idxOffset - 1.5) * 18)),
           action: c.action,
@@ -214,7 +215,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
       if (!selected[name]) continue
       const openTrade = agent.trades.find(t => t.opened_index <= cursor && (t.closed_index === null || t.closed_index > cursor))
       if (openTrade) {
-        slTpLines.push({ agent: name, color: AGENT_COLORS[name] || '#68d5bc', sl: openTrade.stop_loss, tp: openTrade.take_profit })
+        slTpLines.push({ agent: name, color: colorOf(name), sl: openTrade.stop_loss, tp: openTrade.take_profit })
       }
     }
   }
@@ -229,7 +230,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
         {visibleDrawings
           .filter(d => d.kind === 'zone')
           .map((d, i) => {
-            const color = AGENT_COLORS[d.agent] || '#38bdf8'
+            const color = colorOf(d.agent, '#38bdf8')
             const yTop = yOf(Number(d.values.high))
             const yBot = yOf(Number(d.values.low))
             if (yTop === null || yBot === null) return null
@@ -281,7 +282,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
           .filter(d => d.kind === 'measure')
           .slice(-4)
           .map((d, i) => {
-            const color = AGENT_COLORS[d.agent] || '#bb6bd9'
+            const color = colorOf(d.agent, '#bb6bd9')
             const x1 = xOf(Number(d.values.t1))
             const x2 = xOf(Number(d.values.t2))
             const y1 = yOf(Number(d.values.p1))
@@ -329,7 +330,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
           .filter(d => d.kind === 'level')
           .slice(-10)
           .map((d, i) => {
-            const color = AGENT_COLORS[d.agent] || '#f2c94c'
+            const color = colorOf(d.agent, '#f2c94c')
             const y = yOf(Number(d.values.price))
             if (y === null) return null
             return (
@@ -374,7 +375,7 @@ export function ChartCanvas({ candles, replay, cursor, selected, externalState }
           .filter(d => d.kind === 'note')
           .slice(-12)
           .map((d, i) => {
-            const color = AGENT_COLORS[d.agent] || '#68d5bc'
+            const color = colorOf(d.agent)
             const x = xOf(Number(d.values.time || d.time))
             const y = yOf(Number(d.values.price))
             if (x === null || y === null) return null
