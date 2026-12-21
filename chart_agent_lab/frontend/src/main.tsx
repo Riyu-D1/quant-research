@@ -438,6 +438,13 @@ function App() {
           const next = idx >= 0 ? prev.map((c, i) => (i === idx ? msg.candle : c)) : [...prev, msg.candle].sort((a, b) => a.open_time - b.open_time)
           setCursor(next.length - 1)
           if (msg.snapshot) {
+            if (Array.isArray(msg.snapshot.triggered_alerts) && msg.snapshot.triggered_alerts.length > 0) {
+              const fired: AlertEvent[] = msg.snapshot.triggered_alerts
+              setAlertToasts(prev => [...fired, ...prev].slice(0, 4))
+              for (const ev of fired) {
+                fireDesktopNotification(ev.title, ev.message, ev.id)
+              }
+            }
             if (msg.snapshot.swarm) setSwarm(msg.snapshot.swarm)
             if (msg.snapshot.consensus) {
               setConsensus(msg.snapshot.consensus)
@@ -731,6 +738,9 @@ function App() {
             setSymbol(profile.symbol)
             setFeeBps(profile.fee_bps)
             setSlippageBps(profile.slippage_bps)
+            if (!profile.supports_live_ws && runMode === 'live') {
+              setRunMode('replay')
+            }
           }}
         />
 

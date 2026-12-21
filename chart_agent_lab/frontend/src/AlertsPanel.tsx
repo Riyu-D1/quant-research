@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AlertEvent, AlertRule } from './types'
 
+const API = import.meta.env.VITE_API_URL ?? ''
+
 type Props = {
   symbol: string
   currentPrice: number
@@ -25,7 +27,7 @@ export function AlertsPanel({ symbol, currentPrice, apiToken }: Props) {
   }, [apiToken])
 
   const load = useCallback(() => {
-    fetch('/api/alerts', { headers: headers() })
+    fetch(`${API}/api/alerts`, { headers: headers() })
       .then(r => (r.ok ? r.json() : null))
       .then((d: { rules?: AlertRule[]; events?: AlertEvent[] } | null) => {
         if (!d) return
@@ -53,7 +55,7 @@ export function AlertsPanel({ symbol, currentPrice, apiToken }: Props) {
         : kind === 'pattern'
           ? { pattern_name: patternName }
           : { min_conviction: Number(minConviction), side }
-    const r = await fetch('/api/alerts', {
+    const r = await fetch(`${API}/api/alerts`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ kind, symbol, config, cooldown_sec: 60 }),
@@ -68,7 +70,7 @@ export function AlertsPanel({ symbol, currentPrice, apiToken }: Props) {
   }
 
   const removeAlert = async (id: string) => {
-    const r = await fetch(`/api/alerts/${encodeURIComponent(id)}`, {
+    const r = await fetch(`${API}/api/alerts/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: headers(),
     })
