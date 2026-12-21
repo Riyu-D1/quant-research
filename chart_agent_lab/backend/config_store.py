@@ -176,12 +176,26 @@ class ConfigStore:
             _apply_env({**current, **clear_flags})
         return self.load_public()
 
+    def sync_from_disk(self) -> dict[str, Any]:
+        cfg = self.load_raw()
+        _apply_env(cfg)
+        return cfg
+
     def test_llm_connection(self, override: dict[str, Any] | None = None) -> dict[str, Any]:
         cfg = self.load_raw()
-        base_url = str((override or {}).get("llm_base_url") or cfg.get("llm_base_url") or "").strip().rstrip("/")
+        saved_url = str(cfg.get("llm_base_url") or "").strip().rstrip("/")
+        override_url = str((override or {}).get("llm_base_url") or "").strip().rstrip("/")
+        base_url = override_url or saved_url
         model = str((override or {}).get("llm_model") or cfg.get("llm_model") or "").strip()
         raw_key = str((override or {}).get("llm_api_key") or "").strip()
-        api_key = raw_key if (raw_key and MASK_SENTINEL not in raw_key) else str(cfg.get("llm_api_key") or "")
+        url_changed = bool(override_url and override_url != saved_url)
+        if raw_key and MASK_SENTINEL not in raw_key:
+            api_key = raw_key
+        elif url_changed:
+            # Never send a saved API key to a different override URL
+            api_key = ""
+        else:
+            api_key = str(cfg.get("llm_api_key") or "")
 
         if not base_url:
             return {"ok": False, "status_code": 0, "model": model, "latency_ms": 0, "message": "LLM base URL is required"}

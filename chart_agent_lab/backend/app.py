@@ -16,8 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from .api import require_token, set_active_candles
 from .api import router as agent_router
-from .api import set_active_candles
 from .config_store import ConfigStore, get_data_dir, get_db_path
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl
@@ -29,7 +29,7 @@ app = FastAPI(title="Chart Agent Lab", version="3.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(agent_router)
 config_store = ConfigStore()
-_initial_cfg = config_store.load_raw()
+_initial_cfg = config_store.sync_from_disk()
 swarm_manager = SwarmManager(concurrency=int(_initial_cfg.get("swarm_concurrency", 4)))
 memory = TradeMemory(get_db_path())
 guard = SelfHealingGuard()
@@ -252,14 +252,16 @@ def get_settings() -> dict[str, Any]:
 
 
 @app.post("/api/settings")
-def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
+def update_settings(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
     saved = config_store.save(payload)
     swarm_manager.set_concurrency(int(saved.get("swarm_concurrency", 4)))
     return saved
 
 
 @app.post("/api/settings/test-llm")
-def test_llm(payload: dict[str, Any]) -> dict[str, Any]:
+def test_llm(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
     return config_store.test_llm_connection(payload)
 
 
@@ -269,7 +271,8 @@ def swarm_state() -> dict[str, Any]:
 
 
 @app.post("/api/swarm/preset")
-def swarm_preset(payload: dict[str, Any]) -> dict[str, Any]:
+def swarm_preset(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
     preset_id = str(payload.get("preset_id", "smc_orderflow_5"))
     try:
         return swarm_manager.load_preset(preset_id)
@@ -278,7 +281,8 @@ def swarm_preset(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/swarm/custom")
-def swarm_custom(payload: dict[str, Any]) -> dict[str, Any]:
+def swarm_custom(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
     return swarm_manager.launch_custom(
         count=int(payload.get("count", 6)),
         llm_count=int(payload.get("llm_count", 0)),
@@ -288,7 +292,8 @@ def swarm_custom(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/swarm/agents")
-def swarm_add_agent(payload: dict[str, Any]) -> dict[str, Any]:
+def swarm_add_agent(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
     try:
         agent = swarm_manager.add_agent(
             name=payload.get("name"),
@@ -303,7 +308,8 @@ def swarm_add_agent(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/swarm/agents/{agent_id}/clone")
-def swarm_clone_agent(agent_id: str) -> dict[str, Any]:
+def swarm_clone_agent(agent_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
     try:
         agent = swarm_manager.clone_agent(agent_id)
         return {"agent": agent.to_dict(), "swarm": swarm_manager.state()}
@@ -312,7 +318,12 @@ def swarm_clone_agent(agent_id: str) -> dict[str, Any]:
 
 
 @app.post("/api/swarm/agents/{agent_id}/status")
-def swarm_agent_status(agent_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def swarm_agent_status(
+    agent_id: str,
+    payload: dict[str, Any],
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
     try:
         agent = swarm_manager.set_agent_status(agent_id, str(payload.get("status", "running")))
         return {"agent": agent.to_dict(), "swarm": swarm_manager.state()}
@@ -321,14 +332,16 @@ def swarm_agent_status(agent_id: str, payload: dict[str, Any]) -> dict[str, Any]
 
 
 @app.delete("/api/swarm/agents/{agent_id}")
-def swarm_remove_agent(agent_id: str) -> dict[str, Any]:
+def swarm_remove_agent(agent_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
     if not swarm_manager.remove_agent(agent_id):
         raise HTTPException(status_code=404, detail="agent not found")
     return {"removed": agent_id, "swarm": swarm_manager.state()}
 
 
 @app.post("/api/swarm/pause")
-def swarm_pause(payload: dict[str, Any]) -> dict[str, Any]:
+def swarm_pause(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
     return swarm_manager.set_swarm_paused(bool(payload.get("paused", False)))
 
 
