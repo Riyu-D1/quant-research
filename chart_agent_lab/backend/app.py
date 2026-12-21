@@ -898,7 +898,8 @@ async def _build_live_agent_update(
             for ev in pro_broker.process_bar(symbol, latest):
                 if ev.get("event") == "position_closed":
                     notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
-                    pnl_pct = float(ev.get("net_pnl", 0.0)) / notional
+                    rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))
+                    pnl_pct = rt_pnl / notional
                     regime_learner.record_session_regime_trade(
                         "pro_broker",
                         str(ev.get("session") or "Off-hours"),
@@ -1443,7 +1444,8 @@ def broker_close_position(
         raise HTTPException(status_code=404, detail="Open position not found")
     # Update regime-aware learner using the closed position's own entry (session, regime)
     pos_notional = max(res["entry_price"] * res["closed_qty"], 1e-9)
-    pnl_pct = res["net_pnl"] / pos_notional
+    rt_pnl = float(res.get("roundtrip_net_pnl", res["net_pnl"]))
+    pnl_pct = rt_pnl / pos_notional
     r_mult = pnl_pct / 0.01
     entry_session = str(res.get("session") or "Off-hours")
     entry_regime = str(res.get("regime") or "Low-Vol Range")

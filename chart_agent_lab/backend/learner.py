@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -88,6 +89,7 @@ class PatternRegimeLearner:
     _by_agent_pattern_regime: dict[str, dict[tuple[str, str], SetupStats]] = field(default_factory=dict)
     _by_agent_session_regime: dict[str, dict[tuple[str, str], SetupStats]] = field(default_factory=dict)
     _history: dict[str, list[ClosedTradeRecord]] = field(default_factory=dict)
+    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
     def record_closed_trade(
         self,
@@ -244,29 +246,30 @@ class PatternRegimeLearner:
         persist_broker: Any | None = None,
     ) -> float:
         """Update per-(session, regime) stats with exponential decay and return updated weight."""
-        key = (session or "Off-hours", regime or "Low-Vol Range")
-        buckets = self._by_agent_session_regime.setdefault(agent, {})
-        stats = buckets.setdefault(key, SetupStats(alpha=2.0, beta=2.0))
-        # Exponential decay toward Beta(2, 2) prior to adapt to shifting markets without overfitting
-        if stats.trades > 0:
-            stats.alpha = 2.0 + (stats.alpha - 2.0) * self.regime_decay
-            stats.beta = 2.0 + (stats.beta - 2.0) * self.regime_decay
-        stats.update(net_pnl_pct, r_multiple, fee_drag, self.ewma_alpha)
-        weight = self.get_regime_weight(agent, key[0], key[1])
-        if persist_broker is not None and hasattr(persist_broker, "save_learner_weight"):
-            persist_broker.save_learner_weight(
-                agent=agent,
-                session=key[0],
-                regime=key[1],
-                trades=stats.trades,
-                wins=stats.wins,
-                alpha=stats.alpha,
-                beta=stats.beta,
-                ewma_r=stats.ewma_r,
-                ewma_pnl=stats.ewma_net_pnl_pct,
-                weight=weight,
-            )
-        return weight
+        with self._lock:
+            key = (session or "Off-hours", regime or "Low-Vol Range")
+            buckets = self._by_agent_session_regime.setdefault(agent, {})
+            stats = buckets.setdefault(key, SetupStats(alpha=2.0, beta=2.0))
+            # Exponential decay toward Beta(2, 2) prior to adapt to shifting markets without overfitting
+            if stats.trades > 0:
+                stats.alpha = 2.0 + (stats.alpha - 2.0) * self.regime_decay
+                stats.beta = 2.0 + (stats.beta - 2.0) * self.regime_decay
+            stats.update(net_pnl_pct, r_multiple, fee_drag, self.ewma_alpha)
+            weight = self.get_regime_weight(agent, key[0], key[1])
+            if persist_broker is not None and hasattr(persist_broker, "save_learner_weight"):
+                persist_broker.save_learner_weight(
+                    agent=agent,
+                    session=key[0],
+                    regime=key[1],
+                    trades=stats.trades,
+                    wins=stats.wins,
+                    alpha=stats.alpha,
+                    beta=stats.beta,
+                    ewma_r=stats.ewma_r,
+                    ewma_pnl=stats.ewma_net_pnl_pct,
+                    weight=weight,
+                )
+            return weight
 
     def get_regime_weight(self, agent: str, session: str, regime: str) -> float:
         """Return shrunk agent weight in [0.25, 2.0] for `(session, regime)` (prior = 1.0)."""

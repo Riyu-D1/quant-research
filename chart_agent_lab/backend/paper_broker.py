@@ -128,7 +128,8 @@ class ProPaperBroker:
                 opened_at INTEGER NOT NULL,
                 session TEXT NOT NULL DEFAULT 'Off-hours',
                 regime TEXT NOT NULL DEFAULT 'Low-Vol Range',
-                notes TEXT NOT NULL DEFAULT ''
+                notes TEXT NOT NULL DEFAULT '',
+                entry_fee REAL NOT NULL DEFAULT 0.0
             );
             CREATE TABLE IF NOT EXISTS working_orders (
                 id TEXT PRIMARY KEY,
@@ -189,6 +190,10 @@ class ProPaperBroker:
             );
             """
         )
+        # Migrate older positions tables lacking entry_fee
+        pos_cols = {row[1] for row in self.conn.execute("PRAGMA table_info(positions)").fetchall()}
+        if "entry_fee" not in pos_cols:
+            self.conn.execute("ALTER TABLE positions ADD COLUMN entry_fee REAL NOT NULL DEFAULT 0.0")
         row = self.conn.execute("SELECT id FROM broker_state WHERE id = 1").fetchone()
         if row is None:
             now = time.time()
@@ -507,10 +512,11 @@ class ProPaperBroker:
             sl = stop_loss if stop_loss is not None else existing["stop_loss"]
             tp = take_profit if take_profit is not None else existing["take_profit"]
             tr = trailing_stop_pct if trailing_stop_pct is not None else existing["trailing_stop_pct"]
+            old_entry_fee = float(existing["entry_fee"] or 0.0)
             self.conn.execute(
                 """UPDATE positions SET qty = ?, entry_price = ?, stop_loss = ?, take_profit = ?,
-                   trailing_stop_pct = ? WHERE symbol = ?""",
-                (new_qty, avg_px, sl, tp, tr, symbol),
+                   trailing_stop_pct = ?, entry_fee = ? WHERE symbol = ?""",
+                (new_qty, avg_px, sl, tp, tr, old_entry_fee + fee_usd, symbol),
             )
         else:
             # Open new position (reserve entry notional + fee from cash)
@@ -524,8 +530,8 @@ class ProPaperBroker:
             self.conn.execute(
                 """INSERT INTO positions(
                        symbol, side, qty, entry_price, stop_loss, take_profit,
-                       trailing_stop_pct, trailing_anchor, opened_at, session, regime, notes
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       trailing_stop_pct, trailing_anchor, opened_at, session, regime, notes, entry_fee
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     symbol,
                     side,
@@ -539,6 +545,7 @@ class ProPaperBroker:
                     session,
                     regime,
                     reason,
+                    fee_usd,
                 ),
             )
         self._update_cash(st["cash"] - notional - fee_usd, st["realized_pnl"] - fee_usd)
@@ -570,6 +577,9 @@ class ProPaperBroker:
         q = max(0.0, min(close_qty, total_qty))
         gross_pnl = (exit_price - entry_px) * q if side == "long" else (entry_px - exit_price) * q
         net_pnl = gross_pnl - fee_usd
+        pos_entry_fee = float(pos["entry_fee"] or 0.0)
+        entry_fee_part = pos_entry_fee * (q / total_qty) if total_qty > 0 else 0.0
+        roundtrip_net_pnl = net_pnl - entry_fee_part
         released_basis = entry_px * q
 
         st = self._get_state_row()
@@ -579,7 +589,11 @@ class ProPaperBroker:
         if rem_qty <= 1e-9:
             self.conn.execute("DELETE FROM positions WHERE symbol = ?", (sym,))
         else:
-            self.conn.execute("UPDATE positions SET qty = ? WHERE symbol = ?", (rem_qty, sym))
+            rem_entry_fee = max(0.0, pos_entry_fee - entry_fee_part)
+            self.conn.execute(
+                "UPDATE positions SET qty = ?, entry_fee = ? WHERE symbol = ?",
+                (rem_qty, rem_entry_fee, sym),
+            )
 
         tid = f"trd-{uuid.uuid4().hex[:8]}"
         self.conn.execute(
@@ -614,7 +628,9 @@ class ProPaperBroker:
             "exit_price": round(exit_price, 6),
             "gross_pnl": round(gross_pnl, 4),
             "fee_usd": round(fee_usd, 4),
+            "entry_fee_usd": round(entry_fee_part, 4),
             "net_pnl": round(net_pnl, 4),
+            "roundtrip_net_pnl": round(roundtrip_net_pnl, 4),
             "reason": reason,
             "session": str(pos["session"]),
             "regime": str(pos["regime"]),
@@ -882,18 +898,19 @@ class ProPaperBroker:
         ewma_pnl: float,
         weight: float,
     ) -> None:
-        self.conn.execute(
-            """INSERT INTO learner_weights(
-                   agent, session, regime, trades, wins, alpha, beta,
-                   ewma_r, ewma_pnl, weight, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(agent, session, regime) DO UPDATE SET
-                   trades=excluded.trades, wins=excluded.wins, alpha=excluded.alpha,
-                   beta=excluded.beta, ewma_r=excluded.ewma_r, ewma_pnl=excluded.ewma_pnl,
-                   weight=excluded.weight, updated_at=excluded.updated_at""",
-            (agent, session, regime, trades, wins, alpha, beta, ewma_r, ewma_pnl, weight, time.time()),
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                """INSERT INTO learner_weights(
+                       agent, session, regime, trades, wins, alpha, beta,
+                       ewma_r, ewma_pnl, weight, updated_at
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(agent, session, regime) DO UPDATE SET
+                       trades=excluded.trades, wins=excluded.wins, alpha=excluded.alpha,
+                       beta=excluded.beta, ewma_r=excluded.ewma_r, ewma_pnl=excluded.ewma_pnl,
+                       weight=excluded.weight, updated_at=excluded.updated_at""",
+                (agent, session, regime, trades, wins, alpha, beta, ewma_r, ewma_pnl, weight, time.time()),
+            )
+            self.conn.commit()
 
     def load_learner_weights(self) -> list[dict[str, Any]]:
         rows = self.conn.execute("SELECT * FROM learner_weights ORDER BY agent, session, regime").fetchall()
