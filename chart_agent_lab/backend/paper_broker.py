@@ -844,7 +844,7 @@ class ProPaperBroker:
                     hit_px = min(eval_open, sl) if eval_open <= sl else sl
                 elif tp is not None and eval_high >= tp:
                     hit_reason = "take_profit"
-                    hit_px = max(eval_open, tp) if eval_open >= tp else tp
+                    hit_px = tp if mid_candle else (max(eval_open, tp) if eval_open >= tp else tp)
                     is_maker_exit = True
             else:
                 if sl is not None and eval_high >= sl:
@@ -852,7 +852,7 @@ class ProPaperBroker:
                     hit_px = max(eval_open, sl) if eval_open >= sl else sl
                 elif tp is not None and eval_low <= tp:
                     hit_reason = "take_profit"
-                    hit_px = min(eval_open, tp) if eval_open <= tp else tp
+                    hit_px = tp if mid_candle else (min(eval_open, tp) if eval_open <= tp else tp)
                     is_maker_exit = True
 
             if hit_reason and hit_px is not None:
