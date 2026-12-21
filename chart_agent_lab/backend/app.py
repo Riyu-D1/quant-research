@@ -1005,7 +1005,8 @@ async def _build_live_agent_update(
                 and not ap_st.get("paused")
                 and str(promo.get("symbol") or "").upper() == symbol.strip().upper()
             ):
-                direction = str(consensus_dict.get("direction") or "").lower()
+                raw_dir = str(consensus_dict.get("direction") or "").lower()
+                direction = {"bullish": "long", "long": "long", "bearish": "short", "short": "short"}.get(raw_dir, "")
                 conviction = float(consensus_dict.get("conviction_pct", 0.0) or 0.0)
                 if direction in {"long", "short"} and conviction >= 60.0 and latest.close > 0:
                     existing_pos = next(
