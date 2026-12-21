@@ -120,6 +120,7 @@ function App() {
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [externalState, setExternalState] = useState<ExternalAgentState>({ agents: [], drawings: [], trades: [] })
   const wsRef = useRef<WebSocket | null>(null)
+  const seenAlertsRef = useRef<Set<string>>(new Set())
 
   // v5: Global Risk & Kill-Switch, Trade Autopsy, and Native MCP status
   const [riskStatus, setRiskStatus] = useState<GlobalRiskStatus | null>(null)
@@ -378,11 +379,10 @@ function App() {
     setPlaying(false)
     setErrorMsg(null)
     setLiveStatus('connecting…')
-    const seenAlerts = new Set<string>()
     const deliverAlerts = (fired: AlertEvent[]) => {
-      const fresh = fired.filter(ev => ev.id && !seenAlerts.has(ev.id))
+      const fresh = fired.filter(ev => ev.id && !seenAlertsRef.current.has(ev.id))
       if (!fresh.length) return
-      for (const ev of fresh) seenAlerts.add(ev.id)
+      for (const ev of fresh) seenAlertsRef.current.add(ev.id)
       setAlertToasts(prev => [...fresh, ...prev].slice(0, 4))
       for (const ev of fresh) {
         fireDesktopNotification(ev.title, ev.message, ev.id)
@@ -393,7 +393,10 @@ function App() {
       fetch(`${API}/api/alerts`, { headers: { Authorization: `Bearer ${apiToken}` } })
         .then(r => (r.ok ? r.json() : null))
         .then((d: { events?: AlertEvent[] } | null) => {
-          const recent = (d?.events || []).filter(ev => ev.bar_time === barTime)
+          const sym = symbol.toUpperCase()
+          const recent = (d?.events || []).filter(
+            ev => ev.bar_time === barTime && (ev.symbol || '').toUpperCase() === sym
+          )
           if (recent.length) deliverAlerts(recent)
         })
         .catch(() => {})
