@@ -1081,7 +1081,6 @@ async def live_socket(
 ) -> None:
     await websocket.accept()
     price_poller.register_active_feed(symbol)
-    runner = _resolve_swarm_runner(preset_id, symbol=symbol)
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
     iv_ms = interval_milliseconds(interval)
     collector = LiveOrderflowCollector(symbol=symbol, interval_ms=iv_ms)
