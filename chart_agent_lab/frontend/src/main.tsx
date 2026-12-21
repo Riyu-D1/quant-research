@@ -378,8 +378,27 @@ function App() {
     setPlaying(false)
     setErrorMsg(null)
     setLiveStatus('connecting…')
-    const tok = apiToken ? `&token=${encodeURIComponent(apiToken)}` : ''
-    const url = `${wsBaseUrl()}/ws/live?symbol=${symbol}&interval=${interval}&fee_bps=${feeBps}&slippage_bps=${slippageBps}&committee=${enableCommittee}&swarm=true${tok}`
+    const seenAlerts = new Set<string>()
+    const deliverAlerts = (fired: AlertEvent[]) => {
+      const fresh = fired.filter(ev => ev.id && !seenAlerts.has(ev.id))
+      if (!fresh.length) return
+      for (const ev of fresh) seenAlerts.add(ev.id)
+      setAlertToasts(prev => [...fresh, ...prev].slice(0, 4))
+      for (const ev of fresh) {
+        fireDesktopNotification(ev.title, ev.message, ev.id)
+      }
+    }
+    const syncAuthedAlerts = (barTime: number) => {
+      if (!apiToken) return
+      fetch(`${API}/api/alerts`, { headers: { Authorization: `Bearer ${apiToken}` } })
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: { events?: AlertEvent[] } | null) => {
+          const recent = (d?.events || []).filter(ev => ev.bar_time === barTime)
+          if (recent.length) deliverAlerts(recent)
+        })
+        .catch(() => {})
+    }
+    const url = `${wsBaseUrl()}/ws/live?symbol=${symbol}&interval=${interval}&fee_bps=${feeBps}&slippage_bps=${slippageBps}&committee=${enableCommittee}&swarm=true`
     const ws = new WebSocket(url)
     wsRef.current = ws
     ws.onmessage = evt => {
@@ -396,11 +415,9 @@ function App() {
         setCursor(Math.max(0, bars.length - 1))
         if (msg.snapshot) {
           if (Array.isArray(msg.snapshot.triggered_alerts) && msg.snapshot.triggered_alerts.length > 0) {
-            const fired: AlertEvent[] = msg.snapshot.triggered_alerts
-            setAlertToasts(prev => [...fired, ...prev].slice(0, 4))
-            for (const ev of fired) {
-              fireDesktopNotification(ev.title, ev.message, ev.id)
-            }
+            deliverAlerts(msg.snapshot.triggered_alerts)
+          } else if (bars.length > 0) {
+            syncAuthedAlerts(bars[bars.length - 1].open_time)
           }
           if (msg.snapshot.swarm) setSwarm(msg.snapshot.swarm)
           if (msg.snapshot.consensus) setConsensus(msg.snapshot.consensus)
@@ -440,11 +457,9 @@ function App() {
           setCursor(next.length - 1)
           if (msg.snapshot) {
             if (Array.isArray(msg.snapshot.triggered_alerts) && msg.snapshot.triggered_alerts.length > 0) {
-              const fired: AlertEvent[] = msg.snapshot.triggered_alerts
-              setAlertToasts(prev => [...fired, ...prev].slice(0, 4))
-              for (const ev of fired) {
-                fireDesktopNotification(ev.title, ev.message, ev.id)
-              }
+              deliverAlerts(msg.snapshot.triggered_alerts)
+            } else {
+              syncAuthedAlerts(msg.candle.open_time)
             }
             if (msg.snapshot.swarm) setSwarm(msg.snapshot.swarm)
             if (msg.snapshot.consensus) {
