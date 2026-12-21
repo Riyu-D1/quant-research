@@ -21,6 +21,7 @@ from .alerts import AlertEngine, compute_edge_analytics
 from .api import _auth as require_token
 from .api import clear_active_orderflow, set_active_candles, set_active_orderflow
 from .api import router as agent_router
+from .autopilot import AutopilotDesk, evaluate_promotion_gate
 from .config_store import ConfigStore, get_data_dir, get_db_path
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl
@@ -36,6 +37,7 @@ from .orderflow import (
     estimate_orderbook_walls_from_candles,
 )
 from .paper_broker import ProPaperBroker
+from .price_poller import BackgroundPricePoller
 from .regimes import tag_bar_regime
 from .replay import ReplayManager, speed_to_delay_sec
 from .risk_guard import GlobalRiskGuard, build_trade_autopsy_snapshot
@@ -53,7 +55,7 @@ from .tournament import (
     run_walk_forward_tournament,
 )
 
-app = FastAPI(title="Chart Agent Lab", version="7.0.0")
+app = FastAPI(title="Chart Agent Lab", version="8.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(agent_router)
 config_store = ConfigStore()
@@ -64,9 +66,26 @@ guard = SelfHealingGuard()
 risk_guard = GlobalRiskGuard(get_db_path())
 alert_engine = AlertEngine(get_data_dir() / "alerts.db")
 pro_broker = ProPaperBroker(get_data_dir() / "pro_broker.db")
+autopilot_desk = AutopilotDesk(get_data_dir() / "autopilot.db")
 replay_manager = ReplayManager()
 regime_learner = PatternRegimeLearner()
 regime_learner.load_from_broker(pro_broker)
+price_poller = BackgroundPricePoller(
+    pro_broker,
+    risk_guard=risk_guard,
+    regime_learner=regime_learner,
+    interval_sec=5.0,
+)
+
+
+@app.on_event("startup")
+async def _start_background_services() -> None:
+    price_poller.start()
+
+
+@app.on_event("shutdown")
+async def _stop_background_services() -> None:
+    await price_poller.stop()
 mcp_server = MCPChartServer(
     get_risk_guard=lambda: risk_guard,
     get_memory=lambda: memory,
@@ -295,13 +314,15 @@ def dataset_format(payload: dict[str, Any]) -> str:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "version": "7.0.0",
+        "version": "8.0.0",
         "paper_only": True,
         "data_dir": str(get_data_dir()),
         "swarm_agents": len(swarm_manager.agents),
         "mcp_tools": len(mcp_server.list_tools()),
         "emergency_paused": risk_guard.emergency_paused,
         "alert_rules": len(alert_engine.list_rules()),
+        "price_poller_running": price_poller._running,
+        "autopilot_enabled": autopilot_desk.status()["enabled"],
         "server_ts_ms": int(time.time() * 1000),
     }
 
@@ -895,6 +916,7 @@ async def _build_live_agent_update(
             slippage_bps=server_slip,
         )
         if expose_alerts:
+            price_poller.mark_bar_processed(symbol, int(latest.open_time))
             for ev in pro_broker.process_bar(symbol, latest):
                 if ev.get("event") == "position_closed":
                     notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
@@ -992,6 +1014,7 @@ async def live_socket(
     preset_id: str | None = None,
 ) -> None:
     await websocket.accept()
+    price_poller.register_active_feed(symbol)
     runner = _resolve_swarm_runner(preset_id)
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
     iv_ms = interval_milliseconds(interval)
@@ -1167,6 +1190,7 @@ async def live_socket(
     except WebSocketDisconnect:
         return
     finally:
+        price_poller.unregister_active_feed(symbol)
         clear_active_orderflow(collector)
 
 
@@ -1466,6 +1490,224 @@ def broker_flatten_all(authorization: str | None = Header(default=None)) -> dict
     from . import api as external_api
 
     return pro_broker.flatten_all(mark_prices=external_api.get_last_prices_by_symbol(), reason="flatten_all")
+
+
+# --- v8 Autonomous Paper-Trading Desk, System Diagnostics & Zero-Config Onboarding ---
+
+
+@app.get("/api/autopilot/status")
+def autopilot_status_endpoint(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    return {
+        **autopilot_desk.status(),
+        "poller": price_poller.status(),
+        "emergency_paused": risk_guard.emergency_paused,
+    }
+
+
+@app.post("/api/autopilot/run-tournament")
+def autopilot_run_tournament_endpoint(
+    payload: dict[str, Any] | None = None,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    body = payload or {}
+    symbol = str(body.get("symbol") or "BTCUSDT").strip().upper()
+    interval = str(body.get("interval") or "5m").strip()
+    source_pref = str(body.get("source") or "auto").strip()
+    limit = max(120, min(int(body.get("limit", 240)), 500))
+    n_splits = max(1, min(int(body.get("n_splits", 3)), 5))
+    prof = classify_symbol(symbol)
+    fee_bps = float(body.get("fee_bps", prof.fee_bps))
+    slippage_bps = float(body.get("slippage_bps", prof.slippage_bps))
+    dd_limit = float(body.get("max_drawdown_limit_pct", autopilot_desk.max_drawdown_limit_pct))
+
+    candles, used_source = _load_candles(symbol, interval, limit, source_pref)
+    result = run_walk_forward_tournament(
+        candles,
+        symbol=symbol,
+        interval=interval,
+        source=used_source,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        n_splits=n_splits,
+    )
+    ranked: list[dict[str, Any]] = []
+    for entry in result.get("leaderboard", []):
+        if entry.get("kind") == "benchmark":
+            continue
+        cand = {
+            "name": entry.get("name"),
+            "preset_id": entry.get("preset_id") or entry.get("name"),
+            "kind": entry.get("kind"),
+            "verdict": entry.get("badge") or entry.get("verdict") or "KILL",
+            "sharpe_1x": float(entry.get("net_sharpe", 0.0) or 0.0),
+            "sharpe_2x": float(entry.get("stress_2x_sharpe", 0.0) or 0.0),
+            "max_drawdown_pct": abs(float(entry.get("max_drawdown_pct", 0.0) or 0.0)),
+            "win_rate": float(entry.get("win_rate", 0.0) or 0.0),
+            "dsr": float(entry.get("dsr", 0.0) or 0.0),
+            "trades": int(entry.get("oos_trades", 0) or 0),
+            "oos_expected_slippage_bps": slippage_bps,
+        }
+        gate = evaluate_promotion_gate(cand, max_drawdown_limit_pct=dd_limit)
+        cand["gate"] = gate.to_dict()
+        ranked.append(cand)
+    ranked.sort(key=lambda c: (1 if c["gate"]["eligible"] else 0, c["sharpe_2x"], c["sharpe_1x"]), reverse=True)
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "source": used_source,
+        "ranked_candidates": ranked,
+        "tournament_id": result.get("run_id"),
+    }
+
+
+@app.post("/api/autopilot/promote")
+def autopilot_promote_endpoint(
+    payload: dict[str, Any],
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    candidate = payload.get("candidate") if isinstance(payload.get("candidate"), dict) else payload
+    symbol = str(payload.get("symbol") or candidate.get("symbol") or "BTCUSDT").strip().upper()
+    interval = str(payload.get("interval") or candidate.get("interval") or "5m").strip()
+    manual_override = bool(payload.get("manual_override", False))
+    dd_limit = float(payload.get("max_drawdown_limit_pct", autopilot_desk.max_drawdown_limit_pct))
+    try:
+        promo = autopilot_desk.promote(
+            candidate,
+            symbol=symbol,
+            interval=interval,
+            manual_override=manual_override,
+            max_drawdown_limit_pct=dd_limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"promotion": promo, "status": autopilot_desk.status()}
+
+
+@app.post("/api/autopilot/check-drift")
+def autopilot_check_drift_endpoint(
+    payload: dict[str, Any] | None = None,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    body = payload or {}
+    snap = pro_broker.snapshot()
+    closed = pro_broker.list_closed_trades(100)
+    init_eq = max(float(snap.get("initial_equity", 10_000.0)), 1.0)
+    cur_eq = float(snap.get("equity", init_eq))
+    curve = snap.get("equity_curve") or []
+    peak_eq = max([init_eq, cur_eq, *(float(pt.get("equity", init_eq)) for pt in curve)])
+    dd_pct = max(0.0, (peak_eq - cur_eq) / max(peak_eq, 1.0) * 100.0)
+    if "current_drawdown_pct" in body:
+        dd_pct = abs(float(body["current_drawdown_pct"]))
+    risk_limit = float(body.get("risk_drawdown_limit_pct", risk_guard.max_daily_drawdown_pct))
+    live_slip = float(body["live_avg_slippage_bps"]) if "live_avg_slippage_bps" in body else None
+    drift = autopilot_desk.evaluate_drift(
+        live_trades=closed,
+        current_drawdown_pct=dd_pct,
+        risk_drawdown_limit_pct=risk_limit,
+        live_avg_slippage_bps=live_slip,
+        risk_guard=risk_guard,
+        alert_engine=alert_engine,
+    )
+    return {"drift": drift, "status": autopilot_desk.status()}
+
+
+@app.post("/api/autopilot/pause")
+def autopilot_pause_endpoint(
+    payload: dict[str, Any] | None = None,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    reason = str((payload or {}).get("reason") or "Manual pause from Autopilot UI")
+    return autopilot_desk.pause(reason)
+
+
+@app.post("/api/autopilot/resume")
+def autopilot_resume_endpoint(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    return autopilot_desk.resume()
+
+
+@app.get("/api/diagnostics")
+def system_diagnostics_endpoint(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    data_dir = get_data_dir()
+    db_files = {
+        "memory_db": (get_db_path().exists(), get_db_path().stat().st_size if get_db_path().exists() else 0),
+        "pro_broker_db": (pro_broker.db_path.exists(), pro_broker.db_path.stat().st_size if pro_broker.db_path.exists() else 0),
+        "autopilot_db": (autopilot_desk.db_path.exists(), autopilot_desk.db_path.stat().st_size if autopilot_desk.db_path.exists() else 0),
+        "alerts_db": ((data_dir / "alerts.db").exists(), (data_dir / "alerts.db").stat().st_size if (data_dir / "alerts.db").exists() else 0),
+    }
+    from . import api as external_api
+
+    of_collector = getattr(external_api, "_active_orderflow", None)
+    ollama_models = config_store.discover_ollama_models()
+    return {
+        "version": "8.0.0",
+        "paper_only": True,
+        "backend": {
+            "status": "ok",
+            "data_dir": str(data_dir),
+            "server_ts_ms": int(time.time() * 1000),
+            "swarm_agents": len(swarm_manager.agents),
+        },
+        "sqlite": {
+            name: {"exists": exists, "size_bytes": size}
+            for name, (exists, size) in db_files.items()
+        },
+        "price_poller": price_poller.status(),
+        "live_feed": {
+            "active_symbols": price_poller.active_feed_symbols(),
+            "latency_ms": round(float(of_collector.last_latency_ms), 1) if of_collector else None,
+            "orderbook_depth_ready": bool(of_collector and of_collector.latest_book),
+        },
+        "mcp_server": {
+            "status": "ready",
+            "tools_count": len(mcp_server.list_tools()),
+            "sse_endpoint": "/mcp/sse",
+        },
+        "ollama": {
+            "available": bool(ollama_models.get("available")),
+            "models": ollama_models.get("models", []),
+            "base_url": ollama_models.get("base_url", "http://127.0.0.1:11434/v1"),
+        },
+        "risk_guard": {
+            "emergency_paused": risk_guard.emergency_paused,
+            "max_daily_drawdown_pct": risk_guard.max_daily_drawdown_pct,
+            "max_concurrent_positions": risk_guard.max_concurrent_positions,
+        },
+        "autopilot": {
+            "enabled": autopilot_desk.status()["enabled"],
+            "paused": autopilot_desk.status()["paused"],
+        },
+    }
+
+
+@app.get("/api/onboarding/status")
+def onboarding_status_endpoint() -> dict[str, Any]:
+    """Zero-config onboarding probe: reports free feeds & local Ollama without exposing any secrets."""
+    raw_cfg = config_store.load_raw()
+    ollama_info = config_store.discover_ollama_models()
+    has_byok = bool(raw_cfg.get("llm_api_key") or os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENROUTER_API_KEY"))
+    return {
+        "version": "8.0.0",
+        "zero_config_ready": True,
+        "paper_only": True,
+        "free_feeds": [
+            {"id": "binance", "label": "Crypto (Binance Vision + Coinbase)", "requires_key": False, "status": "ready"},
+            {"id": "yahoo", "label": "US Stocks & ETFs (Yahoo Finance)", "requires_key": False, "status": "ready"},
+            {"id": "fx", "label": "FX & Metals (Yahoo Finance)", "requires_key": False, "status": "ready"},
+        ],
+        "ollama": {
+            "available": bool(ollama_info.get("available")),
+            "models": ollama_info.get("models", []),
+        },
+        "has_byok_key": has_byok,
+        "algo_swarm_ready": True,
+    }
 
 
 # Serve built frontend dist on the same port when present

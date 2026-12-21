@@ -90,15 +90,17 @@ function stopBackend() {
   if (!backendProc) return
   const proc = backendProc
   backendProc = null
+  const pid = proc.pid
   try {
     proc.kill('SIGTERM')
-    setTimeout(() => {
+    const killTimer = setTimeout(() => {
       try {
-        if (!proc.killed) proc.kill('SIGKILL')
+        if (pid) process.kill(pid, 'SIGKILL')
       } catch {
         // already exited
       }
     }, 2500)
+    killTimer.unref()
   } catch {
     // ignore cleanup errors
   }
@@ -240,7 +242,23 @@ app.on('before-quit', () => {
   stopBackend()
 })
 
+app.on('will-quit', () => {
+  stopBackend()
+})
+
 app.on('window-all-closed', () => {
   stopBackend()
   app.quit()
+})
+
+process.on('exit', () => {
+  stopBackend()
+})
+process.on('SIGINT', () => {
+  stopBackend()
+  process.exit(0)
+})
+process.on('SIGTERM', () => {
+  stopBackend()
+  process.exit(0)
 })

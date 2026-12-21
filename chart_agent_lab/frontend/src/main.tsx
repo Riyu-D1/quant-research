@@ -12,6 +12,9 @@ import { StrategySandboxPanel } from './StrategySandboxPanel'
 import { EdgeAnalyticsPanel } from './EdgeAnalyticsPanel'
 import { AlertsPanel } from './AlertsPanel'
 import { PositionsOrdersPanel } from './PositionsOrdersPanel'
+import { AutopilotPanel } from './AutopilotPanel'
+import { DiagnosticsDrawer } from './DiagnosticsDrawer'
+import { OnboardingModal } from './OnboardingModal'
 import {
   AGENT_COLORS,
   AlertEvent,
@@ -44,7 +47,7 @@ function wsBaseUrl(): string {
   return `${proto}//${window.location.host}`
 }
 
-type SideTab = 'swarm' | 'positions' | 'feed' | 'leaderboard' | 'memory' | 'tournament' | 'sandbox' | 'edge' | 'alerts' | 'api'
+type SideTab = 'swarm' | 'positions' | 'autopilot' | 'feed' | 'leaderboard' | 'memory' | 'tournament' | 'sandbox' | 'edge' | 'alerts' | 'api'
 
 function App() {
   const [runMode, setRunMode] = useState<'replay' | 'live'>('replay')
@@ -82,6 +85,8 @@ function App() {
 
   // v4: Orderflow layers, Multi-Chart layout, Connection Health & Native Notifications
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('1x1')
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
+  const [onboardingOpen, setOnboardingOpen] = useState(() => localStorage.getItem('chart_lab_v8_onboarded') !== '1')
   const [syncCrosshair, setSyncCrosshair] = useState(true)
   const [syncedTime, setSyncedTime] = useState<number | null>(null)
   const [orderflowLayers, setOrderflowLayers] = useState<OrderflowLayers>({
@@ -582,6 +587,51 @@ function App() {
   const activeCandles = runMode === 'live' ? liveCandles : replay?.candles || []
   const maxCursor = Math.max(0, activeCandles.length - 1)
   const stepBar = () => setCursor(c => Math.min(c + 1, maxCursor))
+
+  // v8 Pro Keyboard Shortcuts: Space (play/pause), ArrowRight (step +1), 1/2/4 (grid layout),
+  // Cmd/Ctrl+K (quick symbol search focus), Cmd/Ctrl+Shift+F (Flatten All with confirmation).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const isEditable =
+        !!target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        const symInput = document.querySelector<HTMLInputElement>('input[placeholder*="symbol" i], input[aria-label*="symbol" i]')
+        if (symInput) {
+          symInput.focus()
+          symInput.select()
+        }
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        if (window.confirm('Flatten All paper positions & trigger Emergency Pause?')) {
+          triggerKillSwitch()
+        }
+        return
+      }
+      if (isEditable || e.metaKey || e.ctrlKey || e.altKey) return
+
+      if (e.code === 'Space' && runMode === 'replay') {
+        e.preventDefault()
+        setPlaying(p => !p)
+      } else if (e.key === 'ArrowRight' && runMode === 'replay') {
+        e.preventDefault()
+        setCursor(c => Math.min(c + 1, maxCursor))
+      } else if (e.key === '1') {
+        setLayoutMode('1x1')
+      } else if (e.key === '2') {
+        setLayoutMode('1x2')
+      } else if (e.key === '4') {
+        setLayoutMode('2x2')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [runMode, maxCursor])
   const resetReplay = () => {
     setPlaying(false)
     setCursor(Math.min(35, maxCursor))
@@ -689,6 +739,9 @@ function App() {
               Live WS
             </button>
           </div>
+          <button onClick={() => setDiagnosticsOpen(true)} title="System Diagnostics (v8.0)">
+            Diagnostics
+          </button>
           <button onClick={() => setSettingsOpen(true)}>
             Settings
           </button>
@@ -710,6 +763,16 @@ function App() {
           setFeeBps(cfg.default_fee_bps)
           setSlippageBps(cfg.default_slippage_bps)
         }}
+      />
+
+      <DiagnosticsDrawer open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
+      <OnboardingModal
+        open={onboardingOpen}
+        onDismiss={() => {
+          localStorage.setItem('chart_lab_v8_onboarded', '1')
+          setOnboardingOpen(false)
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
@@ -1072,6 +1135,7 @@ function App() {
               [
                 ['swarm', `Swarm (${swarm?.agent_count ?? 0})`],
                 ['positions', 'Positions'],
+                ['autopilot', 'Autopilot'],
                 ['feed', 'Feed'],
                 ['leaderboard', 'Board'],
                 ['memory', 'Learning'],
@@ -1144,6 +1208,7 @@ function App() {
                 apiToken={apiToken}
               />
             )}
+            {tab === 'autopilot' && <AutopilotPanel symbol={symbol} interval={interval} />}
             {tab === 'tournament' && (
               <TournamentPanel
                 symbol={symbol}
