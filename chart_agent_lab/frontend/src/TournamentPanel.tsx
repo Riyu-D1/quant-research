@@ -70,7 +70,10 @@ export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToke
       const res = await fetch('/api/tournament/export', {
         method: 'POST',
         headers: headers(),
-        body: JSON.stringify({ prefix: `${symbol}_${interval}_winners` }),
+        body: JSON.stringify({
+          run_id: result?.run_id,
+          prefix: `${result?.symbol || symbol}_${result?.interval || interval}_winners`,
+        }),
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))

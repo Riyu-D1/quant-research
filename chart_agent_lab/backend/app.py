@@ -45,6 +45,7 @@ swarm_manager = SwarmManager(concurrency=int(_initial_cfg.get("swarm_concurrency
 memory = TradeMemory(get_db_path())
 guard = SelfHealingGuard()
 _last_tournament: dict[str, Any] | None = None
+_tournament_runs: dict[str, dict[str, Any]] = {}
 EXPORT_DIR = Path(os.getenv("LAB_EXPORT_DIR", f"/tmp/chart_agent_lab_exports-{os.getuid()}"))
 
 
@@ -306,6 +307,12 @@ async def tournament_run(payload: dict[str, Any], authorization: str | None = He
         preset_ids=preset_ids if isinstance(preset_ids, list) else None,
     )
     _last_tournament = result
+    run_id = str(result.get("run_id", ""))
+    if run_id:
+        _tournament_runs[run_id] = result
+        if len(_tournament_runs) > 12:
+            oldest_key = next(iter(_tournament_runs))
+            _tournament_runs.pop(oldest_key, None)
     # Return public payload without duplicating giant raw events list in UI state
     return {k: v for k, v in result.items() if k != "profitable_oos_events"}
 
@@ -320,10 +327,17 @@ def tournament_latest() -> dict[str, Any]:
 @app.post("/api/tournament/export")
 def tournament_export(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
     require_token(authorization)
-    if _last_tournament is None:
-        raise HTTPException(status_code=400, detail="run a tournament first before exporting trajectories")
-    prefix = str(payload.get("prefix", f"{_last_tournament.get('symbol', 'BTCUSDT')}_{_last_tournament.get('interval', '5m')}_winners"))
-    return export_winning_trajectories(_last_tournament.get("profitable_oos_events", []), prefix=prefix)
+    requested_run_id = str(payload.get("run_id", "")).strip()
+    if requested_run_id:
+        target = _tournament_runs.get(requested_run_id)
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"tournament run_id '{requested_run_id}' not found; re-run tournament")
+    else:
+        target = _last_tournament
+        if target is None:
+            raise HTTPException(status_code=400, detail="run a tournament first before exporting trajectories")
+    prefix = str(payload.get("prefix", f"{target.get('symbol', 'BTCUSDT')}_{target.get('interval', '5m')}_winners"))
+    return export_winning_trajectories(target.get("profitable_oos_events", []), prefix=prefix)
 
 
 @app.get("/api/settings")
