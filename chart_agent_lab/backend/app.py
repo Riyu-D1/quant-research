@@ -16,8 +16,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import require_token, set_active_candles
+from .api import _auth as require_token
 from .api import router as agent_router
+from .api import set_active_candles
 from .config_store import ConfigStore, get_data_dir, get_db_path
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl

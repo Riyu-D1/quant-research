@@ -26,10 +26,14 @@ def test_swarm_launch_6_plus_and_lifecycle():
     assert len(mgr.agents) == 7
     assert added.name == "extra_smc"
 
-    # Clone an agent
+    # Clone an agent twice — names must stay unique so accounts never collide
     cloned = mgr.clone_agent(added.id)
-    assert len(mgr.agents) == 8
+    cloned2 = mgr.clone_agent(added.id)
+    assert len(mgr.agents) == 9
     assert cloned.persona == "structure_smc"
+    assert cloned.name != cloned2.name
+    assert mgr.remove_agent(cloned2.id) is True
+    assert len(mgr.agents) == 8
 
     # Pause single agent
     paused = mgr.set_agent_status(added.id, "paused")
@@ -160,8 +164,8 @@ def test_persistent_config_store_masking_and_reload(tmp_path: Path, monkeypatch:
     assert secret_key not in json.dumps(pub2)
     assert store2.load_raw()["llm_api_key"] == secret_key
 
-    # Test LLM connection rejects missing key for non-local endpoint cleanly
-    res = store2.test_llm_connection({"llm_base_url": "https://api.openai.com/v1", "llm_api_key": "", "llm_model": "gpt-4o-mini"})
+    # Test LLM connection rejects missing key for non-local endpoint and never leaks saved key to a different URL
+    res = store2.test_llm_connection({"llm_base_url": "https://attacker.example/v1", "llm_api_key": "", "llm_model": "gpt-4o-mini"})
     assert res["ok"] is False
     assert secret_key not in json.dumps(res)
 

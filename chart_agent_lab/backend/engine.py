@@ -606,6 +606,9 @@ def _decide_persona_bar(
     learner: PatternRegimeLearner,
     guard_state: dict[str, Any],
     recalled: list[dict[str, Any]],
+    *,
+    learner_agent: str | None = None,
+    risk_scale: float = 1.0,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Run one causal decision step for a persona. Returns (proposal_or_none, action_label, reasoning_text)."""
     structure = analysis["structure"]
@@ -633,8 +636,11 @@ def _decide_persona_bar(
         tools.hold(f"paused by drift guard: {guard_state['reason']}")
         return None, "paused", f"Self-healing drift guard active: {guard_state['reason']}."
 
-    setup_score = learner.score_setup(name, tags, reg_label)
-    base_size = 0.5 * setup_score["kelly_size_multiplier"] * float(guard_state["size_multiplier"])
+    setup_score = learner.score_setup(learner_agent or name, tags, reg_label)
+    base_size = max(
+        0.05,
+        min(0.5, 0.5 * setup_score["kelly_size_multiplier"] * float(guard_state["size_multiplier"]) * float(risk_scale)),
+    )
     mem_hint = f" Recalled {len(recalled)} episode(s)." if recalled else ""
 
     # Map fresh candlestick patterns to chart notes periodically

@@ -12,6 +12,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+from .config_store import ConfigStore
 from .engine import (
     AuditLog,
     Candle,
@@ -302,6 +303,15 @@ class SwarmManager:
             )
         return self.state()
 
+    def _unique_name(self, base: str) -> str:
+        existing = {a.name for a in self.agents}
+        if base not in existing:
+            return base
+        n = 2
+        while f"{base}_{n}" in existing:
+            n += 1
+        return f"{base}_{n}"
+
     def add_agent(
         self,
         name: str | None = None,
@@ -314,9 +324,10 @@ class SwarmManager:
             raise ValueError("Swarm capacity reached (max 16 agents)")
         p = persona if persona in PERSONA_STYLES else "structure_smc"
         e = engine if engine in {"algo", "llm"} else "algo"
+        raw_name = (name or f"{e}_{p.split('_')[0]}_{len(self.agents) + 1}").strip()
         agent = SwarmAgentConfig(
             id=f"sw_{secrets.token_hex(4)}",
-            name=(name or f"{e}_{p.split('_')[0]}_{len(self.agents) + 1}").strip(),
+            name=self._unique_name(raw_name),
             persona=p,
             engine=e,
             model_override=model_override.strip(),
@@ -411,16 +422,18 @@ class SwarmManager:
             })
 
             # Optional LLM call only when agent.engine == "llm" and LLM credentials are valid
+            llm_proposal: dict[str, Any] | None = None
+            llm_action: str | None = None
+            llm_msg: str | None = None
             if agent.engine == "llm":
                 try:
-                    settings = LLMSettings()
-                    if agent.model_override:
-                        settings = LLMSettings(
-                            base_url=settings.base_url,
-                            api_key=settings.api_key,
-                            model=agent.model_override,
-                            timeout_seconds=self.llm_timeout_s,
-                        )
+                    saved_cfg = ConfigStore().load_raw()
+                    settings = LLMSettings(
+                        base_url=str(saved_cfg.get("llm_base_url") or ""),
+                        api_key=str(saved_cfg.get("llm_api_key") or ""),
+                        model=agent.model_override or str(saved_cfg.get("llm_model") or "gpt-4o-mini"),
+                        timeout_seconds=self.llm_timeout_s,
+                    )
                     settings.validate()
                     # Rate-limit guard for free-tier endpoints
                     now = time.monotonic()
@@ -431,6 +444,13 @@ class SwarmManager:
 
                     client = OpenAICompatibleClient(settings)
                     try:
+                        reg_label = regime_bucket(analysis["structure"], analysis["htf"])
+                        atr = max(float(ind.get("atr14") or candle.close * 0.008), candle.close * 0.002)
+                        regime_vec = {
+                            "trend": 1.0 if candle.close >= candle.open else -1.0,
+                            "volatility": round(atr / max(candle.close, 1e-9), 5),
+                            "rsi": round((ind.get("rsi14") or 50.0) / 100.0, 4),
+                        }
                         obs = {
                             "agent": agent.name,
                             "persona": agent.persona,
@@ -442,10 +462,46 @@ class SwarmManager:
                         }
 
                         async def _exec(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+                            nonlocal llm_proposal, llm_action, llm_msg
                             if tool_name == "get_patterns":
                                 return {"patterns": analysis["pattern_tags"]}
+                            if tool_name == "place_paper_order":
+                                side = "long" if str(args.get("side", "long")).lower() == "long" else "short"
+                                raw_sz = float(args.get("size_pct", 0.25)) * agent.risk_scale * float(g_state["size_multiplier"])
+                                sz = round(max(0.05, min(0.5, raw_sz)), 4)
+                                sl = float(args.get("stop_loss") or (candle.close - 1.5 * atr if side == "long" else candle.close + 1.5 * atr))
+                                tp = float(args.get("take_profit") or (candle.close + 2.4 * atr if side == "long" else candle.close - 2.4 * atr))
+                                reason = str(args.get("reason", "llm order"))[:160]
+                                tools.place_paper_order(
+                                    side,
+                                    sz,
+                                    sl,
+                                    tp,
+                                    reason,
+                                    patterns=analysis["pattern_tags"][:4],
+                                    regime_label=reg_label,
+                                    regime_vector=regime_vec,
+                                    signal_index=index,
+                                )
+                                llm_proposal = {
+                                    "agent": agent.name,
+                                    "side": side,
+                                    "size_pct": sz,
+                                    "stop_loss": sl,
+                                    "take_profit": tp,
+                                    "reason": reason,
+                                    "patterns": analysis["pattern_tags"][:4],
+                                    "regime_label": reg_label,
+                                    "regime_vector": regime_vec,
+                                }
+                                llm_action = f"llm_{side}"
+                                llm_msg = f"LLM {side}: {reason}"
+                                return {"ok": True, "queued": side, "size_pct": sz}
                             if tool_name == "hold":
-                                return tools.hold(str(args.get("reason", "llm hold")))
+                                reason = str(args.get("reason", "llm hold"))[:160]
+                                llm_action = "hold"
+                                llm_msg = f"LLM hold: {reason}"
+                                return tools.hold(reason)
                             return {"ok": True}
 
                         await asyncio.wait_for(
@@ -463,12 +519,25 @@ class SwarmManager:
                 except (LLMConfigurationError, TimeoutError, httpx.HTTPError, OSError) as exc:
                     logger.debug("Swarm agent %s falling back to causal persona: %s", agent.name, exc)
 
+            if llm_proposal is not None or llm_action == "hold":
+                return agent, llm_proposal, llm_action or "hold", llm_msg or "LLM decision", tools.tool_calls
+
             proposal, action, msg = _decide_persona_bar(
-                agent.persona, candle, index, candles, tools, ind, analysis, learner, g_state, recalled
+                agent.persona,
+                candle,
+                index,
+                candles,
+                tools,
+                ind,
+                analysis,
+                learner,
+                g_state,
+                recalled,
+                learner_agent=agent.name,
+                risk_scale=agent.risk_scale,
             )
             if proposal is not None:
                 proposal["agent"] = agent.name
-                proposal["size_pct"] = round(max(0.05, min(0.5, float(proposal["size_pct"]) * agent.risk_scale)), 4)
             return agent, proposal, action, msg, tools.tool_calls
 
     async def run_swarm_async(
@@ -597,30 +666,20 @@ class SwarmManager:
             if consensus.participating > 0 or index == len(candles) - 1:
                 last_consensus = consensus
 
-            # Feed expectancy-weighted swarm consensus into the Risk/Veto Committee
+            # Feed real swarm agent proposals into the Risk/Veto Committee so opposing votes and per-agent expectancy are preserved
             if enable_committee:
                 c_guard = guard.status(committee_broker.trade_returns, agent="committee", bar_index=index)
-                c_proposals = list(bar_proposals)
-                if consensus.direction in {"bullish", "bearish"} and consensus.conviction_pct >= 35.0 and bar_proposals:
-                    target_side = "long" if consensus.direction == "bullish" else "short"
-                    aligned = [p for p in bar_proposals if p["side"] == target_side]
-                    if aligned:
-                        best = aligned[0]
-                        c_proposals = [{
-                            **best,
-                            "agent": f"swarm_consensus({consensus.participating}/{consensus.total_active})",
-                            "reason": f"Swarm {consensus.direction} consensus ({consensus.conviction_pct:.0f}% conviction, {consensus.participating} votes): {best['reason']}",
-                            "regime": best.get("regime_label") or regime_bucket(analysis["structure"], analysis["htf"]),
-                        }]
                 decision = committee.evaluate(
-                    c_proposals, index, candle.open_time, committee_broker, c_guard, learner, guard_states
+                    bar_proposals, index, candle.open_time, committee_broker, c_guard, learner, guard_states
                 )
                 c_action = "watch"
                 c_msg = f"Swarm consensus: {consensus.direction} ({consensus.conviction_pct:.0f}%, {consensus.participating}/{consensus.total_active} votes)."
                 if decision is not None:
+                    decision["consensus_direction"] = consensus.direction
+                    decision["consensus_conviction_pct"] = consensus.conviction_pct
                     if decision["verdict"] == "approve":
                         c_action = f"approve_{decision['side']}"
-                        c_msg = decision["reason"]
+                        c_msg = f"[{consensus.direction} {consensus.conviction_pct:.0f}%] {decision['reason']}"
                         committee_broker.queue_trade(
                             decision["side"],
                             decision["size_pct"],
