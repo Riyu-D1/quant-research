@@ -251,6 +251,7 @@ class GlobalRiskGuard:
         exit_fee = abs(exit_notional) * (f_bps / 10_000.0)
         net_pnl = gross_pnl - exit_fee - pos["entry_fee"]
         self.daily_realized_pnl += gross_pnl - exit_fee
+        self.total_realized_pnl += gross_pnl - exit_fee
 
         closed = {
             **pos,
