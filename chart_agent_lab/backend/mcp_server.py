@@ -197,7 +197,10 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "stop_loss": {"type": "number"},
             "take_profit": {"type": "number"},
             "reason": {"type": "string", "default": "mcp_signal"},
-            "symbol": {"type": "string", "default": "BTCUSDT"},
+            "symbol": {
+                "type": "string",
+                "description": "Market symbol (defaults to the active chart symbol)",
+            },
             "agent": {"type": "string", "default": "mcp_agent"},
         },
         required=["side"],
