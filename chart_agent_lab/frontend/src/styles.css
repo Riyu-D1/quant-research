@@ -882,3 +882,325 @@ button.primary {
   background: #0b111d;
 }
 
+/* v4: Connection health, CVD sub-pane, Multi-Chart Grid, Tournament */
+.health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #0d1626;
+  border: 1px solid #1d2c40;
+  font-size: 11px;
+  color: #cbd5e1;
+  font-family: 'DM Mono', monospace;
+}
+
+.health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.health-dot.ok { background: #43d19e; box-shadow: 0 0 6px #43d19e; }
+.health-dot.warn { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
+.health-dot.bad { background: #ef6b73; box-shadow: 0 0 6px #ef6b73; }
+
+.active-toggle {
+  border-color: #43d19e !important;
+  color: #43d19e !important;
+  background: rgba(67, 209, 158, 0.12) !important;
+}
+
+.cvd-subpane {
+  border-top: 1px solid #1d2c40;
+  background: #0a101a;
+  padding: 4px 8px 2px;
+}
+
+.cvd-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  font-family: 'DM Mono', monospace;
+  color: #94a3b8;
+  margin-bottom: 2px;
+}
+
+.cvd-title {
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.cvd-val {
+  color: #38bdf8;
+}
+
+.of-source-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.of-source-pill.real {
+  background: rgba(67, 209, 158, 0.16);
+  border: 1px solid rgba(67, 209, 158, 0.45);
+  color: #43d19e;
+}
+.of-source-pill.est {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.of-div-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  font-size: 9.5px;
+  text-transform: uppercase;
+}
+
+.cvd-svg {
+  display: block;
+}
+
+.multi-grid {
+  display: grid;
+  gap: 8px;
+}
+.multi-grid.layout-1x1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+.multi-grid.layout-1x2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.multi-grid.layout-2x2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.primary-chart-slot {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.multi-tile {
+  min-width: 0;
+  border: 1px solid #1d2c40;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0c121d;
+}
+
+.multi-tile-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #0e1726;
+  border-bottom: 1px solid #1d2c40;
+  font-size: 11px;
+}
+
+.multi-tile-bar select {
+  background: #121d30;
+  color: #e2e8f0;
+  border: 1px solid #243652;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.btn-live {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid #243652;
+  background: #121d30;
+  color: #94a3b8;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.btn-live.active {
+  border-color: #43d19e;
+  color: #43d19e;
+  background: rgba(67, 209, 158, 0.14);
+}
+
+.mini-consensus {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-family: 'DM Mono', monospace;
+  font-weight: 700;
+}
+.mini-consensus.bullish { background: rgba(67, 209, 158, 0.18); color: #43d19e; }
+.mini-consensus.bearish { background: rgba(239, 107, 115, 0.18); color: #ef6b73; }
+.mini-consensus.neutral { background: rgba(148, 163, 184, 0.15); color: #94a3b8; }
+
+.tournament-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tournament-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tournament-controls {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.tournament-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.tournament-controls select,
+.tournament-controls input {
+  background: #101827;
+  color: #e2e8f0;
+  border: 1px solid #1d2c40;
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.tournament-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn-primary {
+  background: #1e40af;
+  border: 1px solid #3b82f6;
+  color: #f8fafc;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-secondary {
+  background: #122138;
+  border: 1px solid #2a4365;
+  color: #93c5fd;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tournament-err {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(239, 107, 115, 0.14);
+  border: 1px solid rgba(239, 107, 115, 0.4);
+  color: #fda4af;
+  font-size: 11px;
+}
+
+.tournament-export-ok {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 6px;
+  background: rgba(67, 209, 158, 0.1);
+  border: 1px solid rgba(67, 209, 158, 0.35);
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.export-path {
+  font-size: 10px;
+  color: #43d19e;
+  word-break: break-all;
+}
+
+.tournament-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.badge-pill {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: 'DM Mono', monospace;
+}
+.badge-pill.pass {
+  background: rgba(67, 209, 158, 0.2);
+  border: 1px solid rgba(67, 209, 158, 0.5);
+  color: #43d19e;
+}
+.badge-pill.borderline {
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fbbf24;
+}
+.badge-pill.kill {
+  background: rgba(239, 107, 115, 0.2);
+  border: 1px solid rgba(239, 107, 115, 0.5);
+  color: #ef6b73;
+}
+
+.tournament-table-wrap {
+  overflow-x: auto;
+}
+
+.tournament-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-family: 'DM Mono', monospace;
+}
+
+.tournament-table th,
+.tournament-table td {
+  padding: 5px 4px;
+  border-bottom: 1px solid #162235;
+  text-align: right;
+}
+
+.tournament-table th:first-child,
+.tournament-table td:first-child,
+.tournament-table th:nth-child(2),
+.tournament-table td:nth-child(2) {
+  text-align: left;
+}
+
+.t-name {
+  font-family: inherit;
+  color: #e2e8f0;
+  font-weight: 600;
+  max-width: 145px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muted-tiny {
+  font-size: 10px;
+  color: #64748b;
+}
+
+.pos { color: #43d19e; }
+.neg { color: #ef6b73; }
+

@@ -216,6 +216,148 @@ export type AppSettings = {
 
 export type OverlayFilter = 'top3' | 'all' | 'selected'
 
+export type LayoutMode = '1x1' | '1x2' | '2x2'
+
+export type OrderflowLayers = {
+  volumeProfile: boolean
+  cvdPane: boolean
+  footprintWalls: boolean
+}
+
+export type FootprintBucket = {
+  price: number
+  bid_vol: number
+  ask_vol: number
+  delta: number
+  imbalance: 'buy_imbalance' | 'sell_imbalance' | null
+}
+
+export type OrderflowBar = {
+  index: number
+  open_time: number
+  buy_vol: number
+  sell_vol: number
+  delta: number
+  cvd: number
+  poc_price: number
+  stacked_buy_imbalances: number
+  stacked_sell_imbalances: number
+  cvd_divergence: 'bullish_divergence' | 'bearish_divergence' | null
+  buckets: FootprintBucket[]
+  source: string
+}
+
+export type VolumeProfileBin = {
+  price: number
+  volume: number
+  buy_vol: number
+  sell_vol: number
+}
+
+export type VolumeProfile = {
+  poc: number
+  vah: number
+  val: number
+  hvn: number[]
+  lvn: number[]
+  bins: VolumeProfileBin[]
+  total_volume: number
+}
+
+export type OrderbookWall = {
+  side: 'bid' | 'ask'
+  price: number
+  qty: number
+  strength: number
+  distance_bps: number
+}
+
+export type OrderbookWalls = {
+  source: string
+  is_real: boolean
+  mid_price: number
+  spread_bps: number
+  bid_liquidity: number
+  ask_liquidity: number
+  imbalance_ratio: number
+  bid_ask_ratio: number
+  bid_walls: OrderbookWall[]
+  ask_walls: OrderbookWall[]
+  nearest_bid_wall: OrderbookWall | null
+  nearest_ask_wall: OrderbookWall | null
+}
+
+export type OrderflowData = {
+  source: string
+  is_real: boolean
+  bars: OrderflowBar[]
+  volume_profile: VolumeProfile
+  orderbook?: OrderbookWalls
+  latest: {
+    source: string
+    is_real: boolean
+    delta: number
+    cvd: number
+    cvd_divergence: string | null
+    candle_poc: number
+    stacked_buy_imbalances: number
+    stacked_sell_imbalances: number
+    session_poc: number
+    session_vah: number
+    session_val: number
+  }
+  telemetry?: {
+    trade_count: number
+    depth_updates: number
+    latency_ms: number
+    last_event_ms: number
+  }
+}
+
+export type TournamentRow = {
+  id: string
+  name: string
+  kind: 'swarm_preset' | 'individual_agent' | 'baseline'
+  preset_id: string
+  oos_net_return: number
+  net_sharpe_1x: number
+  stress_sharpe_2x: number
+  max_drawdown: number
+  win_rate: number
+  profit_factor: number | null
+  fee_drag: number
+  trade_count: number
+  deflated_sharpe: number
+  badge: 'PASS' | 'BORDERLINE' | 'KILL'
+  badge_reason: string
+}
+
+export type TournamentResult = {
+  run_id?: string
+  symbol: string
+  interval: string
+  source: string
+  total_bars: number
+  fee_bps: number
+  slippage_bps: number
+  n_configs_tested: number
+  splits: {
+    fold: number
+    train_bars: number
+    purge_bars: number
+    test_bars: number
+    train_range: [number, number]
+    test_range: [number, number]
+  }[]
+  leaderboard: TournamentRow[]
+  summary: {
+    pass_count: number
+    borderline_count: number
+    kill_count: number
+    profitable_oos_trajectories: number
+  }
+}
+
 export type ReplayData = {
   candles: Candle[]
   agents: Record<string, AgentResult>
@@ -225,6 +367,7 @@ export type ReplayData = {
   committee_decisions: CommitteeDecision[]
   guard_events: GuardEvent[]
   dataset_events: Record<string, unknown>[]
+  orderflow?: OrderflowData
   swarm?: SwarmState
   consensus?: SwarmConsensus
   source?: string

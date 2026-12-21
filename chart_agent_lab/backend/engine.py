@@ -275,6 +275,24 @@ class AgentTools:
         self.memory = memory
         self.tool_calls: list[dict[str, Any]] = []
         self._current_time = candles[index].open_time if 0 <= index < len(candles) else 0
+        self._orderflow_collector: Any = None
+
+    def get_orderflow_state(self) -> dict[str, Any]:
+        """Causal orderflow state at current bar (delta, CVD, divergence, imbalances, session POC/VAH/VAL)."""
+        from .orderflow import compute_orderflow_at
+
+        self._log_tool("get_orderflow_state", {})
+        real_trades = self._orderflow_collector.trades_by_bar if self._orderflow_collector else None
+        return compute_orderflow_at(self.candles, self.index, real_trades_by_bar=real_trades)
+
+    def get_orderbook_walls(self) -> dict[str, Any]:
+        """Orderbook top-20 bid/ask liquidity imbalance and nearest resting walls."""
+        from .orderflow import estimate_orderbook_walls_from_candles
+
+        self._log_tool("get_orderbook_walls", {})
+        if self._orderflow_collector is not None and getattr(self._orderflow_collector, "latest_book", None) is not None:
+            return self._orderflow_collector.orderbook_walls(self.candles[: self.index + 1])
+        return estimate_orderbook_walls_from_candles(self.candles, self.index)
 
     def _log_tool(self, name: str, args: dict[str, Any]) -> None:
         self.tool_calls.append({"bar_index": self.index, "time": self._current_time, "agent": self.agent, "tool": name, "args": args})
@@ -708,12 +726,16 @@ def _decide_persona_bar(
     elif name == "orderflow_momentum":
         sq = structure.get("volatility_squeeze", {})
         vol_spike = structure.get("volume_spike")
+        of_state = tools.get_orderflow_state() if index >= 10 else {}
+        of_div = of_state.get("cvd_divergence")
+        of_bull = of_div == "bullish_divergence" or int(of_state.get("stacked_buy_imbalances", 0)) >= 1
+        of_bear = of_div == "bearish_divergence" or int(of_state.get("stacked_sell_imbalances", 0)) >= 1
         if index % 20 == 0 and index >= 20:
             prev_c = candles[index - 12]
             tools.draw_trendline(prev_c.open_time, prev_c.close, candle.open_time, candle.close, "Momentum slope")
         if tools.broker.position is None and ema20 is not None and ema50 is not None:
-            bull_mom = (ema20 > ema50 and (vol_spike == "bullish_volume_spike" or sq.get("breakout") == "bullish" or "inside_bar_breakout_bull" in tags or (rsi14 is not None and 52 <= rsi14 <= 68)))
-            bear_mom = (ema20 < ema50 and (vol_spike == "bearish_volume_spike" or sq.get("breakout") == "bearish" or "inside_bar_breakout_bear" in tags or (rsi14 is not None and 32 <= rsi14 <= 48)))
+            bull_mom = (ema20 > ema50 and (vol_spike == "bullish_volume_spike" or sq.get("breakout") == "bullish" or "inside_bar_breakout_bull" in tags or of_bull or (rsi14 is not None and 52 <= rsi14 <= 68)))
+            bear_mom = (ema20 < ema50 and (vol_spike == "bearish_volume_spike" or sq.get("breakout") == "bearish" or "inside_bar_breakout_bear" in tags or of_bear or (rsi14 is not None and 32 <= rsi14 <= 48)))
             if bull_mom:
                 sl = round(candle.close - 1.6 * atr, 4)
                 tp = round(candle.close + 2.8 * atr, 4)
@@ -1025,6 +1047,11 @@ def run_replay(
         "guard": {"state": "active", "paused": False, "size_multiplier": 1.0, "drawdown": round(baseline_mdd, 5), "losing_streak": 0, "reason": None, "events": []},
     }
 
+    from .orderflow import compute_orderflow_series, estimate_orderbook_walls_from_candles
+
+    orderflow_series = compute_orderflow_series(candles)
+    orderflow_series["orderbook"] = estimate_orderbook_walls_from_candles(candles, last_idx)
+
     return {
         "candles": [c.__dict__ for c in candles],
         "agents": result_agents,
@@ -1034,5 +1061,6 @@ def run_replay(
         "committee_decisions": committee.decisions[-50:] if enable_committee else [],
         "guard_events": guard.events,
         "dataset_events": dataset_events,
+        "orderflow": orderflow_series,
         "config": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "enable_committee": enable_committee, "mode": mode},
     }

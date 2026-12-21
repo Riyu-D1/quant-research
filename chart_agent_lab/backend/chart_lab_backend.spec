@@ -45,8 +45,10 @@ hiddenimports = [
     "chart_agent_lab.backend.learner",
     "chart_agent_lab.backend.llm",
     "chart_agent_lab.backend.memory",
+    "chart_agent_lab.backend.orderflow",
     "chart_agent_lab.backend.patterns",
     "chart_agent_lab.backend.swarm",
+    "chart_agent_lab.backend.tournament",
 ]
 
 a = Analysis(

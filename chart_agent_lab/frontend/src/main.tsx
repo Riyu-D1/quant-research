@@ -2,13 +2,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChartCanvas } from './ChartCanvas'
 import { EquityChart } from './EquityChart'
+import { MultiChartTile } from './MultiChartTile'
 import { SettingsModal } from './SettingsModal'
 import { SwarmPanel } from './SwarmPanel'
+import { TournamentPanel } from './TournamentPanel'
 import {
   AGENT_COLORS,
   AppSettings,
   Candle,
   ExternalAgentState,
+  LayoutMode,
+  OrderflowLayers,
   OverlayFilter,
   ReplayData,
   SwarmConsensus,
@@ -24,7 +28,7 @@ function wsBaseUrl(): string {
   return `${proto}//${window.location.host}`
 }
 
-type SideTab = 'swarm' | 'feed' | 'leaderboard' | 'memory' | 'api'
+type SideTab = 'swarm' | 'feed' | 'leaderboard' | 'memory' | 'tournament' | 'api'
 
 function App() {
   const [runMode, setRunMode] = useState<'replay' | 'live'>('replay')
@@ -54,6 +58,49 @@ function App() {
   const [overlayFilter, setOverlayFilter] = useState<OverlayFilter>('top3')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [apiToken, setApiToken] = useState('')
+
+  // v4: Orderflow layers, Multi-Chart layout, Connection Health & Native Notifications
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('1x1')
+  const [syncCrosshair, setSyncCrosshair] = useState(true)
+  const [syncedTime, setSyncedTime] = useState<number | null>(null)
+  const [orderflowLayers, setOrderflowLayers] = useState<OrderflowLayers>({
+    volumeProfile: true,
+    cvdPane: true,
+    footprintWalls: true,
+  })
+  const [streamLatencyMs, setStreamLatencyMs] = useState<number | null>(null)
+  const [notificationsOn, setNotificationsOn] = useState(false)
+  const notificationsOnRef = useRef(notificationsOn)
+  notificationsOnRef.current = notificationsOn
+  const lastNotifKeyRef = useRef<string>('')
+
+  const fireDesktopNotification = useCallback(
+    (title: string, body: string, dedupKey: string) => {
+      if (!notificationsOnRef.current || lastNotifKeyRef.current === dedupKey) return
+      lastNotifKeyRef.current = dedupKey
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          new Notification(title, { body })
+        } catch {
+          // ignore notification errors in headless/sandboxed environments
+        }
+      }
+    },
+    []
+  )
+
+  const toggleNotifications = async () => {
+    if (notificationsOn) {
+      setNotificationsOn(false)
+      return
+    }
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        await Notification.requestPermission().catch(() => {})
+      }
+    }
+    setNotificationsOn(true)
+  }
 
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [externalState, setExternalState] = useState<ExternalAgentState>({ agents: [], drawings: [], trades: [] })
@@ -177,6 +224,11 @@ function App() {
     wsRef.current = ws
     ws.onmessage = evt => {
       const msg = JSON.parse(evt.data)
+      if (typeof msg.latency_ms === 'number') {
+        setStreamLatencyMs(msg.latency_ms)
+      } else if (typeof msg.server_ts_ms === 'number') {
+        setStreamLatencyMs(Math.max(0, Date.now() - msg.server_ts_ms))
+      }
       if (msg.event === 'connected') {
         setLiveStatus(`live (${msg.source})`)
         const bars: Candle[] = msg.candles || []
@@ -195,6 +247,7 @@ function App() {
             committee_decisions: msg.snapshot.committee_decisions || [],
             guard_events: msg.snapshot.guard_events || [],
             dataset_events: [],
+            orderflow: msg.snapshot.orderflow,
             swarm: msg.snapshot.swarm,
             consensus: msg.snapshot.consensus,
             source: msg.source,
@@ -202,6 +255,8 @@ function App() {
             interval,
           })
         }
+      } else if (msg.event === 'orderflow_tick' && msg.orderflow) {
+        setReplay(r => (r ? { ...r, orderflow: msg.orderflow } : r))
       } else if (msg.event === 'candle_tick' && msg.candle) {
         setLiveStatus(`tick (${msg.source})`)
         setLiveCandles(prev => {
@@ -218,7 +273,26 @@ function App() {
           setCursor(next.length - 1)
           if (msg.snapshot) {
             if (msg.snapshot.swarm) setSwarm(msg.snapshot.swarm)
-            if (msg.snapshot.consensus) setConsensus(msg.snapshot.consensus)
+            if (msg.snapshot.consensus) {
+              setConsensus(msg.snapshot.consensus)
+              const cons = msg.snapshot.consensus as SwarmConsensus
+              if (cons.direction !== 'neutral' && cons.conviction_pct >= 70) {
+                fireDesktopNotification(
+                  `Swarm Consensus: ${cons.direction.toUpperCase()} (${cons.conviction_pct.toFixed(0)}%)`,
+                  `${symbol} ${interval} · ${cons.participating}/${cons.total_active} agents voting`,
+                  `cons-${msg.candle.open_time}-${cons.direction}`
+                )
+              }
+            }
+            const pausedGuards = (msg.snapshot.guard_events || []).filter((g: { state?: string }) => g.state === 'paused')
+            if (pausedGuards.length > 0) {
+              const g = pausedGuards[pausedGuards.length - 1]
+              fireDesktopNotification(
+                `Self-Healing Guard Paused ${g.agent}`,
+                g.reason || 'Drawdown / losing-streak brake triggered',
+                `guard-${g.agent}-${g.bar_index}`
+              )
+            }
             setReplay(r => ({
               candles: next,
               agents: msg.snapshot.agents,
@@ -228,6 +302,7 @@ function App() {
               committee_decisions: msg.snapshot.committee_decisions || r?.committee_decisions || [],
               guard_events: msg.snapshot.guard_events || r?.guard_events || [],
               dataset_events: r?.dataset_events || [],
+              orderflow: msg.snapshot.orderflow || r?.orderflow,
               swarm: msg.snapshot.swarm || r?.swarm,
               consensus: msg.snapshot.consensus || r?.consensus,
               source: msg.source,
@@ -352,10 +427,38 @@ function App() {
     <main>
       <header className="topbar">
         <div>
-          <span className="eyebrow">CHART AGENT LAB v3 · DESKTOP SWARM EDITION · PAPER ONLY</span>
-          <h1>Multi-agent swarm &amp; learning arena</h1>
+          <span className="eyebrow">CHART AGENT LAB v4 · ORDERFLOW &amp; WALK-FORWARD TOURNAMENT · PAPER ONLY</span>
+          <h1>Multi-agent orderflow &amp; swarm arena</h1>
         </div>
         <div className="top-actions">
+          <div className="health-pill" title="Stream connection health and latency">
+            <span
+              className={`health-dot ${
+                runMode === 'live'
+                  ? liveStatus.includes('error') || liveStatus === 'closed'
+                    ? 'bad'
+                    : liveStatus.includes('fallback')
+                      ? 'warn'
+                      : 'ok'
+                  : 'ok'
+              }`}
+            />
+            <span>
+              {runMode === 'live'
+                ? `${liveStatus}${streamLatencyMs !== null ? ` · ${streamLatencyMs.toFixed(0)}ms` : ''}`
+                : `Replay · ${replay?.orderflow?.source || 'Estimated OHLCV Delta'}`}
+            </span>
+          </div>
+          <div className="segmented small" aria-label="Chart Layout">
+            {(['1x1', '1x2', '2x2'] as LayoutMode[]).map(m => (
+              <button key={m} className={layoutMode === m ? 'active' : ''} onClick={() => setLayoutMode(m)}>
+                {m}
+              </button>
+            ))}
+          </div>
+          <button className={notificationsOn ? 'active-toggle' : ''} onClick={toggleNotifications}>
+            {notificationsOn ? 'Alerts On' : 'Alerts Off'}
+          </button>
           <div className="segmented">
             <button className={runMode === 'replay' ? 'active' : ''} onClick={() => setRunMode('replay')}>
               Replay
@@ -483,6 +586,40 @@ function App() {
           <small>bps</small>
         </label>
 
+        <label className="inline-check">
+          <input
+            type="checkbox"
+            checked={orderflowLayers.volumeProfile}
+            onChange={e => setOrderflowLayers(l => ({ ...l, volumeProfile: e.target.checked }))}
+          />
+          <span>Vol Profile</span>
+        </label>
+
+        <label className="inline-check">
+          <input
+            type="checkbox"
+            checked={orderflowLayers.cvdPane}
+            onChange={e => setOrderflowLayers(l => ({ ...l, cvdPane: e.target.checked }))}
+          />
+          <span>CVD</span>
+        </label>
+
+        <label className="inline-check">
+          <input
+            type="checkbox"
+            checked={orderflowLayers.footprintWalls}
+            onChange={e => setOrderflowLayers(l => ({ ...l, footprintWalls: e.target.checked }))}
+          />
+          <span>Walls/Imb</span>
+        </label>
+
+        {layoutMode !== '1x1' && (
+          <label className="inline-check">
+            <input type="checkbox" checked={syncCrosshair} onChange={e => setSyncCrosshair(e.target.checked)} />
+            <span>Sync Crosshair</span>
+          </label>
+        )}
+
         <button onClick={loadReplay} disabled={loading || runMode !== 'replay'}>
           {loading ? 'Loading…' : 'Reload'}
         </button>
@@ -517,33 +654,96 @@ function App() {
         </span>
       </section>
 
-      {/* Main Split: Interactive Chart + 4-Tab Side Panel */}
+      {/* Main Split: Interactive Chart(s) + 6-Tab Side Panel */}
       <section className="workspace">
         <div className="panel chart-panel">
           <div className="panel-title">
             <b>
-              {symbol} · {interval} Shared Multiplayer Chart
+              {symbol} · {interval} {layoutMode === '1x1' ? 'Shared Multiplayer Chart' : `Multi-Chart Workspace (${layoutMode})`}
             </b>
-            <span>Levels · Zones (FVG/OB) · Trendlines · Fibs · RR Boxes · Pattern Notes · Live Cursors</span>
+            <span>
+              {replay?.orderflow?.source || 'Estimated OHLCV Delta'} · Volume Profile · CVD · Footprint &amp; Walls · Live Cursors
+            </span>
           </div>
-          <ChartCanvas
-            candles={activeCandles}
-            replay={replay}
-            cursor={cursor}
-            selected={effectiveSelected}
-            externalState={externalState}
-          />
-          {runMode === 'replay' && activeCandles.length > 1 && (
-            <div className="scrubber">
-              <input
-                type="range"
-                min={0}
-                max={maxCursor}
-                value={cursor}
-                onChange={e => setCursor(Number(e.target.value))}
+          <div className={`multi-grid layout-${layoutMode}`}>
+            <div className="primary-chart-slot">
+              <ChartCanvas
+                key={`primary-${layoutMode}`}
+                candles={activeCandles}
+                replay={replay}
+                cursor={cursor}
+                selected={effectiveSelected}
+                externalState={externalState}
+                orderflow={replay?.orderflow}
+                orderflowLayers={orderflowLayers}
+                height={layoutMode === '2x2' ? 245 : layoutMode === '1x2' ? 360 : 440}
+                syncedTime={syncCrosshair ? syncedTime : null}
+                onCrosshairTime={t => {
+                  if (syncCrosshair) setSyncedTime(t)
+                }}
+                compact={layoutMode !== '1x1'}
               />
+              {runMode === 'replay' && activeCandles.length > 1 && (
+                <div className="scrubber">
+                  <input
+                    type="range"
+                    min={0}
+                    max={maxCursor}
+                    value={cursor}
+                    onChange={e => setCursor(Number(e.target.value))}
+                  />
+                </div>
+              )}
             </div>
-          )}
+            {layoutMode !== '1x1' && (
+              <MultiChartTile
+                slotId="slot-2"
+                initialSymbol={symbol === 'BTCUSDT' ? 'BTCUSDT' : 'BTCUSDT'}
+                initialInterval={interval === '15m' ? '1m' : '15m'}
+                initialPreset="smc_orderflow_5"
+                feeBps={feeBps}
+                slippageBps={slippageBps}
+                orderflowLayers={orderflowLayers}
+                syncedTime={syncCrosshair ? syncedTime : null}
+                onCrosshairTime={t => {
+                  if (syncCrosshair) setSyncedTime(t)
+                }}
+                compactHeight={layoutMode === '2x2' ? 245 : 360}
+              />
+            )}
+            {layoutMode === '2x2' && (
+              <>
+                <MultiChartTile
+                  slotId="slot-3"
+                  initialSymbol="ETHUSDT"
+                  initialInterval="5m"
+                  initialPreset="scalping_6"
+                  feeBps={feeBps}
+                  slippageBps={slippageBps}
+                  orderflowLayers={orderflowLayers}
+                  syncedTime={syncCrosshair ? syncedTime : null}
+                  onCrosshairTime={t => {
+                    if (syncCrosshair) setSyncedTime(t)
+                  }}
+                  compactHeight={245}
+                />
+                <MultiChartTile
+                  slotId="slot-4"
+                  initialSymbol="SOLUSDT"
+                  initialInterval="5m"
+                  initialPreset="smc_orderflow_5"
+                  feeBps={feeBps}
+                  slippageBps={slippageBps}
+                  orderflowLayers={orderflowLayers}
+                  syncedTime={syncCrosshair ? syncedTime : null}
+                  onCrosshairTime={t => {
+                    if (syncCrosshair) setSyncedTime(t)
+                  }}
+                  compactHeight={245}
+                />
+              </>
+            )}
+          </div>
         </div>
 
         <aside className="panel side-panel">
@@ -552,8 +752,9 @@ function App() {
               [
                 ['swarm', `Swarm (${swarm?.agent_count ?? 0})`],
                 ['feed', 'Feed'],
-                ['leaderboard', 'Leaderboard'],
+                ['leaderboard', 'Board'],
                 ['memory', 'Learning'],
+                ['tournament', 'Tournament'],
                 ['api', 'API'],
               ] as [SideTab, string][]
             ).map(([key, label]) => (
@@ -564,6 +765,15 @@ function App() {
           </div>
 
           <div className="tab-body">
+            {tab === 'tournament' && (
+              <TournamentPanel
+                symbol={symbol}
+                interval={interval}
+                feeBps={feeBps}
+                slippageBps={slippageBps}
+                apiToken={apiToken}
+              />
+            )}
             {/* TAB 0: SWARM ROSTER & CONTROLS */}
             {tab === 'swarm' && (
               <SwarmPanel

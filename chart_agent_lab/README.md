@@ -1,6 +1,21 @@
-# Chart Agent Lab v3 (macOS Desktop & Multi-Agent Swarm Edition)
+# Chart Agent Lab v4 (Orderflow, Multi-Chart Workspace & Walk-Forward Tournament)
 
-A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-agent crypto charting, **multi-agent swarms**, causal pattern recognition, and online learning. Everything lives strictly inside `chart_agent_lab/` (plus `.github/workflows/build-chart-lab-macos.yml`); it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-agent crypto charting, **causal orderflow**, **multi-chart synced workspaces**, **multi-agent swarms**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/` (plus `.github/workflows/build-chart-lab-macos.yml`); it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+
+## What's new in v4
+
+- **Real Executed-Trade Orderflow Engine (`backend/orderflow.py`)**:
+  - Connects to free Binance public streams (`@aggTrade` + `@depth20@100ms`) in Live WS mode (`Real Trade Orderflow`) with clean, explicitly labeled fallback to `Estimated OHLCV Delta` in Replay / Synthetic Demo mode.
+  - Strictly causal (bars `<= t`) **Delta & Cumulative Volume Delta (CVD)** + price/CVD divergence, **Candle Footprint Clusters** (bid/ask per price bucket, stacked imbalances, candle POC), **Session Volume Profile** (POC, VAH, VAL, HVN/LVN), and **Top-20 Orderbook Wall Detector**.
+  - Headless agent tools `GET /api/agents/orderflow` and `GET /api/agents/orderbook-walls` (plus `AgentTools.get_orderflow_state()` / `get_orderbook_walls()` wired into built-in swarm personas and LLM tool calls).
+- **Orderflow Chart Layers & Multi-Chart Synced Desktop Workspace (`ChartCanvas.tsx`, `MultiChartTile.tsx`)**:
+  - Toggleable right-edge **Session Volume Profile histogram** (POC/VAH/VAL), synchronized **CVD & Bar Delta sub-pane**, and **Footprint Imbalance & Orderbook Wall** overlays.
+  - **`1x1`, `1x2`, `2x2` Multi-Chart Layout Switcher** with synchronized crosshairs, independent live/replay feeds, and per-chart swarm assignment.
+  - Top-bar **Connection Health & Stream Latency** indicator plus toggleable **native desktop notifications** (Electron / Web Notification API) for high-conviction swarm consensus trades and Self-Healing Guard pauses.
+- **Honest Walk-Forward Swarm Tournament (`backend/tournament.py`, `TournamentPanel.tsx`)**:
+  - 5th side-panel tab **Tournament** benchmarks swarm presets, individual top agents, and Buy-and-Hold over historical Binance REST candles (up to 3,000 bars) with **purged walk-forward splits** (zero lookahead).
+  - Scores 1x net Sharpe, **2x-cost stress Sharpe**, max drawdown, win rate, profit factor, fee drag, trade count, and **Deflated Sharpe Ratio** with honest **PASS / BORDERLINE / KILL** badges.
+  - One-click **Export Winning Trajectories (JSONL)** writes only profitable out-of-sample trajectories (`sft` and `dpo`) into `CHART_LAB_DATA_DIR/datasets/`.
 
 ## Download & Install on macOS (Zero Python/Node Setup)
 
