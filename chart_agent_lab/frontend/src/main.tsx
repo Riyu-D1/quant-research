@@ -70,11 +70,13 @@ function App() {
   })
   const [streamLatencyMs, setStreamLatencyMs] = useState<number | null>(null)
   const [notificationsOn, setNotificationsOn] = useState(false)
+  const notificationsOnRef = useRef(notificationsOn)
+  notificationsOnRef.current = notificationsOn
   const lastNotifKeyRef = useRef<string>('')
 
   const fireDesktopNotification = useCallback(
     (title: string, body: string, dedupKey: string) => {
-      if (!notificationsOn || lastNotifKeyRef.current === dedupKey) return
+      if (!notificationsOnRef.current || lastNotifKeyRef.current === dedupKey) return
       lastNotifKeyRef.current = dedupKey
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
         try {
@@ -84,7 +86,7 @@ function App() {
         }
       }
     },
-    [notificationsOn]
+    []
   )
 
   const toggleNotifications = async () => {
