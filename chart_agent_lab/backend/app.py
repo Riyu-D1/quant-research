@@ -1600,7 +1600,12 @@ def autopilot_run_tournament_endpoint(
     ranked: list[dict[str, Any]] = []
     for entry in result.get("leaderboard", []):
         preset_key = str(entry.get("preset_id") or "")
-        if entry.get("kind") not in {"swarm", "swarm_preset"} or preset_key not in SWARM_PRESETS:
+        preset_spec = SWARM_PRESETS.get(preset_key)
+        if (
+            entry.get("kind") not in {"swarm", "swarm_preset"}
+            or preset_spec is None
+            or any(str(a.get("engine") or "algo") != "algo" for a in preset_spec.get("agents", []))
+        ):
             continue
         raw_mdd_pct = entry.get("max_drawdown_pct")
         if raw_mdd_pct is not None:
