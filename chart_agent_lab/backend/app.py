@@ -396,6 +396,7 @@ def autopsy_snapshot(payload: dict[str, Any], authorization: str | None = Header
     opened_index = int(payload.get("opened_index", 0))
     closed_index = payload.get("closed_index")
     trade = payload.get("trade") if isinstance(payload.get("trade"), dict) else None
+    fold_offset = 0
     if (
         tournament_run_id
         and isinstance(trade, dict)
@@ -405,6 +406,7 @@ def autopsy_snapshot(payload: dict[str, Any], authorization: str | None = Header
         f_start = max(0, int(trade["fold_start"]))
         f_end = min(len(candles), int(trade["fold_end"]))
         if f_end > f_start:
+            fold_offset = f_start
             candles = candles[f_start:f_end]
             opened_index = max(0, opened_index - f_start)
             if closed_index is not None:
@@ -427,7 +429,7 @@ def autopsy_snapshot(payload: dict[str, Any], authorization: str | None = Header
         if (external_api._active_orderflow and not tournament_run_id)
         else None
     )
-    return build_trade_autopsy_snapshot(
+    snap = build_trade_autopsy_snapshot(
         candles,
         agent=agent,
         opened_index=opened_index,
@@ -438,6 +440,12 @@ def autopsy_snapshot(payload: dict[str, Any], authorization: str | None = Header
         memory=autopsy_memory,
         real_trades_by_bar=real_trades,
     )
+    if fold_offset:
+        snap["decision_index"] = int(snap["decision_index"]) + fold_offset
+        snap["opened_index"] = int(snap["opened_index"]) + fold_offset
+        if snap.get("closed_index") is not None:
+            snap["closed_index"] = int(snap["closed_index"]) + fold_offset
+    return snap
 
 
 @app.get("/api/orderflow")
@@ -764,7 +772,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
         ),
     })
 
