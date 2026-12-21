@@ -26,12 +26,14 @@ class BackgroundPricePoller:
         *,
         risk_guard: Any | None = None,
         regime_learner: Any | None = None,
+        on_position_closed: Callable[[], Any] | None = None,
         fetch_bar: Callable[[str], Candle | None] | None = None,
         interval_sec: float = 5.0,
     ) -> None:
         self.broker = broker
         self.risk_guard = risk_guard
         self.regime_learner = regime_learner
+        self._on_position_closed = on_position_closed
         self._fetch_bar = fetch_bar
         self.interval_sec = max(0.5, float(interval_sec))
 
@@ -161,6 +163,8 @@ class BackgroundPricePoller:
                             pnl_pct / 0.01,
                             persist_broker=self.broker,
                         )
+                    if ev.get("event") == "position_closed" and self._on_position_closed is not None:
+                        self._on_position_closed()
                 self.last_error = None
             except (OSError, ValueError, RuntimeError) as exc:
                 self.last_error = f"{sym}: {exc}"

@@ -74,6 +74,7 @@ price_poller = BackgroundPricePoller(
     pro_broker,
     risk_guard=risk_guard,
     regime_learner=regime_learner,
+    on_position_closed=lambda: _run_autopilot_drift_check(),
     interval_sec=5.0,
 )
 
@@ -930,6 +931,8 @@ async def _build_live_agent_update(
                         pnl_pct / 0.01,
                         persist_broker=pro_broker,
                     )
+                if ev.get("event") == "position_closed":
+                    _run_autopilot_drift_check()
     if use_swarm and active_runner.agents:
         replay = await active_runner.run_swarm_async(
             history,
