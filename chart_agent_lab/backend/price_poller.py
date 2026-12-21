@@ -99,10 +99,10 @@ class BackgroundPricePoller:
     def _default_fetch_bar(self, symbol: str) -> Candle | None:
         from .markets import load_market_candles
 
-        res = load_market_candles(symbol, "1m", limit=5)
-        if not res.candles or res.is_synthetic:
+        candles, _source, meta = load_market_candles(symbol, "1m", limit=5)
+        if not candles or bool(meta.get("is_synthetic")):
             return None
-        return res.candles[-1]
+        return candles[-1]
 
     def poll_once(self) -> list[dict[str, Any]]:
         """Run one synchronous poll cycle across all unwatched tracked symbols."""
