@@ -51,6 +51,7 @@ class GlobalRiskGuard:
         self.emergency_paused = False
         self.pause_reason = ""
         self.daily_realized_pnl = 0.0
+        self.total_realized_pnl = 0.0
         self._pnl_day = datetime.now(UTC).date().isoformat()
         self.open_positions: dict[str, dict[str, Any]] = {}
         self.closed_positions: list[dict[str, Any]] = []
@@ -119,6 +120,7 @@ class GlobalRiskGuard:
     def record_realized_pnl(self, pnl: float) -> None:
         self._maybe_reset_daily_pnl()
         self.daily_realized_pnl += float(pnl)
+        self.total_realized_pnl += float(pnl)
 
     def check_can_open(
         self,
@@ -188,9 +190,10 @@ class GlobalRiskGuard:
         slip = slippage_bps / 10_000.0
         fee_rate = fee_bps / 10_000.0
         fill_price = market_price * (1.0 + slip if side_l == "long" else 1.0 - slip)
-        notional = max(0.0, (self.initial_equity + self.daily_realized_pnl) * size_pct)
+        notional = max(0.0, (self.initial_equity + self.total_realized_pnl) * size_pct)
         entry_fee = notional * fee_rate
         self.daily_realized_pnl -= entry_fee
+        self.total_realized_pnl -= entry_fee
 
         pos_id = f"pos-{uuid.uuid4().hex[:8]}"
         pos = {
@@ -271,6 +274,7 @@ class GlobalRiskGuard:
         high: float,
         low: float,
         close: float,
+        candle_close_ms: int | None = None,
         fee_bps: float | None = None,
         slippage_bps: float | None = None,
     ) -> list[dict[str, Any]]:
@@ -279,6 +283,9 @@ class GlobalRiskGuard:
         triggered: list[dict[str, Any]] = []
         for pid, pos in list(self.open_positions.items()):
             if str(pos.get("symbol", "")).upper() != sym:
+                continue
+            opened_ms = int(float(pos.get("opened_at", 0.0)) * 1000.0)
+            if candle_close_ms is not None and candle_close_ms < opened_ms:
                 continue
             sl = pos.get("stop_loss")
             tp = pos.get("take_profit")
@@ -329,7 +336,9 @@ class GlobalRiskGuard:
             price_map[str(symbol).upper()] = float(market_price)
         flattened: list[dict[str, Any]] = []
         for pid in list(self.open_positions.keys()):
-            pos = self.open_positions[pid]
+            pos = self.open_positions.get(pid)
+            if pos is None:
+                continue
             pos_sym = str(pos.get("symbol", "")).upper()
             if pos_sym in price_map:
                 px = price_map[pos_sym]
