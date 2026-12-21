@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -99,6 +100,7 @@ class ProPaperBroker:
         self.taker_fee_bps = float(taker_fee_bps)
         self.slippage_bps = float(slippage_bps)
         self._mark_prices: dict[str, float] = {}
+        self._lock = threading.RLock()
 
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
@@ -328,6 +330,44 @@ class ProPaperBroker:
         reduce_only: bool = False,
     ) -> dict[str, Any]:
         """Submit a Market, Limit, Stop-Limit, or Bracket paper order."""
+        with self._lock:
+            return self._place_order_locked(
+                symbol=symbol,
+                side=side,
+                order_type=order_type,
+                qty=qty,
+                price=price,
+                limit_price=limit_price,
+                stop_price=stop_price,
+                take_profit=take_profit,
+                stop_loss=stop_loss,
+                trailing_stop_pct=trailing_stop_pct,
+                orderbook=orderbook,
+                ts_ms=ts_ms,
+                session=session,
+                regime=regime,
+                reduce_only=reduce_only,
+            )
+
+    def _place_order_locked(
+        self,
+        *,
+        symbol: str,
+        side: str,
+        order_type: str = "market",
+        qty: float,
+        price: float | None = None,
+        limit_price: float | None = None,
+        stop_price: float | None = None,
+        take_profit: float | None = None,
+        stop_loss: float | None = None,
+        trailing_stop_pct: float | None = None,
+        orderbook: dict[str, Any] | None = None,
+        ts_ms: int | None = None,
+        session: str = "Off-hours",
+        regime: str = "Low-Vol Range",
+        reduce_only: bool = False,
+    ) -> dict[str, Any]:
         sym = symbol.strip().upper()
         norm_side = "long" if side.strip().lower() in {"buy", "long"} else "short"
         otype = order_type.strip().lower()
@@ -400,12 +440,13 @@ class ProPaperBroker:
         return {"status": "working", "order_id": oid, "order_type": otype, "snapshot": self.snapshot()}
 
     def cancel_order(self, order_id: str) -> bool:
-        cur = self.conn.execute(
-            "UPDATE working_orders SET status = 'cancelled' WHERE id = ? AND status = 'open'",
-            (order_id,),
-        )
-        self.conn.commit()
-        return cur.rowcount > 0
+        with self._lock:
+            cur = self.conn.execute(
+                "UPDATE working_orders SET status = 'cancelled' WHERE id = ? AND status = 'open'",
+                (order_id,),
+            )
+            self.conn.commit()
+            return cur.rowcount > 0
 
     def _fill_entry_or_reduce(
         self,
@@ -590,6 +631,26 @@ class ProPaperBroker:
         ts_ms: int | None = None,
     ) -> dict[str, Any] | None:
         """Close or partially scale out of an open position (`fraction` in (0, 1])."""
+        with self._lock:
+            return self._close_position_locked(
+                symbol,
+                price=price,
+                fraction=fraction,
+                reason=reason,
+                orderbook=orderbook,
+                ts_ms=ts_ms,
+            )
+
+    def _close_position_locked(
+        self,
+        symbol: str,
+        *,
+        price: float | None = None,
+        fraction: float = 1.0,
+        reason: str = "manual_close",
+        orderbook: dict[str, Any] | None = None,
+        ts_ms: int | None = None,
+    ) -> dict[str, Any] | None:
         sym = symbol.strip().upper()
         pos = self.conn.execute("SELECT * FROM positions WHERE symbol = ?", (sym,)).fetchone()
         if pos is None:
@@ -631,6 +692,16 @@ class ProPaperBroker:
         ts_ms: int | None = None,
     ) -> dict[str, Any]:
         """Cancel all working orders and market-close all open positions (Global Risk Guard integration)."""
+        with self._lock:
+            return self._flatten_all_locked(mark_prices=mark_prices, reason=reason, ts_ms=ts_ms)
+
+    def _flatten_all_locked(
+        self,
+        mark_prices: dict[str, float] | None = None,
+        *,
+        reason: str = "kill_switch_flatten",
+        ts_ms: int | None = None,
+    ) -> dict[str, Any]:
         now_ms = int(ts_ms if ts_ms is not None else time.time() * 1000)
         cur = self.conn.execute("UPDATE working_orders SET status = 'cancelled' WHERE status = 'open'")
         cancelled_count = cur.rowcount
@@ -656,6 +727,16 @@ class ProPaperBroker:
         orderbook: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Causally advance working orders, bracket TP/SL, and trailing stops on a closed bar."""
+        with self._lock:
+            return self._process_bar_locked(symbol, candle, orderbook=orderbook)
+
+    def _process_bar_locked(
+        self,
+        symbol: str,
+        candle: Candle,
+        *,
+        orderbook: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         sym = symbol.strip().upper()
         self._mark_prices[sym] = float(candle.close)
         events: list[dict[str, Any]] = []

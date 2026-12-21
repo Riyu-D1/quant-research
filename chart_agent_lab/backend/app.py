@@ -894,7 +894,19 @@ async def _build_live_agent_update(
             fee_bps=server_fee,
             slippage_bps=server_slip,
         )
-        pro_broker.process_bar(symbol, latest)
+        if expose_alerts:
+            for ev in pro_broker.process_bar(symbol, latest):
+                if ev.get("event") == "position_closed":
+                    notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
+                    pnl_pct = float(ev.get("net_pnl", 0.0)) / notional
+                    regime_learner.record_session_regime_trade(
+                        "pro_broker",
+                        str(ev.get("session") or "Off-hours"),
+                        str(ev.get("regime") or "Low-Vol Range"),
+                        pnl_pct,
+                        pnl_pct / 0.01,
+                        persist_broker=pro_broker,
+                    )
     if use_swarm and active_runner.agents:
         replay = await active_runner.run_swarm_async(
             history,
