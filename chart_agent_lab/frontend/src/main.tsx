@@ -731,7 +731,7 @@ function App() {
                   slotId="slot-4"
                   initialSymbol="SOLUSDT"
                   initialInterval="5m"
-                  initialPreset="hybrid_llm_algo_8"
+                  initialPreset="smc_orderflow_5"
                   feeBps={feeBps}
                   slippageBps={slippageBps}
                   orderflowLayers={orderflowLayers}
