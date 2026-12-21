@@ -673,9 +673,8 @@ def backtest_custom_strategy(
     if len(candles) < 60:
         raise SandboxRuntimeError("Need at least 60 candles for walk-forward backtesting")
 
-    # Full-window indicator computation for chart plotting and causal fold warmup
+    # Full-window indicator computation for chart plotting (strictly causal)
     full_exec = execute_sandbox_script(code, candles)
-    full_atr = _atr(candles, 14).values
 
     splits = build_purged_splits(len(candles), n_splits=n_splits, purge_bars=purge_bars)
     oos_1x: list[PaperBroker] = []
@@ -685,14 +684,19 @@ def backtest_custom_strategy(
     running_eq = 10_000.0
 
     for sp in splits:
+        # Run strictly on candles[:sp.test_end] so prior bars warm up long indicators
+        # causally while candles after sp.test_end can never affect this fold.
+        prefix = candles[: sp.test_end]
+        prefix_exec = execute_sandbox_script(code, prefix)
+        prefix_atr = _atr(prefix, 14).values
         test_slice = candles[sp.test_start : sp.test_end]
         fold_pre = {
-            "long_entry": full_exec["long_entry"][sp.test_start : sp.test_end],
-            "short_entry": full_exec["short_entry"][sp.test_start : sp.test_end],
-            "exit_signal": full_exec["exit_signal"][sp.test_start : sp.test_end],
-            "stop_atr_mult": full_exec["stop_atr_mult"],
-            "tp_atr_mult": full_exec["tp_atr_mult"],
-            "size_pct": full_exec["size_pct"],
+            "long_entry": prefix_exec["long_entry"][sp.test_start : sp.test_end],
+            "short_entry": prefix_exec["short_entry"][sp.test_start : sp.test_end],
+            "exit_signal": prefix_exec["exit_signal"][sp.test_start : sp.test_end],
+            "stop_atr_mult": prefix_exec["stop_atr_mult"],
+            "tp_atr_mult": prefix_exec["tp_atr_mult"],
+            "size_pct": prefix_exec["size_pct"],
         }
         b1, b2, _ = _run_slice_broker(
             test_slice,
@@ -700,7 +704,7 @@ def backtest_custom_strategy(
             fee_bps=fee_bps,
             slippage_bps=slippage_bps,
             precomputed=fold_pre,
-            atr_slice=full_atr[sp.test_start : sp.test_end],
+            atr_slice=prefix_atr[sp.test_start : sp.test_end],
             offset=sp.test_start,
         )
         oos_1x.append(b1)
