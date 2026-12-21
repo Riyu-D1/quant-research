@@ -1536,17 +1536,24 @@ def autopilot_run_tournament_endpoint(
     for entry in result.get("leaderboard", []):
         if entry.get("kind") == "benchmark":
             continue
+        raw_mdd_pct = entry.get("max_drawdown_pct")
+        if raw_mdd_pct is not None:
+            mdd_pct = abs(float(raw_mdd_pct or 0.0))
+        else:
+            mdd_pct = abs(float(entry.get("max_drawdown", 0.0) or 0.0)) * 100.0
         cand = {
             "name": entry.get("name"),
             "preset_id": entry.get("preset_id") or entry.get("name"),
             "kind": entry.get("kind"),
+            "symbol": symbol,
+            "interval": interval,
             "verdict": entry.get("badge") or entry.get("verdict") or "KILL",
-            "sharpe_1x": float(entry.get("net_sharpe", 0.0) or 0.0),
-            "sharpe_2x": float(entry.get("stress_2x_sharpe", 0.0) or 0.0),
-            "max_drawdown_pct": abs(float(entry.get("max_drawdown_pct", 0.0) or 0.0)),
+            "sharpe_1x": float(entry.get("net_sharpe_1x", entry.get("net_sharpe", 0.0)) or 0.0),
+            "sharpe_2x": float(entry.get("stress_sharpe_2x", entry.get("stress_2x_sharpe", 0.0)) or 0.0),
+            "max_drawdown_pct": round(mdd_pct, 4),
             "win_rate": float(entry.get("win_rate", 0.0) or 0.0),
-            "dsr": float(entry.get("dsr", 0.0) or 0.0),
-            "trades": int(entry.get("oos_trades", 0) or 0),
+            "dsr": float(entry.get("deflated_sharpe", entry.get("dsr", 0.0)) or 0.0),
+            "trades": int(entry.get("trade_count", entry.get("oos_trades", 0)) or 0),
             "oos_expected_slippage_bps": slippage_bps,
         }
         gate = evaluate_promotion_gate(cand, max_drawdown_limit_pct=dd_limit)
