@@ -1,7 +1,7 @@
 {
- "asof": "2026-12-11",
- "generated": "2026-12-15T00:01:08.655296",
- "git_sha": "cb383d8",
+ "asof": "2026-12-18",
+ "generated": "2026-12-21T13:58:02.326967",
+ "git_sha": "9d55623",
  "model": {
   "name": "AD50_full",
   "core": 0.5,
@@ -15,78 +15,78 @@
  "live_effect": "shadow \u2014 no live/paper config reads this file (adoption rule not met; see docs/PHASE9_IMPROVE.md)",
  "mode": "fallback_b50",
  "drift": {
-  "act_126": -0.07389410191419296,
-  "ic_ew": -0.06829643030992452,
-  "b50_vs_spy_252": 0.040221738224391755
+  "act_126": -0.22566226334680223,
+  "ic_ew": -0.07476686943181175,
+  "b50_vs_spy_252": 0.08090972765614729
  },
- "sleeve_exposure": 1.0,
+ "sleeve_exposure": 0.967120848804029,
  "picks_adaptive_model": [
   "SNDK",
   "APA",
-  "VLO",
   "MPC",
+  "VLO",
   "PSX",
-  "LYB"
+  "EOG"
  ],
  "picks_b50": [
   "SNDK",
   "APA",
-  "VLO",
   "MPC",
+  "VLO",
   "PSX",
-  "LYB"
+  "EOG"
  ],
  "targets": {
-  "SNDK": 0.08333333333333333,
-  "APA": 0.08333333333333333,
-  "VLO": 0.08333333333333333,
-  "MPC": 0.08333333333333333,
-  "PSX": 0.08333333333333333,
-  "LYB": 0.08333333333333333,
-  "SPY": 0.5
+  "SNDK": 0.08059340406700241,
+  "APA": 0.08059340406700241,
+  "MPC": 0.08059340406700241,
+  "VLO": 0.08059340406700241,
+  "PSX": 0.08059340406700241,
+  "EOG": 0.08059340406700241,
+  "SPY": 0.5164395755979855
  },
  "ic_weights_latest": {
   "date": "2026-12-01",
   "src": "ic",
   "nobs": 252,
   "ic": {
-   "mom": -0.02413,
-   "vq": 0.03753,
-   "mom6": -0.03539,
-   "lowvol": 0.00916,
-   "beta": -0.03325,
-   "rev": 0.0234
+   "mom": -0.02128,
+   "vq": 0.03802,
+   "mom6": -0.03287,
+   "lowvol": 0.00655,
+   "beta": -0.03153,
+   "rev": 0.02315
   },
   "w": {
    "mom": 0.25,
-   "vq": 0.5177,
+   "vq": 0.5307,
    "mom6": 0.0,
-   "lowvol": 0.0654,
+   "lowvol": 0.0484,
    "beta": 0.0,
-   "rev": 0.1669
+   "rev": 0.1709
   }
  },
  "gbm_latest": {
   "month": "2026-12-01",
   "train_last_day": "2026-10-22",
   "n_train_days": 493,
-  "n_rows": 270197,
+  "n_rows": 270284,
   "params": {
    "num_leaves": 31,
    "n_estimators": 400
   },
   "cv": null,
   "importance": {
-   "mom": 1252,
-   "mom6": 1171,
-   "rev": 879,
-   "srev5": 477,
-   "lowvol": 959,
-   "beta": 1277,
-   "vq": 1157,
-   "vq_bm": 1610,
-   "vq_ep": 1521,
-   "vq_roe": 1697
+   "mom": 1244,
+   "mom6": 1181,
+   "rev": 888,
+   "srev5": 457,
+   "lowvol": 996,
+   "beta": 1271,
+   "vq": 1175,
+   "vq_bm": 1520,
+   "vq_ep": 1554,
+   "vq_roe": 1714
   }
  }
 }
