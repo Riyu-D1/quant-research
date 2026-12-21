@@ -1593,6 +1593,67 @@ def autopilot_promote_endpoint(
     return {"promotion": promo, "status": autopilot_desk.status()}
 
 
+def _run_autopilot_drift_check(
+    *,
+    current_drawdown_pct: float | None = None,
+    risk_drawdown_limit_pct: float | None = None,
+    live_avg_slippage_bps: float | None = None,
+) -> dict[str, Any]:
+    st = autopilot_desk.status()
+    promo = st.get("active_promotion")
+    if not promo or promo.get("status") != "active" or st.get("paused"):
+        return {"status": "no_active_promotion", "breached": False, "auto_paused": False}
+
+    promo_sym = str(promo.get("symbol") or "").strip().upper()
+    promo_ts_ms = int(float(promo.get("promoted_at") or 0.0) * 1000)
+    all_closed = pro_broker.list_closed_trades(200)
+    scoped_trades = [
+        t
+        for t in all_closed
+        if str(t.get("symbol") or "").strip().upper() == promo_sym
+        and int(t.get("closed_at", 0) or 0) >= promo_ts_ms
+    ]
+
+    if current_drawdown_pct is not None:
+        dd_pct = abs(float(current_drawdown_pct))
+    else:
+        snap = pro_broker.snapshot()
+        base_eq = max(float(snap.get("initial_equity", 10_000.0)), 1.0)
+        # Compute peak-to-trough drawdown strictly from this promotion's post-promotion trades + open position on promo_sym
+        running = base_eq
+        peak = base_eq
+        for tr in reversed(scoped_trades):
+            running += float(tr.get("net_pnl", 0.0) or 0.0)
+            if running > peak:
+                peak = running
+        open_unreal = sum(
+            float(p.get("unrealized_pnl", 0.0) or 0.0)
+            for p in snap.get("positions", [])
+            if str(p.get("symbol") or "").strip().upper() == promo_sym
+            and int(p.get("opened_at", 0) or 0) >= promo_ts_ms
+        )
+        cur_eq = running + open_unreal
+        peak = max(peak, cur_eq)
+        dd_pct = max(0.0, (peak - cur_eq) / max(peak, 1.0) * 100.0)
+
+    risk_limit = (
+        float(risk_drawdown_limit_pct)
+        if risk_drawdown_limit_pct is not None
+        else float(risk_guard.max_daily_drawdown_pct)
+    )
+    drift = autopilot_desk.evaluate_drift(
+        live_trades=scoped_trades,
+        current_drawdown_pct=dd_pct,
+        risk_drawdown_limit_pct=risk_limit,
+        live_avg_slippage_bps=live_avg_slippage_bps,
+        risk_guard=risk_guard,
+        alert_engine=alert_engine,
+    )
+    if drift.get("auto_paused"):
+        swarm_manager.set_swarm_paused(True)
+    return drift
+
+
 @app.post("/api/autopilot/check-drift")
 def autopilot_check_drift_endpoint(
     payload: dict[str, Any] | None = None,
@@ -1600,24 +1661,13 @@ def autopilot_check_drift_endpoint(
 ) -> dict[str, Any]:
     require_token(authorization)
     body = payload or {}
-    snap = pro_broker.snapshot()
-    closed = pro_broker.list_closed_trades(100)
-    init_eq = max(float(snap.get("initial_equity", 10_000.0)), 1.0)
-    cur_eq = float(snap.get("equity", init_eq))
-    curve = snap.get("equity_curve") or []
-    peak_eq = max([init_eq, cur_eq, *(float(pt.get("equity", init_eq)) for pt in curve)])
-    dd_pct = max(0.0, (peak_eq - cur_eq) / max(peak_eq, 1.0) * 100.0)
-    if "current_drawdown_pct" in body:
-        dd_pct = abs(float(body["current_drawdown_pct"]))
-    risk_limit = float(body.get("risk_drawdown_limit_pct", risk_guard.max_daily_drawdown_pct))
+    dd_override = abs(float(body["current_drawdown_pct"])) if "current_drawdown_pct" in body else None
+    risk_limit = float(body["risk_drawdown_limit_pct"]) if "risk_drawdown_limit_pct" in body else None
     live_slip = float(body["live_avg_slippage_bps"]) if "live_avg_slippage_bps" in body else None
-    drift = autopilot_desk.evaluate_drift(
-        live_trades=closed,
-        current_drawdown_pct=dd_pct,
+    drift = _run_autopilot_drift_check(
+        current_drawdown_pct=dd_override,
         risk_drawdown_limit_pct=risk_limit,
         live_avg_slippage_bps=live_slip,
-        risk_guard=risk_guard,
-        alert_engine=alert_engine,
     )
     return {"drift": drift, "status": autopilot_desk.status()}
 
