@@ -1656,11 +1656,6 @@ def autopilot_promote_endpoint(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    pid = str(promo.get("preset_id") or "")
-    if pid in SWARM_PRESETS:
-        swarm_manager.load_preset(pid)
-    if not risk_guard.emergency_paused:
-        swarm_manager.set_swarm_paused(False)
     return {"promotion": promo, "status": autopilot_desk.status()}
 
 
@@ -1719,8 +1714,6 @@ def _run_autopilot_drift_check(
         risk_guard=risk_guard,
         alert_engine=alert_engine,
     )
-    if drift.get("auto_paused"):
-        swarm_manager.set_swarm_paused(True)
     return drift
 
 
@@ -1749,15 +1742,12 @@ def autopilot_pause_endpoint(
 ) -> dict[str, Any]:
     require_token(authorization)
     reason = str((payload or {}).get("reason") or "Manual pause from Autopilot UI")
-    swarm_manager.set_swarm_paused(True)
     return autopilot_desk.pause(reason)
 
 
 @app.post("/api/autopilot/resume")
 def autopilot_resume_endpoint(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     require_token(authorization)
-    if not risk_guard.emergency_paused:
-        swarm_manager.set_swarm_paused(False)
     return autopilot_desk.resume()
 
 
