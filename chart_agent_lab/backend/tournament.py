@@ -231,7 +231,8 @@ def _run_preset_slice(
     committee = RiskVetoCommittee()
     c_broker = PaperBroker(fee_bps=fee_bps, slippage_bps=slippage_bps)
     c_stress = PaperBroker(fee_bps=fee_bps * 2.0, slippage_bps=slippage_bps * 2.0)
-    events: list[dict[str, Any]] = []
+    agent_events: list[dict[str, Any]] = []
+    committee_events: list[dict[str, Any]] = []
 
     for idx, candle in enumerate(candles):
         for s in agent_specs:
@@ -241,14 +242,14 @@ def _run_preset_slice(
             if closed is not None:
                 _record_post_trade(nm, closed, idx, learner, memory)
                 if collect_events:
-                    events.append(_build_dataset_event(nm, closed))
+                    agent_events.append(_build_dataset_event(nm, closed))
 
         c_closed = c_broker.process_bar(candle, idx)
         c_stress.process_bar(candle, idx)
         if c_closed is not None:
             _record_post_trade("committee", c_closed, idx, learner, memory)
             if collect_events:
-                events.append(_build_dataset_event("committee", c_closed))
+                committee_events.append(_build_dataset_event("committee", c_closed))
 
         analysis = analyze_bar(candles, idx)
         proposals: list[dict[str, Any]] = []
@@ -336,20 +337,21 @@ def _run_preset_slice(
         if closed is not None:
             _record_post_trade(nm, closed, last_i, learner, memory)
             if collect_events:
-                events.append(_build_dataset_event(nm, closed))
+                agent_events.append(_build_dataset_event(nm, closed))
     c_closed = c_broker.finalize(last_c.close, last_i, last_c.open_time)
     c_stress.finalize(last_c.close, last_i, last_c.open_time)
     if c_closed is not None:
         _record_post_trade("committee", c_closed, last_i, learner, memory)
         if collect_events:
-            events.append(_build_dataset_event("committee", c_closed))
+            committee_events.append(_build_dataset_event("committee", c_closed))
 
     return {
         "committee_1x": c_broker,
         "committee_2x": c_stress,
         "agents_1x": brokers,
         "agents_2x": stress_brokers,
-        "events": events,
+        "committee_events": committee_events,
+        "agent_events": agent_events,
     }
 
 
@@ -445,7 +447,8 @@ def run_walk_forward_tournament(
         committee_2x_folds: list[PaperBroker] = []
         agent_1x_folds: dict[str, list[PaperBroker]] = {a["name"]: [] for a in preset["agents"]}
         agent_2x_folds: dict[str, list[PaperBroker]] = {a["name"]: [] for a in preset["agents"]}
-        preset_oos_events: list[dict[str, Any]] = []
+        preset_committee_events: list[dict[str, Any]] = []
+        preset_agent_events: list[dict[str, Any]] = []
 
         for sp in splits:
             # 1) Train/adaptation window (strictly before purge gap)
@@ -461,17 +464,21 @@ def run_walk_forward_tournament(
             for a in preset["agents"]:
                 agent_1x_folds[a["name"]].append(oos["agents_1x"][a["name"]])
                 agent_2x_folds[a["name"]].append(oos["agents_2x"][a["name"]])
-            preset_oos_events.extend(oos["events"])
+            preset_committee_events.extend(oos["committee_events"])
+            preset_agent_events.extend(oos["agent_events"])
 
+        has_llm_specs = any(a.get("engine") == "llm" for a in preset["agents"])
+        preset_label = f"{preset['name']} [Algo-Persona Sim]" if has_llm_specs else preset["name"]
         c_metrics = _aggregate_oos_brokers(committee_1x_folds, committee_2x_folds, n_trials=n_configs_tested)
         rows.append({
             "id": pid,
-            "name": preset["name"],
+            "name": preset_label,
             "kind": "swarm_preset",
             "preset_id": pid,
+            "uses_llm_calls": False,
             **c_metrics,
         })
-        oos_events_by_config[pid] = preset_oos_events
+        oos_events_by_config[pid] = preset_committee_events
 
         # Also evaluate top individual agents in this preset
         agent_rows = []
@@ -479,14 +486,18 @@ def run_walk_forward_tournament(
             aname = a["name"]
             am = _aggregate_oos_brokers(agent_1x_folds[aname], agent_2x_folds[aname], n_trials=n_configs_tested)
             aid = f"{pid}::{aname}"
+            a_suffix = f"{a['persona']}, algo-sim" if a.get("engine") == "llm" else str(a["persona"])
             agent_rows.append({
                 "id": aid,
-                "name": f"{aname} ({a['persona']})",
+                "name": f"{aname} ({a_suffix})",
                 "kind": "individual_agent",
                 "preset_id": pid,
+                "uses_llm_calls": False,
                 **am,
             })
-            oos_events_by_config[aid] = [ev for ev in preset_oos_events if ev.get("agent") == aname]
+            oos_events_by_config[aid] = [
+                ev for ev in preset_agent_events if (ev.get("observation") or {}).get("agent") == aname
+            ]
         agent_rows.sort(key=lambda r: (r["net_sharpe_1x"], r["oos_net_return"]), reverse=True)
         rows.extend(agent_rows[:2])  # Keep top 2 individual agents per preset on scoreboard
 
