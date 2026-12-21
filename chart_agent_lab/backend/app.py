@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from .alerts import AlertEngine, compute_edge_analytics
 from .api import _auth as require_token
 from .api import clear_active_orderflow, set_active_candles, set_active_orderflow
 from .api import router as agent_router
@@ -23,6 +24,7 @@ from .config_store import ConfigStore, get_data_dir, get_db_path
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl
 from .llm import LLMConfigurationError
+from .markets import classify_symbol, load_market_candles, market_session_status, search_symbols
 from .mcp_server import MCPChartServer, create_mcp_router
 from .memory import Episode, SelfHealingGuard, TradeMemory
 from .orderflow import (
@@ -31,6 +33,13 @@ from .orderflow import (
     estimate_orderbook_walls_from_candles,
 )
 from .risk_guard import GlobalRiskGuard, build_trade_autopsy_snapshot
+from .strategy_sandbox import (
+    BUILTIN_TEMPLATES,
+    SandboxRuntimeError,
+    SandboxSecurityError,
+    backtest_custom_strategy,
+    execute_sandbox_script,
+)
 from .swarm import SWARM_PRESETS, SwarmManager
 from .tournament import (
     export_winning_trajectories,
@@ -38,7 +47,7 @@ from .tournament import (
     run_walk_forward_tournament,
 )
 
-app = FastAPI(title="Chart Agent Lab", version="5.0.0")
+app = FastAPI(title="Chart Agent Lab", version="6.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(agent_router)
 config_store = ConfigStore()
@@ -47,6 +56,7 @@ swarm_manager = SwarmManager(concurrency=int(_initial_cfg.get("swarm_concurrency
 memory = TradeMemory(get_db_path())
 guard = SelfHealingGuard()
 risk_guard = GlobalRiskGuard(get_db_path())
+alert_engine = AlertEngine(get_data_dir() / "alerts.db")
 mcp_server = MCPChartServer(
     get_risk_guard=lambda: risk_guard,
     get_memory=lambda: memory,
@@ -127,6 +137,10 @@ def fetch_coinbase(symbol: str, interval: str, limit: int) -> list[Candle]:
 
 
 def _load_candles(symbol: str, interval: str, limit: int, source_pref: str = "auto") -> tuple[list[Candle], str]:
+    profile = classify_symbol(symbol)
+    if profile.asset_class != "crypto":
+        candles, resolved, _meta = load_market_candles(symbol, interval, limit, source_pref)
+        return candles, resolved
     requested_limit = max(1, min(limit, 1000))
     fetch_limit = min(requested_limit + 1, 1000)
     if source_pref == "synthetic":
@@ -271,14 +285,167 @@ def dataset_format(payload: dict[str, Any]) -> str:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "version": "5.0.0",
+        "version": "6.0.0",
         "paper_only": True,
         "data_dir": str(get_data_dir()),
         "swarm_agents": len(swarm_manager.agents),
         "mcp_tools": len(mcp_server.list_tools()),
         "emergency_paused": risk_guard.emergency_paused,
+        "alert_rules": len(alert_engine.list_rules()),
         "server_ts_ms": int(time.time() * 1000),
     }
+
+
+# --- v6 Multi-Market Search & Profiles ---
+
+@app.get("/api/markets/search")
+def markets_search(q: str = "") -> dict[str, Any]:
+    return search_symbols(q)
+
+
+@app.get("/api/markets/profile")
+def markets_profile(symbol: str = "BTCUSDT") -> dict[str, Any]:
+    prof = classify_symbol(symbol)
+    return {
+        **prof.to_dict(),
+        "session_status": market_session_status(prof.asset_class),
+    }
+
+
+# --- v6 Safe Custom Indicator & Strategy Sandbox ---
+
+@app.get("/api/sandbox/templates")
+def sandbox_templates() -> dict[str, Any]:
+    return {"templates": BUILTIN_TEMPLATES}
+
+
+@app.post("/api/sandbox/run")
+def sandbox_run(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    from . import api as external_api
+
+    code = str(payload.get("code") or "")
+    raw_candles = payload.get("candles")
+    if isinstance(raw_candles, list) and raw_candles:
+        candles = [Candle(**row) for row in raw_candles]
+    elif external_api._active_candles:
+        candles = list(external_api._active_candles)
+    else:
+        symbol = str(payload.get("symbol") or "BTCUSDT")
+        interval = str(payload.get("interval") or "5m")
+        candles, _ = _load_candles(symbol, interval, int(payload.get("limit", 240)), "auto")
+    try:
+        res = execute_sandbox_script(code, candles)
+    except (SandboxSecurityError, SandboxRuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "plots": res["plots"],
+        "long_signals": sum(1 for x in res["long_entry"] if x),
+        "short_signals": sum(1 for x in res["short_entry"] if x),
+        "candles_count": len(candles),
+    }
+
+
+@app.post("/api/sandbox/backtest")
+def sandbox_backtest(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    from . import api as external_api
+
+    code = str(payload.get("code") or "")
+    name = str(payload.get("name") or "Custom Strategy")
+    symbol = str(payload.get("symbol") or external_api.get_active_symbol() or "BTCUSDT")
+    prof = classify_symbol(symbol)
+    fee_bps = float(payload.get("fee_bps", prof.fee_bps))
+    slippage_bps = float(payload.get("slippage_bps", prof.slippage_bps))
+    n_splits = max(1, min(5, int(payload.get("n_splits", 3))))
+    purge_bars = max(2, min(40, int(payload.get("purge_bars", 10))))
+
+    raw_candles = payload.get("candles")
+    if isinstance(raw_candles, list) and raw_candles:
+        candles = [Candle(**row) for row in raw_candles]
+    elif external_api._active_candles and len(external_api._active_candles) >= 60:
+        candles = list(external_api._active_candles)
+    else:
+        interval = str(payload.get("interval") or "5m")
+        candles, _ = _load_candles(symbol, interval, int(payload.get("limit", 360)), "auto")
+    try:
+        return backtest_custom_strategy(
+            candles,
+            code,
+            name=name,
+            fee_bps=max(0.0, fee_bps),
+            slippage_bps=max(0.0, slippage_bps),
+            n_splits=n_splits,
+            purge_bars=purge_bars,
+        )
+    except (SandboxSecurityError, SandboxRuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- v6 Edge Analytics & Real-Time Alerts ---
+
+@app.post("/api/analytics/edge")
+def analytics_edge(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    trades = payload.get("trades")
+    if not isinstance(trades, list):
+        trades = []
+        for agent_data in (_last_replay_cache.get("agents") or {}).values():
+            trades.extend(agent_data.get("trades") or [])
+    candles = payload.get("candles") if isinstance(payload.get("candles"), list) else None
+    equity_curve = payload.get("equity_curve") if isinstance(payload.get("equity_curve"), list) else None
+    return compute_edge_analytics(trades, candles=candles, equity_curve=equity_curve)
+
+
+@app.get("/api/alerts")
+def alerts_list(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    return {
+        "rules": alert_engine.list_rules(),
+        "events": alert_engine.recent_events(30),
+    }
+
+
+@app.post("/api/alerts")
+def alerts_create(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    try:
+        rule = alert_engine.create_rule(
+            kind=str(payload.get("kind", "price_cross")),
+            symbol=str(payload.get("symbol", "BTCUSDT")),
+            config=payload.get("config") if isinstance(payload.get("config"), dict) else payload,
+            cooldown_sec=float(payload.get("cooldown_sec", 60.0)),
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"rule": rule, "rules": alert_engine.list_rules()}
+
+
+@app.delete("/api/alerts/{rule_id}")
+def alerts_delete(rule_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    deleted = alert_engine.delete_rule(rule_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"alert rule '{rule_id}' not found")
+    return {"deleted": True, "rules": alert_engine.list_rules()}
+
+
+@app.post("/api/alerts/evaluate")
+def alerts_evaluate(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    symbol = str(payload.get("symbol", "BTCUSDT"))
+    price = float(payload.get("price", 0.0))
+    bar_time = int(payload.get("bar_time", 0))
+    patterns = payload.get("patterns") if isinstance(payload.get("patterns"), list) else []
+    consensus = payload.get("consensus") if isinstance(payload.get("consensus"), dict) else None
+    fired = alert_engine.evaluate(
+        symbol=symbol,
+        price=price,
+        bar_time=bar_time,
+        patterns=patterns,
+        consensus=consensus,
+    )
+    return {"triggered": fired, "events": alert_engine.recent_events(30)}
 
 
 @app.get("/api/swarm/presets")
@@ -729,6 +896,18 @@ async def _build_live_agent_update(
         name: (agent["cursors"][-1] if agent.get("cursors") else None)
         for name, agent in replay["agents"].items()
     }
+    triggered_alerts: list[dict[str, Any]] = []
+    if process_stops and history:
+        latest = history[-1]
+        pat_names = [str(p.get("name", "")) for p in (replay.get("patterns_feed") or [])[-5:]]
+        consensus_dict = replay.get("consensus") or active_runner.last_consensus.to_dict()
+        triggered_alerts = alert_engine.evaluate(
+            symbol=symbol,
+            price=latest.close,
+            bar_time=int(latest.open_time),
+            patterns=pat_names,
+            consensus=consensus_dict,
+        )
     return {
         "agents": replay["agents"],
         "cursors": cursors,
@@ -739,6 +918,7 @@ async def _build_live_agent_update(
         "orderflow": replay.get("orderflow"),
         "swarm": replay.get("swarm") or active_runner.state(),
         "consensus": replay.get("consensus") or active_runner.last_consensus.to_dict(),
+        "triggered_alerts": triggered_alerts,
     }
 
 
