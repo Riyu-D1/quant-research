@@ -931,7 +931,8 @@ async def _build_live_agent_update(
         )
         if expose_alerts:
             price_poller.mark_bar_processed(symbol, int(latest.open_time))
-            for ev in pro_broker.process_bar(symbol, latest):
+            bar_dur = interval_milliseconds(interval) if interval else 60_000
+            for ev in pro_broker.process_bar(symbol, latest, bar_duration_ms=bar_dur):
                 if ev.get("event") == "position_closed":
                     notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
                     rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))

@@ -741,10 +741,11 @@ class ProPaperBroker:
         candle: Candle,
         *,
         orderbook: dict[str, Any] | None = None,
+        bar_duration_ms: int = 0,
     ) -> list[dict[str, Any]]:
         """Causally advance working orders, bracket TP/SL, and trailing stops on a closed bar."""
         with self._lock:
-            return self._process_bar_locked(symbol, candle, orderbook=orderbook)
+            return self._process_bar_locked(symbol, candle, orderbook=orderbook, bar_duration_ms=bar_duration_ms)
 
     def _process_bar_locked(
         self,
@@ -752,6 +753,7 @@ class ProPaperBroker:
         candle: Candle,
         *,
         orderbook: dict[str, Any] | None = None,
+        bar_duration_ms: int = 0,
     ) -> list[dict[str, Any]]:
         sym = symbol.strip().upper()
         self._mark_prices[sym] = float(candle.close)
@@ -812,7 +814,12 @@ class ProPaperBroker:
 
         # 2. Evaluate open position trailing stop + bracket SL/TP (conservative: SL checked before TP)
         pos = self.conn.execute("SELECT * FROM positions WHERE symbol = ?", (sym,)).fetchone()
-        if pos is not None and ts_ms >= int(pos["opened_at"]):
+        dur_ms = max(0, int(bar_duration_ms))
+        pos_eligible = (
+            pos is not None
+            and ((ts_ms + dur_ms > int(pos["opened_at"])) if dur_ms > 0 else (ts_ms >= int(pos["opened_at"])))
+        )
+        if pos_eligible and pos is not None:
             side = str(pos["side"])
             sl = float(pos["stop_loss"]) if pos["stop_loss"] is not None else None
             tp = float(pos["take_profit"]) if pos["take_profit"] is not None else None

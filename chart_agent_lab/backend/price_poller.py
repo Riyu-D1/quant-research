@@ -138,7 +138,7 @@ class BackgroundPricePoller:
                         candle_open_ms=bar_ts,
                     )
 
-                events = self.broker.process_bar(sym, bar)
+                events = self.broker.process_bar(sym, bar, bar_duration_ms=60_000)
                 for ev in events:
                     ev_copy = {**ev, "poller": True, "ts": time.time()}
                     all_events.append(ev_copy)
