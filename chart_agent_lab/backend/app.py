@@ -24,15 +24,20 @@ from .api import router as agent_router
 from .config_store import ConfigStore, get_data_dir, get_db_path
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl
+from .learner import PatternRegimeLearner
 from .llm import LLMConfigurationError
 from .markets import classify_symbol, load_market_candles, market_session_status, search_symbols
 from .mcp_server import MCPChartServer, create_mcp_router
 from .memory import Episode, SelfHealingGuard, TradeMemory
+from .mtf import get_higher_timeframe_context
 from .orderflow import (
     LiveOrderflowCollector,
     compute_orderflow_series,
     estimate_orderbook_walls_from_candles,
 )
+from .paper_broker import ProPaperBroker
+from .regimes import tag_bar_regime
+from .replay import ReplayManager, speed_to_delay_sec
 from .risk_guard import GlobalRiskGuard, build_trade_autopsy_snapshot
 from .strategy_sandbox import (
     BUILTIN_TEMPLATES,
@@ -48,7 +53,7 @@ from .tournament import (
     run_walk_forward_tournament,
 )
 
-app = FastAPI(title="Chart Agent Lab", version="6.0.0")
+app = FastAPI(title="Chart Agent Lab", version="7.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(agent_router)
 config_store = ConfigStore()
@@ -58,6 +63,10 @@ memory = TradeMemory(get_db_path())
 guard = SelfHealingGuard()
 risk_guard = GlobalRiskGuard(get_db_path())
 alert_engine = AlertEngine(get_data_dir() / "alerts.db")
+pro_broker = ProPaperBroker(get_data_dir() / "pro_broker.db")
+replay_manager = ReplayManager()
+regime_learner = PatternRegimeLearner()
+regime_learner.load_from_broker(pro_broker)
 mcp_server = MCPChartServer(
     get_risk_guard=lambda: risk_guard,
     get_memory=lambda: memory,
@@ -286,7 +295,7 @@ def dataset_format(payload: dict[str, Any]) -> str:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "version": "6.0.0",
+        "version": "7.0.0",
         "paper_only": True,
         "data_dir": str(get_data_dir()),
         "swarm_agents": len(swarm_manager.agents),
@@ -523,6 +532,11 @@ def risk_kill_switch(payload: dict[str, Any] | None = None, authorization: str |
         slippage_bps=slippage_bps,
         reason=reason,
     )
+    pro_flatten = pro_broker.flatten_all(
+        mark_prices={**external_api.get_last_prices_by_symbol(), active_sym: market_price},
+        reason=reason,
+    )
+    result["pro_broker_flattened"] = pro_flatten
     # Also liquidate any tracked open paper positions across live swarm brokers
     swarm_flattened: list[dict[str, Any]] = []
     for agent_name, agent_data in (_last_replay_cache.get("agents") or {}).items():
@@ -1140,6 +1154,269 @@ async def live_socket(
         return
     finally:
         clear_active_orderflow(collector)
+
+
+# --- v7 Multi-Timeframe Confluence, Bar-by-Bar Replay, Pro Paper Broker & Regimes ---
+
+
+@app.get("/api/mtf/context")
+def mtf_context_endpoint(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    index: int | None = None,
+    bar_index: int | None = None,
+    limit: int = 240,
+    source: str = "auto",
+) -> dict[str, Any]:
+    from . import api as external_api
+
+    req_sym = symbol.strip().upper()
+    active_sym = (external_api.get_active_symbol() or "").strip().upper()
+    if external_api._active_candles and req_sym == active_sym and source != "synthetic":
+        candles = list(external_api._active_candles)
+    else:
+        candles, _ = _load_candles(req_sym, interval, max(60, min(limit, 500)), source)
+    raw_idx = bar_index if bar_index is not None else index
+    idx = len(candles) - 1 if raw_idx is None else max(0, min(raw_idx, len(candles) - 1))
+    return get_higher_timeframe_context(candles, idx, exec_interval=interval)
+
+
+@app.get("/api/regimes/current")
+def current_regime_endpoint(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    bar_index: int | None = None,
+    source: str = "auto",
+) -> dict[str, Any]:
+    from . import api as external_api
+
+    req_sym = symbol.strip().upper()
+    active_sym = (external_api.get_active_symbol() or "").strip().upper()
+    if external_api._active_candles and req_sym == active_sym and source != "synthetic":
+        candles = list(external_api._active_candles)
+    else:
+        candles, _ = _load_candles(req_sym, interval, 180, source)
+    idx = (len(candles) - 1) if bar_index is None else max(0, min(bar_index, max(0, len(candles) - 1)))
+    tag = tag_bar_regime(candles, idx) if candles else tag_bar_regime([], 0)
+    return {
+        **tag,
+        "symbol": req_sym,
+        "interval": interval,
+        "current": tag,
+        "learner_weights": regime_learner.regime_weights_table(),
+    }
+
+
+@app.post("/api/replay/sessions")
+def replay_create_session(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    symbol = str(payload.get("symbol") or "BTCUSDT").strip().upper()
+    interval = str(payload.get("interval") or "5m").strip()
+    source_pref = str(payload.get("source") or "auto")
+    limit = max(60, min(int(payload.get("limit", 240)), 500))
+    prof = classify_symbol(symbol)
+    fee_bps = float(payload.get("fee_bps", prof.fee_bps))
+    slippage_bps = float(payload.get("slippage_bps", prof.slippage_bps))
+    warmup_bars = max(10, min(int(payload.get("warmup_bars", 30)), limit - 5))
+    speed = int(payload.get("speed", 1))
+    start_date = payload.get("start_date")
+    end_date = payload.get("end_date")
+    candles, used_source = _load_candles(symbol, interval, limit, source_pref)
+    sess = replay_manager.create(
+        symbol=symbol,
+        interval=interval,
+        candles=candles,
+        source=used_source,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        enable_committee=bool(payload.get("enable_committee", True)),
+        warmup_bars=warmup_bars,
+        start_date=str(start_date) if start_date else None,
+        end_date=str(end_date) if end_date else None,
+        speed=speed,
+    )
+    return sess.evaluate_at_cursor()
+
+
+@app.post("/api/replay/sessions/{session_id}/step")
+def replay_step_session(
+    session_id: str,
+    payload: dict[str, Any] | None = None,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    sess = replay_manager.get(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Replay session not found")
+    steps = max(1, min(int((payload or {}).get("steps", 1)), 50))
+    return sess.step(steps)
+
+
+@app.post("/api/replay/sessions/{session_id}/reset")
+def replay_reset_session(session_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    sess = replay_manager.get(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Replay session not found")
+    return sess.reset()
+
+
+@app.post("/api/replay/sessions/{session_id}/control")
+def replay_control_session(
+    session_id: str,
+    payload: dict[str, Any],
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    sess = replay_manager.get(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Replay session not found")
+    action = str(payload.get("action") or "").lower()
+    if "speed" in payload:
+        sess.set_speed(float(payload["speed"]))
+    if action == "play":
+        sess.play()
+    elif action == "pause":
+        sess.pause()
+    elif action == "reset":
+        return sess.reset()
+    elif action == "step":
+        return sess.step(int(payload.get("steps", 1)))
+    return sess.evaluate_at_cursor()
+
+
+@app.websocket("/ws/replay/{session_id}")
+async def replay_socket(websocket: WebSocket, session_id: str) -> None:
+    await websocket.accept()
+    sess = replay_manager.get(session_id)
+    if sess is None:
+        await websocket.send_json({"event": "error", "detail": "Replay session not found"})
+        await websocket.close(code=1008)
+        return
+    await websocket.send_json({"event": "replay_state", **sess.evaluate_at_cursor()})
+    try:
+        while True:
+            delay = speed_to_delay_sec(sess.speed) if sess.playing else 0.5
+            try:
+                raw = await asyncio.wait_for(websocket.receive_text(), timeout=delay)
+                cmd_msg = json.loads(raw)
+                cmd = str(cmd_msg.get("cmd") or "").lower()
+                if "speed" in cmd_msg:
+                    sess.set_speed(float(cmd_msg["speed"]))
+                if cmd == "play":
+                    sess.play()
+                elif cmd == "pause":
+                    sess.pause()
+                elif cmd == "reset":
+                    await websocket.send_json({"event": "replay_state", **sess.reset()})
+                    continue
+                elif cmd == "step":
+                    await websocket.send_json({"event": "replay_state", **sess.step(int(cmd_msg.get("steps", 1)))})
+                    continue
+                await websocket.send_json({"event": "replay_state", **sess.evaluate_at_cursor()})
+            except TimeoutError:
+                if sess.playing and not sess.is_finished:
+                    state = await asyncio.to_thread(sess.step, 1)
+                    await websocket.send_json({"event": "replay_bar", **state})
+    except WebSocketDisconnect:
+        return
+
+
+@app.get("/api/broker/state")
+def broker_state(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    return pro_broker.snapshot()
+
+
+@app.post("/api/broker/orders")
+def broker_place_order(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    from . import api as external_api
+
+    symbol = str(payload.get("symbol") or external_api.get_active_symbol() or "BTCUSDT").strip().upper()
+    side = str(payload.get("side") or "long")
+    order_type = str(payload.get("order_type") or "market")
+    qty = float(payload.get("qty") or 0.0)
+    price = payload.get("price")
+    if price is None and external_api._active_candles and symbol == external_api.get_active_symbol().upper():
+        price = external_api._active_candles[-1].close
+    reg_tag = (
+        tag_bar_regime(external_api._active_candles, len(external_api._active_candles) - 1)
+        if external_api._active_candles
+        else {"session": "Off-hours", "regime": "Low-Vol Range"}
+    )
+    try:
+        return pro_broker.place_order(
+            symbol=symbol,
+            side=side,
+            order_type=order_type,
+            qty=qty,
+            price=float(price) if price is not None else None,
+            limit_price=float(payload["limit_price"]) if payload.get("limit_price") is not None else None,
+            stop_price=float(payload["stop_price"]) if payload.get("stop_price") is not None else None,
+            take_profit=float(payload["take_profit"]) if payload.get("take_profit") is not None else None,
+            stop_loss=float(payload["stop_loss"]) if payload.get("stop_loss") is not None else None,
+            trailing_stop_pct=(
+                float(payload["trailing_stop_pct"]) if payload.get("trailing_stop_pct") is not None else None
+            ),
+            session=reg_tag["session"],
+            regime=reg_tag["regime"],
+            reduce_only=bool(payload.get("reduce_only", False)),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/broker/orders/{order_id}")
+def broker_cancel_order(order_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    ok = pro_broker.cancel_order(order_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Working order not found")
+    return {"cancelled": True, "order_id": order_id, "snapshot": pro_broker.snapshot()}
+
+
+@app.post("/api/broker/positions/{symbol}/close")
+def broker_close_position(
+    symbol: str,
+    payload: dict[str, Any] | None = None,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    body = payload or {}
+    fraction = float(body.get("fraction", 1.0))
+    price = float(body["price"]) if body.get("price") is not None else None
+    res = pro_broker.close_position(symbol, price=price, fraction=fraction, reason=str(body.get("reason") or "manual_close"))
+    if res is None:
+        raise HTTPException(status_code=404, detail="Open position not found")
+    # Update regime-aware learner on manual close too
+    pos_notional = max(res["entry_price"] * res["closed_qty"], 1e-9)
+    pnl_pct = res["net_pnl"] / pos_notional
+    r_mult = pnl_pct / 0.01
+    from . import api as external_api
+
+    reg_tag = (
+        tag_bar_regime(external_api._active_candles, len(external_api._active_candles) - 1)
+        if external_api._active_candles
+        else {"session": "Off-hours", "regime": "Low-Vol Range"}
+    )
+    regime_learner.record_session_regime_trade(
+        "pro_broker",
+        reg_tag["session"],
+        reg_tag["regime"],
+        pnl_pct,
+        r_mult,
+        persist_broker=pro_broker,
+    )
+    return {"closed": res, "snapshot": pro_broker.snapshot()}
+
+
+@app.post("/api/broker/flatten")
+def broker_flatten_all(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    from . import api as external_api
+
+    return pro_broker.flatten_all(mark_prices=external_api.get_last_prices_by_symbol(), reason="flatten_all")
 
 
 # Serve built frontend dist on the same port when present

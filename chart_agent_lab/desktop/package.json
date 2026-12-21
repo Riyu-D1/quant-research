@@ -1,8 +1,8 @@
 {
   "name": "chart-agent-lab-desktop",
   "productName": "ChartAgentLab",
-  "version": "6.0.0",
-  "description": "Standalone macOS desktop app for Chart Agent Lab — multi-market feeds (Crypto, US Stocks/ETFs, FX/Metals), AST strategy sandbox, edge analytics & alerts, native MCP server, and walk-forward tournaments.",
+  "version": "7.0.0",
+  "description": "Standalone macOS desktop app for Chart Agent Lab v7 — causal multi-timeframe confluence, bar-by-bar chart replay, SQLite pro paper broker, regime-aware online learning, multi-market feeds, AST sandbox, and native MCP server.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

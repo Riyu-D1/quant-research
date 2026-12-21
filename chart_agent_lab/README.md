@@ -1,6 +1,22 @@
-# Chart Agent Lab v6 (Multi-Market Feeds, Safe Strategy Sandbox, Edge Analytics & Alerts)
+# Chart Agent Lab v7 (Multi-Timeframe Confluence, Bar-by-Bar Replay, Pro Paper Broker & Regime-Aware Learning)
 
-A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-asset charting (**Crypto + US Stocks/ETFs + FX/Metals**), **AST-validated custom indicator & strategy sandbox**, **edge analytics & real-time alerts**, **native local MCP**, **causal orderflow**, **Trade Autopsy debugging**, **global risk kill-switch**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/` (plus `.github/workflows/build-chart-lab-macos.yml`); it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-asset charting (**Crypto + US Stocks/ETFs + FX/Metals**), **causal multi-timeframe confluence**, **bar-by-bar historical chart replay**, **SQLite-persisted Pro Paper Broker (Market/Limit/Stop-Limit/Bracket/Trailing/Scale-outs)**, **session & volatility regime-aware online learning**, **AST-validated strategy sandbox**, **edge analytics & alerts**, **native local MCP**, **causal orderflow**, **Trade Autopsy**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/`; it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+
+## What's new in v7
+
+- **Causal Multi-Timeframe Confluence Engine (`chart_agent_lab/mtf.py`, `backend/mtf.py`, `ChartCanvas.tsx`)**:
+  - Causally aggregates or aligns higher-timeframe candles (`1h`, `4h`, `1d`) from execution bars (`1m`, `5m`, `15m`) using **ONLY closed HTF bars** at or before the current execution bar timestamp (zero lookahead).
+  - Computes HTF trend direction, swing support/resistance levels, HTF fair value gaps (FVGs), HTF order blocks, and a normalized MTF alignment score (`-1` to `+1`).
+  - Exposed as `get_higher_timeframe_context` for all chart agents and MCP clients, with a toggleable **HTF Zones** overlay and MTF alignment pill on `ChartCanvas.tsx`.
+- **Bar-by-Bar Chart Replay Mode (`chart_agent_lab/replay.py`, `backend/replay.py`)**:
+  - Load any supported symbol/timeframe and optional historical date range and step through bar-by-bar (**Play / Pause / Step +1 / Reset**, speeds **1x, 2x, 5x, 10x, 25x, 50x**) over REST & WebSocket (`/ws/replay/{session_id}`).
+  - Feeds ONLY bars up to `t` to agents/swarm with a live **Replay Summary Strip** (PnL, win rate, drawdown, trades taken vs Buy-and-Hold).
+- **Pro Paper Broker & SQLite Persistence (`chart_agent_lab/paper_broker.py`, `backend/paper_broker.py`, `PositionsOrdersPanel.tsx`)**:
+  - Supports **Market**, **Limit**, **Stop-Limit**, **Bracket (entry + TP + SL)**, **Trailing Stops**, and **Partial Scale-Outs** across multiple symbols simultaneously, with maker/taker fees and orderbook-depth slippage (or deterministic bps fallback in replay/offline mode).
+  - Persists open positions, working orders, closed trades, equity curve, and learner weights in local SQLite (`pro_broker.db`) under the app data directory, integrated with the Global Risk Guard & **Flatten All** kill-switch via the **Positions** dock tab.
+- **Session & Volatility Regime-Aware Online Learning (`chart_agent_lab/regimes.py`, `backend/regimes.py`, `backend/learner.py`)**:
+  - Causally tags every bar and trade with UTC Market Session (`Asia` / `London` / `New York` / `Off-hours`) and Volatility/Trend Regime (`Low-Vol Range`, `High-Vol Range`, `Trending Up`, `Trending Down`) using trailing ATR/ADX/returns only.
+  - Upgrades `PatternRegimeLearner` to adapt weights per `(session, regime)` bucket with decay & Bayesian shrinkage toward `1.0`, surfaced via a live chart header **Regime Badge** and **Session × Regime** breakdown table in Edge Analytics.
 
 ## What's new in v6
 

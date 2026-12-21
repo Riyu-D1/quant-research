@@ -11,6 +11,7 @@ import { SymbolSearchBar } from './SymbolSearchBar'
 import { StrategySandboxPanel } from './StrategySandboxPanel'
 import { EdgeAnalyticsPanel } from './EdgeAnalyticsPanel'
 import { AlertsPanel } from './AlertsPanel'
+import { PositionsOrdersPanel } from './PositionsOrdersPanel'
 import {
   AGENT_COLORS,
   AlertEvent,
@@ -22,8 +23,10 @@ import {
   LayoutMode,
   MarketProfile,
   MCPStatus,
+  MTFContext,
   OrderflowLayers,
   OverlayFilter,
+  RegimeTag,
   ReplayData,
   SandboxPlot,
   SwarmConsensus,
@@ -41,7 +44,7 @@ function wsBaseUrl(): string {
   return `${proto}//${window.location.host}`
 }
 
-type SideTab = 'swarm' | 'feed' | 'leaderboard' | 'memory' | 'tournament' | 'sandbox' | 'edge' | 'alerts' | 'api'
+type SideTab = 'swarm' | 'positions' | 'feed' | 'leaderboard' | 'memory' | 'tournament' | 'sandbox' | 'edge' | 'alerts' | 'api'
 
 function App() {
   const [runMode, setRunMode] = useState<'replay' | 'live'>('replay')
@@ -61,7 +64,10 @@ function App() {
 
   const [cursor, setCursor] = useState(120)
   const [playing, setPlaying] = useState(false)
-  const [speed, setSpeed] = useState<1 | 5 | 20>(5)
+  const [speed, setSpeed] = useState<1 | 2 | 5 | 10 | 25 | 50>(5)
+  const [showHtfZones, setShowHtfZones] = useState(true)
+  const [mtfContext, setMtfContext] = useState<MTFContext | null>(null)
+  const [regimeTag, setRegimeTag] = useState<RegimeTag | null>(null)
   const [tab, setTab] = useState<SideTab>('swarm')
   const [memAgent, setMemAgent] = useState('smc_alpha')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
@@ -514,10 +520,10 @@ function App() {
     }
   }, [runMode, symbol, interval, feeBps, slippageBps, enableCommittee, apiToken])
 
-  // Playback timer
+  // Playback timer (v7 speeds: 1x, 2x, 5x, 10x, 25x, 50x)
   useEffect(() => {
     if (!playing || runMode !== 'replay' || !replay) return
-    const ms = speed === 20 ? 60 : speed === 5 ? 180 : 600
+    const ms = Math.max(20, Math.round(1000 / speed))
     const id = window.setInterval(() => {
       setCursor(c => {
         if (c >= replay.candles.length - 1) {
@@ -529,6 +535,30 @@ function App() {
     }, ms)
     return () => window.clearInterval(id)
   }, [playing, speed, runMode, replay])
+
+  // v7: Fetch causal MTF context & live session/volatility regime badge
+  useEffect(() => {
+    const controller = new AbortController()
+    const t = window.setTimeout(() => {
+      const q = new URLSearchParams({ symbol, interval, bar_index: String(cursor) })
+      fetch(`${API}/api/mtf/context?${q.toString()}`, { signal: controller.signal })
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: MTFContext | null) => {
+          if (d) setMtfContext(d)
+        })
+        .catch(() => {})
+      fetch(`${API}/api/regimes/current?${q.toString()}`, { signal: controller.signal })
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: RegimeTag | null) => {
+          if (d) setRegimeTag(d)
+        })
+        .catch(() => {})
+    }, 180)
+    return () => {
+      window.clearTimeout(t)
+      controller.abort()
+    }
+  }, [symbol, interval, cursor])
 
   // Poll external headless agent state
   useEffect(() => {
@@ -619,7 +649,7 @@ function App() {
     <main>
       <header className="topbar">
         <div>
-          <span className="eyebrow">CHART AGENT LAB v6 · MULTI-MARKET · SANDBOX · EDGE · ALERTS · MCP · PAPER ONLY</span>
+          <span className="eyebrow">CHART AGENT LAB v7 · MTF · BAR REPLAY · PRO BROKER · REGIMES · PAPER ONLY</span>
           <h1>Multi-agent orderflow &amp; swarm arena</h1>
         </div>
         <div className="top-actions">
@@ -788,7 +818,7 @@ function App() {
               Reset
             </button>
             <div className="segmented small">
-              {([1, 5, 20] as const).map(s => (
+              {([1, 2, 5, 10, 25, 50] as const).map(s => (
                 <button key={s} className={speed === s ? 'active' : ''} onClick={() => setSpeed(s)}>
                   {s}x
                 </button>
@@ -853,6 +883,10 @@ function App() {
           />
           <span>Walls/Imb</span>
         </label>
+        <label className="inline-check" title="Toggle causal Higher-Timeframe Zones (closed HTF S/R, FVGs, Order Blocks)">
+          <input type="checkbox" checked={showHtfZones} onChange={e => setShowHtfZones(e.target.checked)} />
+          <span>HTF Zones</span>
+        </label>
 
         {layoutMode !== '1x1' && (
           <label className="inline-check">
@@ -902,10 +936,45 @@ function App() {
             <b>
               {symbol} · {interval} {layoutMode === '1x1' ? 'Shared Multiplayer Chart' : `Multi-Chart Workspace (${layoutMode})`}
             </b>
-            <span>
-              {replay?.orderflow?.source || 'Estimated OHLCV Delta'} · Volume Profile · CVD · Footprint &amp; Walls · Live Cursors
+            <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              {regimeTag && (
+                <span className="pill" title={`ADX ${regimeTag.adx.toFixed(1)} · ATR ${regimeTag.atr_pct.toFixed(2)}%`}>
+                  {regimeTag.session} · {regimeTag.regime}
+                </span>
+              )}
+              {mtfContext && (
+                <span className="pill" title="Causal Multi-Timeframe Alignment Score (-1 to +1)">
+                  MTF {mtfContext.alignment_score >= 0 ? '+' : ''}
+                  {mtfContext.alignment_score.toFixed(2)} ({mtfContext.confluence_label})
+                </span>
+              )}
+              <span>
+                {replay?.orderflow?.source || 'Estimated OHLCV Delta'} · Volume Profile · CVD · Live Cursors
+              </span>
             </span>
           </div>
+          {runMode === 'replay' && replay && activeCandles.length > 1 && (() => {
+            const visEnd = Math.min(cursor, activeCandles.length - 1)
+            const firstPx = activeCandles[0]?.close || 1
+            const curPx = activeCandles[visEnd]?.close || firstPx
+            const bhPct = ((curPx - firstPx) / firstPx) * 100
+            const focusKey = replay.agents[memAgent] ? memAgent : Object.keys(replay.agents)[0] || 'agent'
+            const focus = replay.agents[focusKey]
+            const closedNow = (focus?.trades || []).filter(t => t.closed_index != null && t.closed_index <= visEnd)
+            const netPnl = closedNow.reduce((acc, t) => acc + (t.pnl ?? 0), 0)
+            const pnlPct = (netPnl / 10000) * 100
+            const wins = closedNow.filter(t => (t.pnl ?? 0) > 0).length
+            const wr = closedNow.length ? (wins / closedNow.length) * 100 : 0
+            return (
+              <div className="layer-strip" style={{ marginBottom: 6, padding: '4px 10px', fontSize: 12 }}>
+                <span><b>Replay Summary ({focusKey})</b></span>
+                <span>PnL: <b className={netPnl >= 0 ? 'pos' : 'neg'}>{netPnl >= 0 ? '+' : ''}${netPnl.toFixed(2)} ({pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(2)}%)</b></span>
+                <span>Win Rate: <b>{wr.toFixed(0)}%</b> ({closedNow.length} tr)</span>
+                <span>Buy &amp; Hold: <b className={bhPct >= 0 ? 'pos' : 'neg'}>{bhPct >= 0 ? '+' : ''}{bhPct.toFixed(2)}%</b></span>
+                <span>Alpha: <b className={pnlPct - bhPct >= 0 ? 'pos' : 'neg'}>{pnlPct - bhPct >= 0 ? '+' : ''}{(pnlPct - bhPct).toFixed(2)}%</b></span>
+              </div>
+            )
+          })()}
           <div className={`multi-grid layout-${layoutMode}`}>
             <div className="primary-chart-slot">
               <ChartCanvas
@@ -918,6 +987,8 @@ function App() {
                 orderflow={replay?.orderflow}
                 orderflowLayers={orderflowLayers}
                 sandboxPlots={sandboxPlots}
+                htfZones={mtfContext?.zones || []}
+                showHtfZones={showHtfZones}
                 height={layoutMode === '2x2' ? 245 : layoutMode === '1x2' ? 360 : 440}
                 syncedTime={syncCrosshair ? syncedTime : null}
                 onCrosshairTime={t => {
@@ -1000,6 +1071,7 @@ function App() {
             {(
               [
                 ['swarm', `Swarm (${swarm?.agent_count ?? 0})`],
+                ['positions', 'Positions'],
                 ['feed', 'Feed'],
                 ['leaderboard', 'Board'],
                 ['memory', 'Learning'],
@@ -1054,6 +1126,13 @@ function App() {
               <AlertsPanel
                 symbol={symbol}
                 currentPrice={activeCandles.length > 0 ? activeCandles[activeCandles.length - 1].close : 0}
+                apiToken={apiToken}
+              />
+            )}
+            {tab === 'positions' && (
+              <PositionsOrdersPanel
+                symbol={symbol}
+                currentPrice={activeCandles.length > 0 ? activeCandles[Math.min(cursor, activeCandles.length - 1)].close : 0}
                 apiToken={apiToken}
               />
             )}

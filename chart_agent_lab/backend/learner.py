@@ -82,8 +82,11 @@ class PatternRegimeLearner:
     ewma_alpha: float = 0.3
     max_kelly_fraction: float = 0.5
     min_size_multiplier: float = 0.15
+    prior_strength: float = 6.0
+    regime_decay: float = 0.96
     _by_agent_pattern: dict[str, dict[str, SetupStats]] = field(default_factory=dict)
     _by_agent_pattern_regime: dict[str, dict[tuple[str, str], SetupStats]] = field(default_factory=dict)
+    _by_agent_session_regime: dict[str, dict[tuple[str, str], SetupStats]] = field(default_factory=dict)
     _history: dict[str, list[ClosedTradeRecord]] = field(default_factory=dict)
 
     def record_closed_trade(
@@ -225,4 +228,91 @@ class PatternRegimeLearner:
             "rolling_sharpe": rolling_sharpe,
             "cumulative_expectancy": cum_exp,
             "pattern_table": self.pattern_table(agent),
+            "regime_weights": self.regime_weights_table(agent),
         }
+
+    # --- v7 Session x Volatility-Regime Weight Adaptation (with decay & prior shrinkage) ---
+
+    def record_session_regime_trade(
+        self,
+        agent: str,
+        session: str,
+        regime: str,
+        net_pnl_pct: float,
+        r_multiple: float,
+        fee_drag: float = 0.0,
+        persist_broker: Any | None = None,
+    ) -> float:
+        """Update per-(session, regime) stats with exponential decay and return updated weight."""
+        key = (session or "Off-hours", regime or "Low-Vol Range")
+        buckets = self._by_agent_session_regime.setdefault(agent, {})
+        stats = buckets.setdefault(key, SetupStats(alpha=2.0, beta=2.0))
+        # Exponential decay toward Beta(2, 2) prior to adapt to shifting markets without overfitting
+        if stats.trades > 0:
+            stats.alpha = 2.0 + (stats.alpha - 2.0) * self.regime_decay
+            stats.beta = 2.0 + (stats.beta - 2.0) * self.regime_decay
+        stats.update(net_pnl_pct, r_multiple, fee_drag, self.ewma_alpha)
+        weight = self.get_regime_weight(agent, key[0], key[1])
+        if persist_broker is not None and hasattr(persist_broker, "save_learner_weight"):
+            persist_broker.save_learner_weight(
+                agent=agent,
+                session=key[0],
+                regime=key[1],
+                trades=stats.trades,
+                wins=stats.wins,
+                alpha=stats.alpha,
+                beta=stats.beta,
+                ewma_r=stats.ewma_r,
+                ewma_pnl=stats.ewma_net_pnl_pct,
+                weight=weight,
+            )
+        return weight
+
+    def get_regime_weight(self, agent: str, session: str, regime: str) -> float:
+        """Return shrunk agent weight in [0.25, 2.0] for `(session, regime)` (prior = 1.0)."""
+        key = (session or "Off-hours", regime or "Low-Vol Range")
+        stats = self._by_agent_session_regime.get(agent, {}).get(key)
+        if stats is None or stats.trades == 0:
+            return 1.0
+        # Empirical performance signal centered at 1.0
+        win_edge = (stats.posterior_win_rate - 0.5) * 1.6
+        r_edge = math.tanh(stats.ewma_r * 0.75) * 0.65
+        raw_weight = max(0.25, min(2.0, 1.0 + win_edge + r_edge))
+        # Shrinkage toward prior 1.0 for small sample counts
+        shrink = stats.trades / (stats.trades + self.prior_strength)
+        return round(1.0 + shrink * (raw_weight - 1.0), 4)
+
+    def regime_weights_table(self, agent: str | None = None) -> list[dict[str, Any]]:
+        """Return all per-(session, regime) adapted weights for one agent or all agents."""
+        agents = [agent] if agent else sorted(self._by_agent_session_regime.keys())
+        rows: list[dict[str, Any]] = []
+        for ag in agents:
+            for (sess, reg), st in sorted(self._by_agent_session_regime.get(ag, {}).items()):
+                rows.append({
+                    "agent": ag,
+                    "session": sess,
+                    "regime": reg,
+                    "weight": self.get_regime_weight(ag, sess, reg),
+                    **st.to_dict(),
+                })
+        return rows
+
+    def load_from_broker(self, broker: Any) -> int:
+        """Hydrate per-(session, regime) learner weights from ProPaperBroker SQLite table."""
+        if not hasattr(broker, "load_learner_weights"):
+            return 0
+        rows = broker.load_learner_weights()
+        for r in rows:
+            ag = str(r["agent"])
+            key = (str(r["session"]), str(r["regime"]))
+            st = SetupStats(
+                trades=int(r["trades"]),
+                wins=int(r["wins"]),
+                losses=max(0, int(r["trades"]) - int(r["wins"])),
+                alpha=float(r["alpha"]),
+                beta=float(r["beta"]),
+                ewma_r=float(r["ewma_r"]),
+                ewma_net_pnl_pct=float(r["ewma_pnl"]),
+            )
+            self._by_agent_session_regime.setdefault(ag, {})[key] = st
+        return len(rows)
