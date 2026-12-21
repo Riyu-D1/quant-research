@@ -445,6 +445,10 @@ def autopsy_snapshot(payload: dict[str, Any], authorization: str | None = Header
         snap["opened_index"] = int(snap["opened_index"]) + fold_offset
         if snap.get("closed_index") is not None:
             snap["closed_index"] = int(snap["closed_index"]) + fold_offset
+        if snap.get("window_start") is not None:
+            snap["window_start"] = int(snap["window_start"]) + fold_offset
+        if snap.get("window_end") is not None:
+            snap["window_end"] = int(snap["window_end"]) + fold_offset
     return snap
 
 
@@ -692,13 +696,12 @@ async def _build_live_agent_update(
         cfg = config_store.load_raw()
         server_fee = float(cfg.get("default_fee_bps", 10.0))
         server_slip = float(cfg.get("default_slippage_bps", 5.0))
-        candle_close_ms = int(latest.open_time) + interval_milliseconds(interval)
         risk_guard.process_candle(
             symbol,
             high=latest.high,
             low=latest.low,
             close=latest.close,
-            candle_close_ms=candle_close_ms,
+            candle_open_ms=int(latest.open_time),
             fee_bps=server_fee,
             slippage_bps=server_slip,
         )

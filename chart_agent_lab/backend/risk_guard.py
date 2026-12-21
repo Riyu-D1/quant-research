@@ -275,7 +275,7 @@ class GlobalRiskGuard:
         high: float,
         low: float,
         close: float,
-        candle_close_ms: int | None = None,
+        candle_open_ms: int | None = None,
         fee_bps: float | None = None,
         slippage_bps: float | None = None,
     ) -> list[dict[str, Any]]:
@@ -286,7 +286,7 @@ class GlobalRiskGuard:
             if str(pos.get("symbol", "")).upper() != sym:
                 continue
             opened_ms = int(float(pos.get("opened_at", 0.0)) * 1000.0)
-            if candle_close_ms is not None and candle_close_ms < opened_ms:
+            if candle_open_ms is not None and candle_open_ms < opened_ms:
                 continue
             sl = pos.get("stop_loss")
             tp = pos.get("take_profit")
