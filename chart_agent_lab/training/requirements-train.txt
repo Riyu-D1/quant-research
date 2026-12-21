@@ -1,0 +1,12 @@
+# GPU box (Linux + CUDA, e.g. T4 16 GB). torch with CUDA is expected to be preinstalled (Kaggle/RunPod/Colab images).
+transformers==4.51.3
+peft==0.15.2
+trl==0.17.0
+accelerate==1.6.0
+datasets==3.5.0
+bitsandbytes==0.45.5
+jsonschema>=4.21
+requests>=2.31
+httpx>=0.27
+fastapi>=0.110
+websockets>=12

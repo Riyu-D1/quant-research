@@ -1,0 +1,8 @@
+# Local-only training outputs: raw candles, datasets, adapters, GGUF, venvs, logs.
+artifacts/
+*.safetensors
+*.gguf
+*.bin
+*.pt
+*.db
+*.csv
