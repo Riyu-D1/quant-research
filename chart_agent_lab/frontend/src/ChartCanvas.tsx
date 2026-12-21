@@ -446,9 +446,76 @@ export function ChartCanvas({
           )
         })}
 
-        {/* 9. Session Volume Profile Histogram + POC / VAH / VAL */}
+        {/* 9. Session Volume Profile Histogram + POC / VAH / VAL (strictly causal <= cursor) */}
         {orderflowLayers.volumeProfile && orderflow?.volume_profile?.bins?.length ? (() => {
-          const vp = orderflow.volume_profile
+          const atEnd = cursor >= candles.length - 1
+          const vp = atEnd
+            ? orderflow.volume_profile
+            : (() => {
+                const visC = candles.slice(0, cursor + 1)
+                const visB = (orderflow.bars || []).filter(b => b.index <= cursor)
+                if (!visC.length) return orderflow.volume_profile
+                let lo = Infinity
+                let hi = -Infinity
+                for (const c of visC) {
+                  if (c.low < lo) lo = c.low
+                  if (c.high > hi) hi = c.high
+                }
+                const span = Math.max(hi - lo, 1e-6)
+                const nBins = 24
+                const step = span / nBins
+                const bins = Array.from({ length: nBins }, (_, idx) => ({
+                  price: lo + (idx + 0.5) * step,
+                  volume: 0,
+                  buy_vol: 0,
+                  sell_vol: 0,
+                  is_hvn: false,
+                  is_lvn: false,
+                }))
+                let totalVol = 0
+                for (let i = 0; i < visC.length; i++) {
+                  const c = visC[i]
+                  const ob = visB[i]
+                  const typ = (c.high + c.low + c.close) / 3
+                  const bi = Math.max(0, Math.min(nBins - 1, Math.floor((typ - lo) / step)))
+                  const bv = ob ? ob.buy_vol : c.volume * 0.5
+                  const sv = ob ? ob.sell_vol : c.volume * 0.5
+                  bins[bi].buy_vol += bv
+                  bins[bi].sell_vol += sv
+                  bins[bi].volume += bv + sv
+                  totalVol += bv + sv
+                }
+                let pocIdx = 0
+                for (let i = 1; i < nBins; i++) {
+                  if (bins[i].volume > bins[pocIdx].volume) pocIdx = i
+                }
+                let acc = bins[pocIdx].volume
+                let l = pocIdx
+                let r = pocIdx
+                const target = totalVol * 0.7
+                while (acc < target && (l > 0 || r < nBins - 1)) {
+                  const lv = l > 0 ? bins[l - 1].volume : -1
+                  const rv = r < nBins - 1 ? bins[r + 1].volume : -1
+                  if (rv >= lv && r < nBins - 1) {
+                    r += 1
+                    acc += bins[r].volume
+                  } else if (l > 0) {
+                    l -= 1
+                    acc += bins[l].volume
+                  } else {
+                    break
+                  }
+                }
+                return {
+                  bins,
+                  poc: bins[pocIdx].price,
+                  vah: bins[r].price,
+                  val: bins[l].price,
+                  total_volume: totalVol,
+                  hvn_prices: [],
+                  lvn_prices: [],
+                }
+              })()
           const maxVol = Math.max(...vp.bins.map(b => b.volume), 1e-9)
           const vpWidth = Math.min(96, Math.max(48, plotRight * 0.13))
           const barH = Math.max(3, Math.min(12, dims.height / Math.max(vp.bins.length, 12) - 1))
@@ -501,8 +568,9 @@ export function ChartCanvas({
         {/* 10. Footprint Imbalance & Orderbook Wall Markers */}
         {orderflowLayers.footprintWalls && orderflow ? (() => {
           const visBars = (orderflow.bars || []).filter(b => b.index <= cursor)
-          const bidWalls = orderflow.orderbook?.bid_walls || []
-          const askWalls = orderflow.orderbook?.ask_walls || []
+          const atEnd = cursor >= candles.length - 1
+          const bidWalls = atEnd ? (orderflow.orderbook?.bid_walls || []) : []
+          const askWalls = atEnd ? (orderflow.orderbook?.ask_walls || []) : []
           return (
             <g className="of-walls-layer">
               {bidWalls.slice(0, 3).map((w, i) => {
@@ -589,7 +657,8 @@ export function ChartCanvas({
             return `${p.x.toFixed(1)},${cy.toFixed(1)}`
           })
           .join(' ')
-        const latest = orderflow.latest
+        const latest = visBars[visBars.length - 1] || orderflow.latest
+        const atEnd = cursor >= candles.length - 1
         const imb = orderflow.orderbook?.imbalance_ratio ?? 0
 
         return (
@@ -603,7 +672,7 @@ export function ChartCanvas({
                 Delta: {latest.delta >= 0 ? '+' : ''}{latest.delta.toFixed(1)}
               </span>
               <span className="cvd-val">CVD: {latest.cvd.toFixed(1)}</span>
-              {orderflow.orderbook && (
+              {atEnd && orderflow.orderbook && (
                 <span className={imb >= 0 ? 'pos' : 'neg'}>
                   Book Imb: {(imb * 100).toFixed(1)}%
                 </span>
