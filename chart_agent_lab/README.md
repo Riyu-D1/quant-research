@@ -1,8 +1,30 @@
-# Chart Agent Lab v2
+# Chart Agent Lab v3 (macOS Desktop & Multi-Agent Swarm Edition)
 
-A real-time & replay-first, paper-only multi-agent crypto charting, pattern-recognition, and online-learning lab. Everything lives strictly inside `chart_agent_lab/`; it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-agent crypto charting, **multi-agent swarms**, causal pattern recognition, and online learning. Everything lives strictly inside `chart_agent_lab/` (plus `.github/workflows/build-chart-lab-macos.yml`); it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
 
-## One-command run (single port)
+## Download & Install on macOS (Zero Python/Node Setup)
+
+1. Go to GitHub **Actions -> Build Chart Agent Lab macOS App** (run via `workflow_dispatch`) or **Releases** (published automatically for `chart-lab-v*` tags).
+2. Download `ChartAgentLab-3.0.0-arm64.dmg` (or `.zip`), open it, and drag **ChartAgentLab.app** into `/Applications`.
+3. Because the app is ad-hoc signed (`identity: null`, no paid Apple Developer certificate required), open it the first time using either:
+   - **Right-click -> Open** on `ChartAgentLab.app` in Finder, **or**
+   - Run in Terminal:
+     ```bash
+     xattr -cr /Applications/ChartAgentLab.app
+     ```
+4. Launch **ChartAgentLab.app**. It automatically boots the bundled local FastAPI engine on a free localhost port, opens the chart UI, and persists your SQLite memory, exports, and `config.json` in `~/Library/Application Support/ChartAgentLab/` (accessible from **ChartAgentLab -> Open Data Folder** in the macOS menu bar).
+
+## What's new in v3
+
+- **Live-Time Multi-Agent Swarms (`backend/swarm.py`, `frontend/src/SwarmPanel.tsx`)**: Run 3–16 concurrent agents in Replay or Live WebSocket mode using `asyncio.gather` + configurable concurrency semaphore and LLM rate-limit/timeout guards.
+  - Built-in presets: **Scalping Swarm (6 agents)**, **SMC + Orderflow Swarm (5 agents)**, **Full Hybrid LLM + Algo Swarm (8 agents)**, plus **Custom Swarm** (choose agent count, Algo/LLM mix, and optional model override).
+  - Live lifecycle controls: **Pause/Resume All**, per-agent **Pause/Resume**, **Clone**, **Add**, and **Remove**.
+  - **Expectancy-Weighted Swarm Consensus Banner**: Live bullish/bearish/neutral direction, conviction %, participating agent count, vote breakdown, and top patterns weighted by each agent's online learned setup expectancy; consensus proposals flow through the Risk/Veto Committee.
+  - **Chart Overlay Filter**: Switch instantly between **Top 3 Performers**, **Show All**, and **Selected Only** so 10+ swarm agents stay crisp and readable on the chart.
+- **In-App Settings & Persistent Config (`backend/config_store.py`, `frontend/src/SettingsModal.tsx`)**: Click **Settings** in the top bar to configure `LLM_BASE_URL` (OpenAI, OpenRouter, Ollama, Groq, LM Studio), masked `LLM_API_KEY`, `LLM_MODEL`, optional `LAB_API_TOKEN`, swarm concurrency, and default fees/slippage — plus a live **Test LLM Connection** button. Secrets are masked in all API responses and stored locally with `0600` permissions.
+- **Standalone Desktop Packaging (`backend/desktop_entry.py`, `backend/chart_lab_backend.spec`, `desktop/`)**: Electron wrapper + PyInstaller backend sidecar with splash screen, native macOS menu bar, `/api/health` readiness polling, and clean child-process shutdown.
+
+## One-command run (local dev, single port)
 
 From the repository root:
 

@@ -1,0 +1,230 @@
+const { app, BrowserWindow, Menu, shell, dialog } = require('electron')
+const { spawn } = require('child_process')
+const http = require('http')
+const net = require('net')
+const path = require('path')
+const fs = require('fs')
+
+let mainWindow = null
+let backendProc = null
+let activePort = null
+
+function getDataDir() {
+  const dir = app.getPath('userData')
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 8765
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+function resolveBackendCommand(port, dataDir) {
+  const env = {
+    ...process.env,
+    CHART_LAB_DATA_DIR: dataDir,
+    CHART_LAB_HOST: '127.0.0.1',
+    CHART_LAB_PORT: String(port),
+  }
+
+  // Packaged app: bundled PyInstaller sidecar in Contents/Resources/bin/chart-lab-backend
+  const packagedBin = path.join(process.resourcesPath || '', 'bin', 'chart-lab-backend')
+  if (app.isPackaged && fs.existsSync(packagedBin)) {
+    return { cmd: packagedBin, args: ['--host', '127.0.0.1', '--port', String(port)], env }
+  }
+
+  // Local built sidecar inside desktop/bin/chart-lab-backend
+  const localBin = path.join(__dirname, 'bin', 'chart-lab-backend')
+  if (fs.existsSync(localBin)) {
+    return { cmd: localBin, args: ['--host', '127.0.0.1', '--port', String(port)], env }
+  }
+
+  // Dev fallback: run python uvicorn directly from repo root
+  const repoRoot = path.resolve(__dirname, '..', '..')
+  const venvPy = path.join(repoRoot, '.venv', 'bin', 'python')
+  const py = fs.existsSync(venvPy) ? venvPy : 'python3'
+  return {
+    cmd: py,
+    args: ['-m', 'chart_agent_lab.backend.desktop_entry', '--host', '127.0.0.1', '--port', String(port)],
+    env: { ...env, PYTHONPATH: repoRoot },
+    cwd: repoRoot,
+  }
+}
+
+function checkHealth(port) {
+  return new Promise((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/api/health`, (res) => {
+      res.resume()
+      resolve(res.statusCode === 200)
+    })
+    req.on('error', () => resolve(false))
+    req.setTimeout(1200, () => {
+      req.destroy()
+      resolve(false)
+    })
+  })
+}
+
+async function waitForBackend(port, timeoutMs = 30000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (await checkHealth(port)) return true
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  return false
+}
+
+function stopBackend() {
+  if (!backendProc) return
+  const proc = backendProc
+  backendProc = null
+  try {
+    proc.kill('SIGTERM')
+    setTimeout(() => {
+      try {
+        if (!proc.killed) proc.kill('SIGKILL')
+      } catch {
+        // already exited
+      }
+    }, 2500)
+  } catch {
+    // ignore cleanup errors
+  }
+}
+
+function buildMenu(dataDir) {
+  const template = [
+    ...(process.platform === 'darwin'
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: 'about' },
+              { type: 'separator' },
+              {
+                label: 'Open Data Folder',
+                accelerator: 'CmdOrCtrl+Shift+D',
+                click: () => shell.openPath(dataDir),
+              },
+              { type: 'separator' },
+              { role: 'hide' },
+              { role: 'hideOthers' },
+              { role: 'unhide' },
+              { type: 'separator' },
+              { role: 'quit' },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Data',
+      submenu: [
+        {
+          label: 'Open Data Folder',
+          click: () => shell.openPath(dataDir),
+        },
+      ],
+    },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+async function createWindow() {
+  const dataDir = getDataDir()
+  buildMenu(dataDir)
+
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 1024,
+    minHeight: 700,
+    backgroundColor: '#090e18',
+    title: 'Chart Agent Lab',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+
+  await mainWindow.loadFile(path.join(__dirname, 'loading.html'))
+
+  try {
+    activePort = await findFreePort()
+    const spec = resolveBackendCommand(activePort, dataDir)
+    backendProc = spawn(spec.cmd, spec.args, {
+      env: spec.env,
+      cwd: spec.cwd || dataDir,
+      stdio: 'ignore',
+    })
+    backendProc.on('exit', () => {
+      backendProc = null
+    })
+
+    const ready = await waitForBackend(activePort, 30000)
+    if (!ready) {
+      dialog.showErrorBox(
+        'Chart Agent Lab Backend Error',
+        `Local backend did not respond on 127.0.0.1:${activePort}/api/health within 30s.`
+      )
+      app.quit()
+      return
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await mainWindow.loadURL(`http://127.0.0.1:${activePort}`)
+    }
+  } catch (err) {
+    dialog.showErrorBox('Startup Error', String(err && err.message ? err.message : err))
+    app.quit()
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+}
+
+app.setName('ChartAgentLab')
+app.whenReady().then(createWindow)
+
+app.on('before-quit', () => {
+  stopBackend()
+})
+
+app.on('window-all-closed', () => {
+  stopBackend()
+  app.quit()
+})

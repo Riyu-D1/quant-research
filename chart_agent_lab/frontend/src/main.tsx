@@ -1,8 +1,19 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChartCanvas } from './ChartCanvas'
 import { EquityChart } from './EquityChart'
-import { AGENT_COLORS, Candle, ExternalAgentState, ReplayData } from './types'
+import { SettingsModal } from './SettingsModal'
+import { SwarmPanel } from './SwarmPanel'
+import {
+  AGENT_COLORS,
+  AppSettings,
+  Candle,
+  ExternalAgentState,
+  OverlayFilter,
+  ReplayData,
+  SwarmConsensus,
+  SwarmState,
+} from './types'
 import './styles.css'
 
 const API = import.meta.env.VITE_API_URL ?? ''
@@ -13,7 +24,7 @@ function wsBaseUrl(): string {
   return `${proto}//${window.location.host}`
 }
 
-type SideTab = 'feed' | 'leaderboard' | 'memory' | 'api'
+type SideTab = 'swarm' | 'feed' | 'leaderboard' | 'memory' | 'api'
 
 function App() {
   const [runMode, setRunMode] = useState<'replay' | 'live'>('replay')
@@ -34,19 +45,51 @@ function App() {
   const [cursor, setCursor] = useState(120)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState<1 | 5 | 20>(5)
-  const [tab, setTab] = useState<SideTab>('feed')
-  const [memAgent, setMemAgent] = useState('structure_smc')
+  const [tab, setTab] = useState<SideTab>('swarm')
+  const [memAgent, setMemAgent] = useState('smc_alpha')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [swarm, setSwarm] = useState<SwarmState | null>(null)
+  const [consensus, setConsensus] = useState<SwarmConsensus | null>(null)
+  const [swarmBusy, setSwarmBusy] = useState(false)
+  const [overlayFilter, setOverlayFilter] = useState<OverlayFilter>('top3')
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
-  const [selected, setSelected] = useState<Record<string, boolean>>({
-    structure_smc: true,
-    orderflow_momentum: true,
-    mean_reversion_vol: true,
-    committee: true,
-    buy_and_hold: true,
-  })
+  const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [externalState, setExternalState] = useState<ExternalAgentState>({ agents: [], drawings: [], trades: [] })
   const wsRef = useRef<WebSocket | null>(null)
+
+  const syncSelectedForAgents = useCallback((agents: Record<string, unknown>) => {
+    const names = Object.keys(agents)
+    setSelected(prev => {
+      const next: Record<string, boolean> = {}
+      for (const n of names) next[n] = prev[n] !== undefined ? prev[n] : true
+      return next
+    })
+    if (names.length > 0) {
+      setMemAgent(prev => (agents[prev] ? prev : names[0]))
+    }
+  }, [])
+
+  // Load persisted settings on mount
+  useEffect(() => {
+    fetch(`${API}/api/settings`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((cfg: AppSettings | null) => {
+        if (!cfg) return
+        if (typeof cfg.default_fee_bps === 'number') setFeeBps(cfg.default_fee_bps)
+        if (typeof cfg.default_slippage_bps === 'number') setSlippageBps(cfg.default_slippage_bps)
+      })
+      .catch(() => {})
+    fetch(`${API}/api/swarm/state`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((st: SwarmState | null) => {
+        if (st) {
+          setSwarm(st)
+          setConsensus(st.consensus)
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   const loadReplay = useCallback(async () => {
     setLoading(true)
@@ -61,22 +104,49 @@ function App() {
         fee_bps: String(feeBps),
         slippage_bps: String(slippageBps),
         committee: String(enableCommittee),
-        mode: agentMode,
       })
-      const r = await fetch(`${API}/api/replay/sample?${qs.toString()}`)
-      const data = await r.json()
+      const r = await fetch(`${API}/api/swarm/replay?${qs.toString()}`)
+      const data: ReplayData = await r.json()
       if (!r.ok) {
-        setErrorMsg(data.detail || `Request failed (${r.status})`)
+        setErrorMsg((data as unknown as { detail?: string }).detail || `Request failed (${r.status})`)
         return
       }
       setReplay(data)
+      if (data.swarm) setSwarm(data.swarm)
+      if (data.consensus) setConsensus(data.consensus)
+      syncSelectedForAgents(data.agents || {})
       setCursor(Math.max(0, (data.candles?.length || 1) - 1))
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : 'Failed to load replay')
+      setErrorMsg(e instanceof Error ? e.message : 'Failed to load swarm replay')
     } finally {
       setLoading(false)
     }
-  }, [symbol, interval, sourcePref, feeBps, slippageBps, enableCommittee, agentMode])
+  }, [symbol, interval, sourcePref, feeBps, slippageBps, enableCommittee, syncSelectedForAgents])
+
+  const mutateSwarm = useCallback(
+    async (path: string, method: 'POST' | 'DELETE', body?: Record<string, unknown>) => {
+      setSwarmBusy(true)
+      try {
+        const res = await fetch(`${API}${path}`, {
+          method,
+          headers: body ? { 'Content-Type': 'application/json' } : undefined,
+          body: body ? JSON.stringify(body) : undefined,
+        })
+        const out = await res.json()
+        const st: SwarmState | undefined = out.swarm || (out.agents ? out : undefined)
+        if (st) {
+          setSwarm(st)
+          setConsensus(st.consensus)
+        }
+        if (runMode === 'replay') {
+          await loadReplay()
+        }
+      } finally {
+        setSwarmBusy(false)
+      }
+    },
+    [runMode, loadReplay]
+  )
 
   // Load replay whenever replay parameters change in replay mode
   useEffect(() => {
@@ -94,7 +164,7 @@ function App() {
     setPlaying(false)
     setErrorMsg(null)
     setLiveStatus('connecting…')
-    const url = `${wsBaseUrl()}/ws/live?symbol=${symbol}&interval=${interval}&fee_bps=${feeBps}&slippage_bps=${slippageBps}&committee=${enableCommittee}`
+    const url = `${wsBaseUrl()}/ws/live?symbol=${symbol}&interval=${interval}&fee_bps=${feeBps}&slippage_bps=${slippageBps}&committee=${enableCommittee}&swarm=true`
     const ws = new WebSocket(url)
     wsRef.current = ws
     ws.onmessage = evt => {
@@ -105,6 +175,9 @@ function App() {
         setLiveCandles(bars)
         setCursor(Math.max(0, bars.length - 1))
         if (msg.snapshot) {
+          if (msg.snapshot.swarm) setSwarm(msg.snapshot.swarm)
+          if (msg.snapshot.consensus) setConsensus(msg.snapshot.consensus)
+          syncSelectedForAgents(msg.snapshot.agents || {})
           setReplay({
             candles: bars,
             agents: msg.snapshot.agents,
@@ -114,6 +187,8 @@ function App() {
             committee_decisions: msg.snapshot.committee_decisions || [],
             guard_events: msg.snapshot.guard_events || [],
             dataset_events: [],
+            swarm: msg.snapshot.swarm,
+            consensus: msg.snapshot.consensus,
             source: msg.source,
             symbol,
             interval,
@@ -134,6 +209,8 @@ function App() {
           const next = idx >= 0 ? prev.map((c, i) => (i === idx ? msg.candle : c)) : [...prev, msg.candle].sort((a, b) => a.open_time - b.open_time)
           setCursor(next.length - 1)
           if (msg.snapshot) {
+            if (msg.snapshot.swarm) setSwarm(msg.snapshot.swarm)
+            if (msg.snapshot.consensus) setConsensus(msg.snapshot.consensus)
             setReplay(r => ({
               candles: next,
               agents: msg.snapshot.agents,
@@ -143,6 +220,8 @@ function App() {
               committee_decisions: msg.snapshot.committee_decisions || r?.committee_decisions || [],
               guard_events: msg.snapshot.guard_events || r?.guard_events || [],
               dataset_events: r?.dataset_events || [],
+              swarm: msg.snapshot.swarm || r?.swarm,
+              consensus: msg.snapshot.consensus || r?.consensus,
               source: msg.source,
               symbol,
               interval,
@@ -234,12 +313,39 @@ function App() {
   const visibleAgentNames = replay ? Object.keys(replay.agents) : []
   const selectedMemData = replay?.agents[memAgent]
 
+  // Chart overlay filter: Top 3 Performers | Show All | Selected Only
+  const effectiveSelected = useMemo(() => {
+    if (!replay) return selected
+    const names = Object.keys(replay.agents)
+    if (overlayFilter === 'all') {
+      const allMap: Record<string, boolean> = {}
+      for (const n of names) allMap[n] = selected[n] !== false
+      return allMap
+    }
+    if (overlayFilter === 'selected') {
+      const only: Record<string, boolean> = {}
+      for (const n of names) only[n] = n === memAgent
+      return only
+    }
+    // 'top3'
+    const ranked = names
+      .filter(n => n !== 'buy_and_hold')
+      .sort((a, b) => (replay.agents[b]?.metrics.net_return ?? -999) - (replay.agents[a]?.metrics.net_return ?? -999))
+      .slice(0, 3)
+    const topSet = new Set(ranked)
+    const out: Record<string, boolean> = {}
+    for (const n of names) out[n] = topSet.has(n) && selected[n] !== false
+    return out
+  }, [replay, overlayFilter, selected, memAgent])
+
+  const activeConsensus = consensus || replay?.consensus || swarm?.consensus || null
+
   return (
     <main>
       <header className="topbar">
         <div>
-          <span className="eyebrow">CHART AGENT LAB v2 · PAPER ONLY · ZERO LOOKAHEAD</span>
-          <h1>Multi-agent pattern &amp; learning arena</h1>
+          <span className="eyebrow">CHART AGENT LAB v3 · DESKTOP SWARM EDITION · PAPER ONLY</span>
+          <h1>Multi-agent swarm &amp; learning arena</h1>
         </div>
         <div className="top-actions">
           <div className="segmented">
@@ -250,6 +356,9 @@ function App() {
               Live WS
             </button>
           </div>
+          <button onClick={() => setSettingsOpen(true)}>
+            Settings
+          </button>
           <button onClick={() => exportDataset('sft')} disabled={!replay}>
             Export SFT JSONL
           </button>
@@ -259,7 +368,38 @@ function App() {
         </div>
       </header>
 
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={cfg => {
+          setFeeBps(cfg.default_fee_bps)
+          setSlippageBps(cfg.default_slippage_bps)
+        }}
+      />
+
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
+
+      {/* Swarm Consensus Banner */}
+      {activeConsensus && (
+        <section className={`consensus-banner ${activeConsensus.direction}`}>
+          <div className="consensus-main">
+            <span className={`consensus-badge ${activeConsensus.direction}`}>
+              SWARM CONSENSUS: {activeConsensus.direction.toUpperCase()} ({activeConsensus.conviction_pct.toFixed(0)}%)
+            </span>
+            <span>
+              <b>{activeConsensus.participating}/{activeConsensus.total_active}</b> agents voting ·{' '}
+              Long <b>{activeConsensus.long_votes}</b> / Short <b>{activeConsensus.short_votes}</b> / Hold{' '}
+              <b>{activeConsensus.hold_votes}</b>
+            </span>
+          </div>
+          <div className="consensus-patterns">
+            {activeConsensus.top_patterns.slice(0, 4).map(p => (
+              <span key={p} className="tag-chip">{p}</span>
+            ))}
+            <span className="muted">Filter: {overlayFilter === 'top3' ? 'Top 3' : overlayFilter === 'all' ? 'All' : memAgent}</span>
+          </div>
+        </section>
+      )}
 
       {/* Controls Toolbar */}
       <section className="toolbar">
@@ -342,14 +482,17 @@ function App() {
       <section className="layer-strip">
         {visibleAgentNames.map(name => {
           const a = replay?.agents[name]
-          const on = !!selected[name]
-          const color = AGENT_COLORS[name] || '#68d5bc'
+          const on = !!effectiveSelected[name]
+          const color = a?.color || AGENT_COLORS[name] || '#68d5bc'
           return (
             <button
               key={name}
               className={`layer-pill ${on ? 'on' : 'off'}`}
               style={{ borderColor: on ? color : '#1d2c40' }}
-              onClick={() => setSelected(s => ({ ...s, [name]: !s[name] }))}
+              onClick={() => {
+                setMemAgent(name)
+                setSelected(s => ({ ...s, [name]: !s[name] }))
+              }}
             >
               <span className="dot" style={{ background: color }} />
               <span>{name.replace(/_/g, ' ')}</span>
@@ -377,7 +520,7 @@ function App() {
             candles={activeCandles}
             replay={replay}
             cursor={cursor}
-            selected={selected}
+            selected={effectiveSelected}
             externalState={externalState}
           />
           {runMode === 'replay' && activeCandles.length > 1 && (
@@ -397,10 +540,11 @@ function App() {
           <div className="tabs">
             {(
               [
+                ['swarm', `Swarm (${swarm?.agent_count ?? 0})`],
                 ['feed', 'Feed'],
                 ['leaderboard', 'Leaderboard'],
-                ['memory', 'Learning & Memory'],
-                ['api', 'Headless API'],
+                ['memory', 'Learning'],
+                ['api', 'API'],
               ] as [SideTab, string][]
             ).map(([key, label]) => (
               <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
@@ -410,6 +554,34 @@ function App() {
           </div>
 
           <div className="tab-body">
+            {/* TAB 0: SWARM ROSTER & CONTROLS */}
+            {tab === 'swarm' && (
+              <SwarmPanel
+                swarm={swarm}
+                overlayFilter={overlayFilter}
+                selectedAgentName={memAgent}
+                onOverlayFilterChange={setOverlayFilter}
+                onSelectAgent={name => setMemAgent(name)}
+                onLoadPreset={presetId => mutateSwarm('/api/swarm/preset', 'POST', { preset_id: presetId })}
+                onLaunchCustom={(count, llmCount, modelOverride) =>
+                  mutateSwarm('/api/swarm/custom', 'POST', {
+                    count,
+                    llm_count: llmCount,
+                    model_override: modelOverride,
+                  })
+                }
+                onToggleSwarmPause={paused => mutateSwarm('/api/swarm/pause', 'POST', { paused })}
+                onAddAgent={(persona, engine, modelOverride) =>
+                  mutateSwarm('/api/swarm/agents', 'POST', { persona, engine, model_override: modelOverride })
+                }
+                onCloneAgent={agentId => mutateSwarm(`/api/swarm/agents/${agentId}/clone`, 'POST')}
+                onToggleAgentStatus={(agentId, nextStatus) =>
+                  mutateSwarm(`/api/swarm/agents/${agentId}/status`, 'POST', { status: nextStatus })
+                }
+                onRemoveAgent={agentId => mutateSwarm(`/api/swarm/agents/${agentId}`, 'DELETE')}
+                busy={swarmBusy || loading}
+              />
+            )}
             {/* TAB 1: FEED */}
             {tab === 'feed' && (
               <div className="feed-list">

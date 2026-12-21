@@ -139,7 +139,82 @@ export type AgentResult = {
   learning: LearningCurve
   guard: GuardState
   decisions?: CommitteeDecision[]
+  color?: string
+  engine?: string
+  persona?: string
+  status?: string
 }
+
+export type SwarmAgentConfig = {
+  id: string
+  name: string
+  persona: string
+  engine: 'algo' | 'llm' | string
+  model_override: string
+  risk_scale: number
+  status: 'running' | 'paused' | string
+  color: string
+  last_pattern: string
+  last_action: string
+  last_pnl_pct: number
+  trade_count: number
+  win_rate: number
+  guard_state: string
+  drawings_count: number
+}
+
+export type SwarmPreset = {
+  id: string
+  name: string
+  description: string
+  agent_count: number
+}
+
+export type SwarmConsensus = {
+  direction: 'bullish' | 'bearish' | 'neutral' | string
+  conviction_pct: number
+  weighted_score: number
+  participating: number
+  total_active: number
+  long_votes: number
+  short_votes: number
+  hold_votes: number
+  top_patterns: string[]
+  breakdown: {
+    agent: string
+    side: string
+    weight: number
+    expectancy_pct: number
+    confidence: number
+    patterns: string[]
+  }[]
+}
+
+export type SwarmState = {
+  active_preset: string
+  paused: boolean
+  concurrency: number
+  agent_count: number
+  running_count: number
+  agents: SwarmAgentConfig[]
+  consensus: SwarmConsensus
+  presets: SwarmPreset[]
+}
+
+export type AppSettings = {
+  llm_base_url: string
+  llm_api_key_masked: string
+  llm_api_key_set: boolean
+  llm_model: string
+  lab_api_token_masked: string
+  lab_api_token_set: boolean
+  swarm_concurrency: number
+  default_fee_bps: number
+  default_slippage_bps: number
+  data_dir?: string
+}
+
+export type OverlayFilter = 'top3' | 'all' | 'selected'
 
 export type ReplayData = {
   candles: Candle[]
@@ -150,6 +225,8 @@ export type ReplayData = {
   committee_decisions: CommitteeDecision[]
   guard_events: GuardEvent[]
   dataset_events: Record<string, unknown>[]
+  swarm?: SwarmState
+  consensus?: SwarmConsensus
   source?: string
   symbol?: string
   interval?: string
