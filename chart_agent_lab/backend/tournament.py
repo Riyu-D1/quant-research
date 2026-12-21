@@ -425,11 +425,13 @@ def run_walk_forward_tournament(
     n_splits: int = 3,
     purge_bars: int = 12,
     preset_ids: list[str] | None = None,
+    compare_models: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Run purged walk-forward head-to-head Swarm Tournament."""
+    """Run purged walk-forward head-to-head Swarm Tournament (with optional local model comparison)."""
     splits = build_purged_splits(len(candles), n_splits=n_splits, purge_bars=purge_bars)
     chosen_ids = preset_ids or list(SWARM_PRESETS.keys())
     presets = [SWARM_PRESETS[pid] for pid in chosen_ids if pid in SWARM_PRESETS]
+    clean_models = [str(m).strip() for m in (compare_models or []) if str(m).strip()]
 
     # Count total evaluated configs for honest Deflated Sharpe adjustment
     unique_agent_names = {
@@ -437,10 +439,11 @@ def run_walk_forward_tournament(
         for p in presets
         for a in p["agents"]
     }
-    n_configs_tested = len(presets) + len(unique_agent_names) + 1  # +1 for Buy-and-Hold
+    n_configs_tested = len(presets) + len(unique_agent_names) + len(clean_models) + 1  # +1 for Buy-and-Hold
 
     rows: list[dict[str, Any]] = []
     oos_events_by_config: dict[str, list[dict[str, Any]]] = {}
+    oos_trades_sample: list[dict[str, Any]] = []
 
     for preset in presets:
         pid = preset["id"]
@@ -462,6 +465,26 @@ def run_walk_forward_tournament(
             oos = _run_preset_slice(test_candles, preset["agents"], fee_bps, slippage_bps, learner, collect_events=True)
             committee_1x_folds.append(oos["committee_1x"])
             committee_2x_folds.append(oos["committee_2x"])
+            for t in oos["committee_1x"].trades:
+                if t.pnl is not None and len(oos_trades_sample) < 40:
+                    oos_trades_sample.append({
+                        "agent": f"{pid}::committee",
+                        "side": t.side,
+                        "entry": t.entry,
+                        "exit": t.exit,
+                        "stop_loss": t.stop_loss,
+                        "take_profit": t.take_profit,
+                        "size_pct": t.size_pct,
+                        "pnl": round(t.pnl, 4),
+                        "pnl_pct": round(t.pnl_pct or 0.0, 6),
+                        "r_multiple": t.r_multiple,
+                        "fee": round(t.fee, 4),
+                        "reason": t.reason,
+                        "opened_index": sp.test_start + t.opened_index,
+                        "closed_index": sp.test_start + (t.closed_index if t.closed_index is not None else t.opened_index),
+                        "patterns": list(t.patterns),
+                        "regime_label": t.regime_label,
+                    })
             for a in preset["agents"]:
                 agent_1x_folds[a["name"]].append(oos["agents_1x"][a["name"]])
                 agent_2x_folds[a["name"]].append(oos["agents_2x"][a["name"]])
@@ -501,6 +524,76 @@ def run_walk_forward_tournament(
             ]
         agent_rows.sort(key=lambda r: (r["net_sharpe_1x"], r["oos_net_return"]), reverse=True)
         rows.extend(agent_rows[:2])  # Keep top 2 individual agents per preset on scoreboard
+
+    # Optional head-to-head local/fine-tuned LLM comparison on identical OOS folds
+    if clean_models:
+        from .llm import LLMClient, LLMConfigurationError, LLMSettings
+
+        for model_name in clean_models:
+            try:
+                settings = LLMSettings.from_env(model_override=model_name)
+                llm_client = LLMClient(settings)
+                # Quick reachability check so offline models fail fast & honestly
+                probe = requests.get(f"{settings.base_url.rstrip('/')}/models", timeout=2.0)
+                if probe.status_code >= 500:
+                    raise requests.RequestException(f"HTTP {probe.status_code}")
+                m_1x_folds: list[PaperBroker] = []
+                m_2x_folds: list[PaperBroker] = []
+                for sp in splits:
+                    tc = candles[sp.test_start : sp.test_end]
+                    b1 = PaperBroker(fee_bps=fee_bps, slippage_bps=slippage_bps)
+                    b2 = PaperBroker(fee_bps=fee_bps * 2.0, slippage_bps=slippage_bps * 2.0)
+                    for idx, c in enumerate(tc):
+                        b1.process_bar(c, idx)
+                        b2.process_bar(c, idx)
+                        if idx >= 15 and idx % 5 == 0 and b1.position is None:
+                            analysis = analyze_bar(tc, idx)
+                            obs = {
+                                "close": c.close,
+                                "patterns": analysis.get("patterns", []),
+                                "structure": analysis.get("structure", {}),
+                                "indicators": analysis.get("indicators", {}),
+                            }
+                            dec = llm_client.decide(f"model:{model_name}", "local_model", obs)
+                            act = str(dec.get("action", "hold")).lower()
+                            if act in {"long", "short"}:
+                                atr = float(analysis["indicators"].get("atr14") or c.close * 0.01)
+                                sl = c.close - 1.5 * atr if act == "long" else c.close + 1.5 * atr
+                                tp = c.close + 2.5 * atr if act == "long" else c.close - 2.5 * atr
+                                b1.queue_trade(act, 0.25, sl, tp, str(dec.get("reason", model_name)), analysis.get("patterns", []), signal_index=idx)
+                                b2.queue_trade(act, 0.25, sl, tp, str(dec.get("reason", model_name)), analysis.get("patterns", []), signal_index=idx)
+                    b1.finalize(tc[-1].close, len(tc) - 1, tc[-1].open_time)
+                    b2.finalize(tc[-1].close, len(tc) - 1, tc[-1].open_time)
+                    m_1x_folds.append(b1)
+                    m_2x_folds.append(b2)
+                mm = _aggregate_oos_brokers(m_1x_folds, m_2x_folds, n_trials=n_configs_tested)
+                rows.append({
+                    "id": f"model::{model_name}",
+                    "name": f"Local Model: {model_name}",
+                    "kind": "local_model",
+                    "preset_id": "model_comparison",
+                    "uses_llm_calls": True,
+                    **mm,
+                })
+            except (LLMConfigurationError, requests.RequestException, ValueError) as exc:
+                rows.append({
+                    "id": f"model::{model_name}",
+                    "name": f"Local Model: {model_name} (offline)",
+                    "kind": "local_model",
+                    "preset_id": "model_comparison",
+                    "uses_llm_calls": False,
+                    "oos_net_return": 0.0,
+                    "net_sharpe_1x": 0.0,
+                    "stress_sharpe_2x": 0.0,
+                    "max_drawdown": 0.0,
+                    "win_rate": 0.0,
+                    "profit_factor": None,
+                    "fee_drag": 0.0,
+                    "trade_count": 0,
+                    "deflated_sharpe": 0.0,
+                    "badge": "KILL",
+                    "badge_reason": f"Local model endpoint unavailable ({type(exc).__name__})",
+                })
 
     # Passive Buy-and-Hold baseline across exact same OOS folds
     bh_rets: list[float] = []
@@ -584,6 +677,7 @@ def run_walk_forward_tournament(
             for sp in splits
         ],
         "leaderboard": rows,
+        "oos_trades": oos_trades_sample,
         "summary": {
             "pass_count": sum(1 for r in rows if r["badge"] == "PASS"),
             "borderline_count": sum(1 for r in rows if r["badge"] == "BORDERLINE"),

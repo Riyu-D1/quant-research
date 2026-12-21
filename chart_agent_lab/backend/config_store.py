@@ -252,3 +252,41 @@ class ConfigStore:
         except requests.RequestException as exc:
             latency_ms = int((time.perf_counter() - t0) * 1000)
             return {"ok": False, "status_code": 0, "model": model, "latency_ms": latency_ms, "message": f"Connection failed: {type(exc).__name__}"}
+
+    def discover_ollama_models(self, ollama_url: str = "http://localhost:11434") -> dict[str, Any]:
+        """Auto-discover locally installed Ollama models via /api/tags."""
+        base = (ollama_url or "http://localhost:11434").strip().rstrip("/").removesuffix("/v1")
+        try:
+            resp = requests.get(f"{base}/api/tags", timeout=2.0)
+            if resp.status_code != 200:
+                return {
+                    "reachable": False,
+                    "base_url": f"{base}/v1",
+                    "models": [],
+                    "message": f"Ollama returned HTTP {resp.status_code}",
+                }
+            data = resp.json()
+            raw_models = data.get("models") if isinstance(data, dict) else []
+            models = []
+            for item in raw_models or []:
+                if not isinstance(item, dict) or not item.get("name"):
+                    continue
+                size_bytes = float(item.get("size") or 0.0)
+                models.append({
+                    "name": str(item["name"]),
+                    "size_gb": round(size_bytes / (1024**3), 2) if size_bytes > 0 else 0.0,
+                    "modified_at": str(item.get("modified_at") or ""),
+                })
+            return {
+                "reachable": True,
+                "base_url": f"{base}/v1",
+                "models": models,
+                "message": f"Found {len(models)} local Ollama model(s)" if models else "Ollama running (no models pulled yet)",
+            }
+        except requests.RequestException:
+            return {
+                "reachable": False,
+                "base_url": f"{base}/v1",
+                "models": [],
+                "message": "Local Ollama not detected on http://localhost:11434",
+            }
