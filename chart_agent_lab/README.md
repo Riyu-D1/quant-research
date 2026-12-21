@@ -1,8 +1,8 @@
-# Chart Agent Lab v1
+# Chart Agent Lab v2
 
-A replay-first, paper-only multi-agent crypto chart arena. Everything in this lab is isolated under `chart_agent_lab/`; it does not touch the existing quant-research ledger, strategies, or trading workflows.
+A real-time & replay-first, paper-only multi-agent crypto charting, pattern-recognition, and online-learning lab. Everything lives strictly inside `chart_agent_lab/`; it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
 
-## One-command run
+## One-command run (single port)
 
 From the repository root:
 
@@ -10,7 +10,9 @@ From the repository root:
 ./chart_agent_lab/run.sh
 ```
 
-Then run the frontend in a second terminal:
+`run.sh` builds `chart_agent_lab/frontend/dist` automatically if missing and serves both the FastAPI backend and the interactive React UI on **`http://localhost:8000`**.
+
+For frontend hot-reload development:
 
 ```bash
 cd chart_agent_lab/frontend
@@ -18,27 +20,13 @@ npm install
 VITE_API_URL=http://localhost:8000 npm run dev
 ```
 
-Open `http://localhost:4173`. The demo works without credentials or model calls.
+## What's in v2
 
-## Data and modes
-
-- Binance Vision REST is the primary source for BTCUSDT, ETHUSDT, and SOLUSDT 1m/5m/15m candles.
-- Coinbase public candles are the fallback when Binance is unavailable.
-- Synthetic candles are used only as an explicit offline demo fallback and are labeled `synthetic_demo`.
-- Replay exposes only closed candles through the current bar; orders fill at the next bar open.
-- The downstream `/ws/live` endpoint streams closed-candle updates from the same Binance/Coinbase fallback chain.
-
-## LLM mode
-
-The deterministic mock agents are the default and cost zero. An OpenAI-compatible async client is available for local Ollama or hosted compatible endpoints:
-
-```bash
-export LLM_BASE_URL=https://api.groq.com/openai/v1
-export LLM_API_KEY=...
-export LLM_MODEL=llama-3.1-8b-instant
-```
-
-`LLM_API_KEY` is required for non-local endpoints. Missing credentials raise a clear configuration error; there is no silent fallback from requested LLM mode. The client supports native OpenAI tool calls, strict JSON fallback parsing, per-agent model overrides, a six-turn cap, and per-request timeouts.
+- **Causal Pattern & Structure Engine (`backend/patterns.py`)**: Strictly operates on bars `<= t` (zero lookahead). Detects candlestick patterns (bullish/bearish engulfing, hammer/pin bar, shooting star, doji, morning/evening star, inside-bar breakout), market structure (swings, BOS, CHoCH, Fair Value Gaps, Order Blocks, liquidity sweeps, S/R clusters, Bollinger/Keltner volatility squeeze, VWAP deviation, volume delta spikes), and strictly completed Higher-Timeframe (HTF) context.
+- **Online Learning & Episodic Memory (`backend/learner.py`, `backend/memory.py`)**: Per-agent, per-pattern, per-regime Bayesian/EWMA tracker updated only after trade close. Dynamically adapts confidence and Kelly-capped position sizing, down-weighting losing-after-fee setups. Stores rich episodic trade memories with cosine + recency-decay retrieval and a `SelfHealingGuard` that halves size or pauses on drawdown/loss-streak breaches.
+- **Real Risk/Veto Committee (`backend/engine.py`)**: Evaluates every agent trade proposal against learned expectancy, agent conflicts, guard state, and portfolio exposure; approves (with optional sizing adjustments) or vetoes with logged reasons, executing approved trades through the same paper broker with real equity curves and metrics.
+- **Real-Time WebSocket Feed (`/ws/live`)**: Streams live Binance public klines (`wss://data-stream.binance.vision/ws/<symbol>@kline_<tf>`) including in-progress candle ticks and closed-candle agent triggers, with automatic fallback to Coinbase/Binance REST polling.
+- **Interactive Multiplayer Chart UI (`frontend/src/`)**: Renders candlesticks (`lightweight-charts`) plus a synchronized SVG overlay for horizontal levels, shaded FVG/OB zones, trendlines, Fibonacci retracements, RR measurement boxes, pattern notes, buy/sell/SL/TP markers, and live multiplayer agent cursors. Includes Replay/Live switching, symbol & timeframe selectors, Play/Pause/Step/Reset/Speed controls, Fee/Slippage inputs, per-agent visibility toggles, SFT/DPO JSONL export, and 4 side-panel tabs (Feed, Leaderboard + Equity Curve, Learning & Memory, Headless API).
 
 ## External headless agent API
 
@@ -49,37 +37,24 @@ curl -X POST http://localhost:8000/api/agents/register \
   -H 'content-type: application/json' \
   -d '{"name":"my-agent","persona":"structure"}'
 
+curl http://localhost:8000/api/agents/patterns
 curl http://localhost:8000/api/agents/state
+curl -X POST http://localhost:8000/api/agents/<id>/cursor \
+  -H 'content-type: application/json' \
+  -d '{"price":65000,"action":"scan","pattern":"bos_bull"}'
 curl -X POST http://localhost:8000/api/agents/<id>/drawings \
   -H 'content-type: application/json' \
-  -d '{"kind":"level","price":100,"label":"support"}'
+  -d '{"kind":"level","price":65000,"label":"support"}'
 ```
-
-The API supports registration, state reads, cursor updates, persisted drawings, clearing an agent's drawings, and paper-trade submissions.
-
-## Memory and dataset export
-
-Trades are stored as local SQLite episodes with regime features, setup, lesson, PnL, R-multiple, and fee drag. Retrieval uses pure-Python cosine similarity with configurable recency forgetting. `SelfHealingGuard` pauses or reduces size after a drawdown or losing-streak breach.
-
-Export replay logs:
-
-```bash
-.venv/bin/python -m chart_agent_lab.backend.export_dataset run.sqlite decisions.sft.jsonl --format sft
-.venv/bin/python -m chart_agent_lab.backend.export_dataset run.sqlite decisions.dpo.jsonl --format dpo
-```
-
-The API also exposes `POST /api/dataset/export` for in-memory event lists.
 
 ## Verification
 
 ```bash
-.venv/bin/python -m pytest chart_agent_lab/tests -q
-.venv/bin/ruff check chart_agent_lab/backend chart_agent_lab/tests
+.venv/bin/python -m pytest chart_agent_lab/tests -v
+.venv/bin/ruff check chart_agent_lab/
 cd chart_agent_lab/frontend && npm run build
 ```
 
-The suite covers no-lookahead and higher-timeframe alignment, next-bar fills, costs and stress metrics, stop/take logic, baseline replay, LLM configuration/JSON parsing, memory retrieval/forgetting, self-healing, and external-agent routes.
-
 ## Safety boundary
 
-This lab has no real-order path. It never enables `paper_trade.yml`, `meta_bot.yml`, or `live_trade.yml`; all executions are paper broker objects. Never commit `.env`, API keys, SQLite databases, `node_modules`, or build output.
+This lab has no real-order path. It never enables `paper_trade.yml`, `meta_bot.yml`, or `live_trade.yml`; all executions are paper broker objects with next-bar-open fills and stop-first tie-breaking. Never commit `.env`, API keys, SQLite databases, `node_modules`, or `dist`.

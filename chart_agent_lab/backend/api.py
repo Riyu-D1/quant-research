@@ -1,16 +1,26 @@
 """Headless external-agent API for the chart lab."""
 from __future__ import annotations
 
+import math
 import os
 import secrets
+import time
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException
+
+from .engine import Candle, synthetic_candles
+from .patterns import analyze_bar
 
 router = APIRouter(prefix="/api/agents", tags=["external-agents"])
 _agents: dict[str, dict[str, Any]] = {}
 _drawings: list[dict[str, Any]] = []
 _trades: list[dict[str, Any]] = []
+_active_candles: list[Candle] = []
+
+
+def set_active_candles(candles: list[Candle]) -> None:
+    _active_candles[:] = list(candles)
 
 
 def _auth(authorization: str | None) -> None:
@@ -24,7 +34,14 @@ def register(payload: dict[str, Any], authorization: str | None = Header(default
     _auth(authorization)
     name = str(payload.get("name", "agent")).strip() or "agent"
     agent_id = secrets.token_urlsafe(12)
-    _agents[agent_id] = {"id": agent_id, "name": name, "persona": payload.get("persona", "external"), "cursor": None}
+    _agents[agent_id] = {
+        "id": agent_id,
+        "name": name,
+        "persona": str(payload.get("persona", "external")),
+        "color": str(payload.get("color", "#38bdf8")),
+        "cursor": None,
+        "connected_at": time.time(),
+    }
     return {"agent_id": agent_id, "name": name}
 
 
@@ -32,6 +49,24 @@ def register(payload: dict[str, Any], authorization: str | None = Header(default
 def state(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _auth(authorization)
     return {"agents": list(_agents.values()), "drawings": _drawings, "trades": _trades}
+
+
+@router.get("/patterns")
+def latest_patterns(htf_factor: int = 12, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    candles = _active_candles if _active_candles else synthetic_candles(120)
+    return analyze_bar(candles, len(candles) - 1, htf_factor=max(2, htf_factor))
+
+
+@router.post("/patterns")
+def query_patterns(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    raw = payload.get("candles")
+    candles = [Candle(**row) for row in raw] if raw else (_active_candles or synthetic_candles(120))
+    index = int(payload.get("index", len(candles) - 1))
+    index = max(0, min(index, len(candles) - 1))
+    htf_factor = max(2, int(payload.get("htf_factor", 12)))
+    return analyze_bar(candles, index, htf_factor=htf_factor)
 
 
 def _agent(agent_id: str) -> dict[str, Any]:
@@ -42,19 +77,45 @@ def _agent(agent_id: str) -> dict[str, Any]:
 
 @router.post("/{agent_id}/cursor")
 def cursor(agent_id: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    _auth(authorization); agent = _agent(agent_id); agent["cursor"] = payload; return agent
+    _auth(authorization)
+    agent = _agent(agent_id)
+    raw_price = payload.get("price")
+    try:
+        price = float(raw_price)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="cursor price must be a finite number") from exc
+    if not math.isfinite(price):
+        raise HTTPException(status_code=422, detail="cursor price must be finite")
+    raw_action = payload.get("action", "active")
+    raw_pattern = payload.get("pattern", "")
+    action = raw_action[:40] if isinstance(raw_action, str) else "active"
+    pattern = raw_pattern[:60] if isinstance(raw_pattern, str) else ""
+    agent["cursor"] = {"price": price, "action": action, "pattern": pattern, "updated_at": time.time()}
+    return agent
 
 
 @router.post("/{agent_id}/drawings")
 def drawing(agent_id: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    _auth(authorization); _agent(agent_id); item = {**payload, "agent_id": agent_id}; _drawings.append(item); return item
+    _auth(authorization)
+    agent = _agent(agent_id)
+    item = {**payload, "agent_id": agent_id, "agent": agent["name"]}
+    _drawings.append(item)
+    return item
 
 
 @router.delete("/{agent_id}/drawings")
 def clear_drawings(agent_id: str, authorization: str | None = Header(default=None)) -> dict[str, int]:
-    _auth(authorization); _agent(agent_id); before = len(_drawings); _drawings[:] = [x for x in _drawings if x["agent_id"] != agent_id]; return {"cleared": before - len(_drawings)}
+    _auth(authorization)
+    _agent(agent_id)
+    before = len(_drawings)
+    _drawings[:] = [x for x in _drawings if x["agent_id"] != agent_id]
+    return {"cleared": before - len(_drawings)}
 
 
 @router.post("/{agent_id}/paper-trades")
 def paper_trade(agent_id: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    _auth(authorization); _agent(agent_id); item = {**payload, "agent_id": agent_id, "paper_only": True}; _trades.append(item); return item
+    _auth(authorization)
+    agent = _agent(agent_id)
+    item = {**payload, "agent_id": agent_id, "agent": agent["name"], "paper_only": True, "created_at": time.time()}
+    _trades.append(item)
+    return item

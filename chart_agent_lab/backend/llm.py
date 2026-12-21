@@ -32,7 +32,17 @@ class LLMSettings:
 
 TOOLS = [{"type": "function", "function": {"name": name, "description": description, "parameters": schema}} for name, description, schema in [
     ("get_candles", "Read closed candles up to the current replay bar.", {"type": "object", "properties": {"limit": {"type": "integer"}}, "required": []}),
+    ("get_htf_context", "Read strictly aligned completed higher-timeframe trend and levels.", {"type": "object", "properties": {"factor": {"type": "integer"}}, "required": []}),
     ("get_indicators", "Read causal indicators for the current bar.", {"type": "object", "properties": {}, "required": []}),
+    ("get_patterns", "Read detected candlestick patterns, market structure, zones, squeeze, VWAP deviation, and HTF context.", {"type": "object", "properties": {"htf_factor": {"type": "integer"}}, "required": []}),
+    ("get_market_structure", "Read causal swing highs/lows, BOS/CHoCH, FVGs, order blocks, and liquidity sweeps.", {"type": "object", "properties": {}, "required": []}),
+    ("recall_memory", "Retrieve top-K similar past closed trade episodes with recency decay.", {"type": "object", "properties": {"query_regime": {"type": "object"}}, "required": []}),
+    ("draw_level", "Draw a horizontal price level on the shared chart.", {"type": "object", "properties": {"price": {"type": "number"}, "label": {"type": "string"}}, "required": ["price", "label"]}),
+    ("draw_zone", "Draw a shaded supply/demand/FVG zone on the shared chart.", {"type": "object", "properties": {"low": {"type": "number"}, "high": {"type": "number"}, "label": {"type": "string"}}, "required": ["low", "high", "label"]}),
+    ("draw_trendline", "Draw a trendline between two bar timestamps and prices.", {"type": "object", "properties": {"t1": {"type": "integer"}, "p1": {"type": "number"}, "t2": {"type": "integer"}, "p2": {"type": "number"}, "label": {"type": "string"}}, "required": ["t1", "p1", "t2", "p2", "label"]}),
+    ("draw_fib", "Draw a Fibonacci retracement between two points.", {"type": "object", "properties": {"t1": {"type": "integer"}, "p1": {"type": "number"}, "t2": {"type": "integer"}, "p2": {"type": "number"}, "label": {"type": "string"}}, "required": ["t1", "p1", "t2", "p2", "label"]}),
+    ("draw_measure", "Draw a range/RR measurement box.", {"type": "object", "properties": {"t1": {"type": "integer"}, "p1": {"type": "number"}, "t2": {"type": "integer"}, "p2": {"type": "number"}, "label": {"type": "string"}}, "required": ["t1", "p1", "t2", "p2", "label"]}),
+    ("draw_note", "Draw a text/pattern annotation on the shared chart.", {"type": "object", "properties": {"time": {"type": "integer"}, "price": {"type": "number"}, "text": {"type": "string"}}, "required": ["time", "price", "text"]}),
     ("hold", "Do not trade and explain why.", {"type": "object", "properties": {"reason": {"type": "string"}}, "required": ["reason"]}),
     ("open_paper_trade", "Queue a paper trade for the next bar open.", {"type": "object", "properties": {"side": {"type": "string", "enum": ["long", "short"]}, "size_pct": {"type": "number"}, "stop_loss": {"type": ["number", "null"]}, "take_profit": {"type": ["number", "null"]}, "reason": {"type": "string"}}, "required": ["side", "size_pct", "reason"]}),
 ]]
