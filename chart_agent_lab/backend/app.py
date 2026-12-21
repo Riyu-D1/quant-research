@@ -1693,8 +1693,7 @@ def _run_autopilot_drift_check(
         peak = base_eq
         for tr in reversed(scoped_trades):
             running += float(tr.get("net_pnl", 0.0) or 0.0)
-            if running > peak:
-                peak = running
+            peak = max(peak, running)
         open_unreal = sum(
             float(p.get("unrealized_pnl", 0.0) or 0.0)
             for p in snap.get("positions", [])
