@@ -663,9 +663,9 @@ async def live_socket(
                         })
         except (OSError, TimeoutError, websockets.WebSocketException):
             # Fallback to Binance Vision REST / Coinbase REST polling if upstream WS is blocked.
-            # Clear the disconnected live collector so REST updates report Estimated OHLCV Delta
-            # instead of serving a frozen pre-disconnect orderbook depth snapshot.
-            clear_active_orderflow(collector)
+            # Clear only the disconnected live orderbook snapshot so walls fall back to fresh
+            # candle estimates while preserving historical real trades for earlier closed bars.
+            collector.latest_book = None
             last_closed_time = history[-1].open_time if history else 0
             while True:
                 try:
@@ -685,7 +685,7 @@ async def live_socket(
                         last_closed_time = new_closed.open_time
                         history.append(new_closed)
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=None, runner=runner
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
