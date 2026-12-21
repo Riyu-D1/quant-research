@@ -921,7 +921,7 @@ async def _build_live_agent_update(
             consensus=consensus_dict,
         )
     # Do not leak saved alert events to unauthenticated WS clients when LAB_API_TOKEN is set
-    expose_alerts = not bool(config_store.get_effective_api_token())
+    expose_alerts = not bool(os.environ.get("LAB_API_TOKEN") or config_store.load_raw().get("lab_api_token"))
     return {
         "agents": replay["agents"],
         "cursors": cursors,
