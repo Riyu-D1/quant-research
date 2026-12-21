@@ -50,7 +50,7 @@ export function MultiChartTile({
     let cancelled = false
     setLoading(true)
     fetch(
-      `/api/swarm/replay?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=140&fee_bps=${feeBps}&slippage_bps=${slippageBps}`
+      `/api/swarm/replay?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=140&fee_bps=${feeBps}&slippage_bps=${slippageBps}&preset_id=${encodeURIComponent(preset)}`
     )
       .then(r => r.json())
       .then((data: ReplayData) => {
@@ -77,7 +77,7 @@ export function MultiChartTile({
     }
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const ws = new WebSocket(
-      `${proto}//${window.location.host}/ws/live?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&fee_bps=${feeBps}&slippage_bps=${slippageBps}&swarm=true`
+      `${proto}//${window.location.host}/ws/live?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&fee_bps=${feeBps}&slippage_bps=${slippageBps}&swarm=true&preset_id=${encodeURIComponent(preset)}`
     )
     wsRef.current = ws
     ws.onmessage = ev => {
@@ -131,7 +131,7 @@ export function MultiChartTile({
       ws.close()
       wsRef.current = null
     }
-  }, [live, symbol, interval, feeBps, slippageBps])
+  }, [live, symbol, interval, preset, feeBps, slippageBps])
 
   const selected: Record<string, boolean> = {}
   if (replay?.agents) {

@@ -29,7 +29,7 @@ from .orderflow import (
     compute_orderflow_series,
     estimate_orderbook_walls_from_candles,
 )
-from .swarm import SwarmManager
+from .swarm import SWARM_PRESETS, SwarmManager
 from .tournament import (
     export_winning_trajectories,
     fetch_historical_candles,
@@ -439,6 +439,14 @@ def swarm_pause(payload: dict[str, Any], authorization: str | None = Header(defa
     return swarm_manager.set_swarm_paused(bool(payload.get("paused", False)))
 
 
+def _resolve_swarm_runner(preset_id: str | None) -> SwarmManager:
+    if preset_id and preset_id in SWARM_PRESETS:
+        runner = SwarmManager(concurrency=swarm_manager.concurrency)
+        runner.load_preset(preset_id)
+        return runner
+    return swarm_manager
+
+
 @app.get("/api/swarm/replay")
 async def swarm_replay(
     symbol: str = "BTCUSDT",
@@ -448,11 +456,13 @@ async def swarm_replay(
     fee_bps: float = 10.0,
     slippage_bps: float = 5.0,
     committee: bool = True,
+    preset_id: str | None = None,
 ) -> dict[str, Any]:
     candles, resolved_source = await asyncio.to_thread(_load_candles, symbol, interval, limit, source)
     set_active_candles(candles)
     clear_active_orderflow()
-    result = await swarm_manager.run_swarm_async(
+    runner = _resolve_swarm_runner(preset_id)
+    result = await runner.run_swarm_async(
         candles,
         fee_bps=max(0.0, fee_bps),
         slippage_bps=max(0.0, slippage_bps),
@@ -471,9 +481,11 @@ async def _build_live_agent_update(
     committee: bool,
     use_swarm: bool = True,
     collector: LiveOrderflowCollector | None = None,
+    runner: SwarmManager | None = None,
 ) -> dict[str, Any]:
-    if use_swarm and swarm_manager.agents:
-        replay = await swarm_manager.run_swarm_async(
+    active_runner = runner or swarm_manager
+    if use_swarm and active_runner.agents:
+        replay = await active_runner.run_swarm_async(
             history,
             fee_bps=fee_bps,
             slippage_bps=slippage_bps,
@@ -504,8 +516,8 @@ async def _build_live_agent_update(
         "committee_decisions": replay["committee_decisions"][-10:],
         "guard_events": replay["guard_events"][-10:],
         "orderflow": replay.get("orderflow"),
-        "swarm": replay.get("swarm") or swarm_manager.state(),
-        "consensus": replay.get("consensus") or swarm_manager.last_consensus.to_dict(),
+        "swarm": replay.get("swarm") or active_runner.state(),
+        "consensus": replay.get("consensus") or active_runner.last_consensus.to_dict(),
     }
 
 
@@ -518,8 +530,10 @@ async def live_socket(
     slippage_bps: float = 5.0,
     committee: bool = True,
     swarm: bool = True,
+    preset_id: str | None = None,
 ) -> None:
     await websocket.accept()
+    runner = _resolve_swarm_runner(preset_id)
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
     iv_ms = interval_milliseconds(interval)
     collector = LiveOrderflowCollector(symbol=symbol, interval_ms=iv_ms)
@@ -540,7 +554,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner
         ),
     })
 
@@ -556,7 +570,7 @@ async def live_socket(
                         if not history or bar.open_time > history[-1].open_time:
                             history.append(bar)
                             snapshot = await _build_live_agent_update(
-                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector
+                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner
                             )
                             await websocket.send_json({
                                 "event": "closed_candle",
@@ -636,7 +650,7 @@ async def live_socket(
                         else:
                             history[-1] = candle
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
@@ -667,7 +681,9 @@ async def live_socket(
                         new_closed = closed_bars[-1]
                         last_closed_time = new_closed.open_time
                         history.append(new_closed)
-                        snapshot = await _build_live_agent_update(history, fee_bps, slippage_bps, committee, use_swarm=swarm)
+                        snapshot = await _build_live_agent_update(
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner
+                        )
                         await websocket.send_json({
                             "event": "closed_candle",
                             "source": poll_source,
