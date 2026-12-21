@@ -429,7 +429,7 @@ def estimate_orderbook_walls_from_candles(candles: list[Candle], index: int) -> 
             bids.append((c.low, max(1e-6, c.volume * (1.4 if c.close >= c.open else 0.6))))
         if c.high >= mid:
             asks.append((c.high, max(1e-6, c.volume * (1.4 if c.close < c.open else 0.6))))
-    return detect_orderbook_walls(bids, asks, wall_multiplier=2.0, source=ORDERFLOW_SOURCE_ESTIMATED)
+    return detect_orderbook_walls(bids, asks, wall_multiplier=1.5, source=ORDERFLOW_SOURCE_ESTIMATED)
 
 
 class LiveOrderflowCollector:

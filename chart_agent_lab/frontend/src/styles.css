@@ -1204,3 +1204,221 @@ button.primary {
 .pos { color: #43d19e; }
 .neg { color: #ef6b73; }
 
+/* v5: Global Portfolio Risk & Emergency Kill-Switch Bar */
+.risk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: #0d1522;
+  border: 1px solid #1e2d42;
+  font-size: 12px;
+}
+
+.risk-bar.paused {
+  background: #231118;
+  border-color: #ef4444;
+}
+
+.risk-stats,
+.risk-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.risk-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-family: 'DM Mono', monospace;
+}
+
+.risk-pill.ok {
+  background: rgba(67, 209, 158, 0.16);
+  color: #43d19e;
+  border: 1px solid rgba(67, 209, 158, 0.4);
+}
+
+.risk-pill.bad {
+  background: rgba(239, 68, 68, 0.22);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.55);
+}
+
+.btn-kill {
+  background: #b91c1c;
+  color: #fff;
+  border: 1px solid #ef4444;
+  border-radius: 6px;
+  padding: 5px 11px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-kill:hover {
+  background: #dc2626;
+}
+
+.btn-resume {
+  background: #047857;
+  color: #fff;
+  border: 1px solid #10b981;
+  border-radius: 6px;
+  padding: 5px 11px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* v5: Trade Autopsy Card & Clickable Trade Rows */
+.autopsy-card {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #0e1726;
+  border: 1px solid #38bdf8;
+}
+
+.autopsy-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.autopsy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.autopsy-box {
+  background: #0a101b;
+  border: 1px solid #1b283b;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+}
+
+.autopsy-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+
+.autopsy-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+}
+
+.autopsy-reason {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.oos-trades-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.trade-click-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #0b1320;
+  border: 1px solid #1b2a3e;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-family: 'DM Mono', monospace;
+  cursor: pointer;
+  text-align: left;
+}
+
+.trade-click-row:hover {
+  border-color: #38bdf8;
+  background: #111d30;
+}
+
+/* v5: Local Ollama Auto-Discovery Picker & Tournament Model Compare */
+.ollama-picker {
+  background: #0a111d;
+  border: 1px solid #1e2d42;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.ollama-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  margin-bottom: 6px;
+  color: #cbd5e1;
+}
+
+.ollama-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ollama-pill {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: 'DM Mono', monospace;
+  background: #132033;
+  border: 1px solid #284160;
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+.ollama-pill.active,
+.ollama-pill:hover {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  color: #fff;
+}
+
+.tournament-model-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.tournament-model-compare input {
+  width: 100%;
+  background: #0b121e;
+  border: 1px solid #1f3047;
+  border-radius: 6px;
+  color: #e2e8f0;
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+
+

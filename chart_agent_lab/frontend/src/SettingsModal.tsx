@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react'
-import { AppSettings } from './types'
+import React, { useCallback, useEffect, useState } from 'react'
+import { AppSettings, OllamaModel } from './types'
 
 type Props = {
   open: boolean
@@ -23,10 +23,31 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [ollamaModels, setOllamaModels] = useState<OllamaModel[]>([])
+  const [ollamaMsg, setOllamaMsg] = useState('')
+  const [ollamaLoading, setOllamaLoading] = useState(false)
+
+  const refreshOllama = useCallback(async () => {
+    setOllamaLoading(true)
+    try {
+      const headers: Record<string, string> = {}
+      if (apiToken) headers.Authorization = `Bearer ${apiToken}`
+      const r = await fetch('/api/settings/ollama-models', { headers })
+      const data = await r.json()
+      setOllamaModels(Array.isArray(data.models) ? data.models : [])
+      setOllamaMsg(data.message || '')
+    } catch {
+      setOllamaModels([])
+      setOllamaMsg('Unable to query local Ollama')
+    } finally {
+      setOllamaLoading(false)
+    }
+  }, [apiToken])
 
   useEffect(() => {
     if (!open) return
     setStatusMsg(null)
+    refreshOllama()
     fetch('/api/settings')
       .then((r) => r.json())
       .then((cfg: AppSettings) => {
@@ -167,6 +188,34 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
               onChange={(e) => setLlmModel(e.target.value)}
             />
           </label>
+
+          <div className="ollama-picker" data-testid="ollama-picker">
+            <div className="ollama-head">
+              <span>Local Ollama Auto-Discovery (<code>localhost:11434</code>)</span>
+              <button type="button" className="btn-xs" onClick={refreshOllama} disabled={ollamaLoading}>
+                {ollamaLoading ? 'Scanning...' : 'Refresh Ollama'}
+              </button>
+            </div>
+            {ollamaModels.length > 0 ? (
+              <div className="ollama-pills">
+                {ollamaModels.map((m) => (
+                  <button
+                    key={m.name}
+                    type="button"
+                    className={`ollama-pill ${llmModel === m.name ? 'active' : ''}`}
+                    onClick={() => {
+                      setLlmBaseUrl('http://localhost:11434/v1')
+                      setLlmModel(m.name)
+                    }}
+                  >
+                    {m.name} {m.size_gb > 0 ? `(${m.size_gb}GB)` : ''}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="muted-tiny">{ollamaMsg || 'No local Ollama models detected.'}</div>
+            )}
+          </div>
 
           <label className="field">
             <span>Optional Headless API Token (LAB_API_TOKEN) {labApiTokenSet ? '(saved)' : ''}</span>

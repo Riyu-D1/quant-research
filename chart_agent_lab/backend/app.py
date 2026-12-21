@@ -23,12 +23,14 @@ from .config_store import ConfigStore, get_data_dir, get_db_path
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl
 from .llm import LLMConfigurationError
+from .mcp_server import MCPChartServer, create_mcp_router
 from .memory import Episode, SelfHealingGuard, TradeMemory
 from .orderflow import (
     LiveOrderflowCollector,
     compute_orderflow_series,
     estimate_orderbook_walls_from_candles,
 )
+from .risk_guard import GlobalRiskGuard, build_trade_autopsy_snapshot
 from .swarm import SWARM_PRESETS, SwarmManager
 from .tournament import (
     export_winning_trajectories,
@@ -36,7 +38,7 @@ from .tournament import (
     run_walk_forward_tournament,
 )
 
-app = FastAPI(title="Chart Agent Lab", version="4.0.0")
+app = FastAPI(title="Chart Agent Lab", version="5.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(agent_router)
 config_store = ConfigStore()
@@ -44,8 +46,21 @@ _initial_cfg = config_store.sync_from_disk()
 swarm_manager = SwarmManager(concurrency=int(_initial_cfg.get("swarm_concurrency", 4)))
 memory = TradeMemory(get_db_path())
 guard = SelfHealingGuard()
+risk_guard = GlobalRiskGuard(get_db_path())
+mcp_server = MCPChartServer(
+    get_risk_guard=lambda: risk_guard,
+    get_memory=lambda: memory,
+    get_swarm_state=lambda: swarm_manager.state(),
+    get_fees=lambda: (
+        float(config_store.load_raw().get("default_fee_bps", 10.0)),
+        float(config_store.load_raw().get("default_slippage_bps", 5.0)),
+    ),
+)
+app.include_router(create_mcp_router(mcp_server))
 _last_tournament: dict[str, Any] | None = None
 _tournament_runs: dict[str, dict[str, Any]] = {}
+_tournament_candles: dict[str, list[Candle]] = {}
+_last_replay_cache: dict[str, Any] = {}
 EXPORT_DIR = Path(os.getenv("LAB_EXPORT_DIR", f"/tmp/chart_agent_lab_exports-{os.getuid()}"))
 
 
@@ -162,6 +177,9 @@ def sample_replay(
     result["source"] = resolved_source
     result["symbol"] = symbol
     result["interval"] = interval
+    _last_replay_cache.clear()
+    _last_replay_cache["agents"] = result.get("agents", {})
+    _last_replay_cache["committee_decisions"] = result.get("committee_decisions", [])
     return result
 
 
@@ -253,12 +271,185 @@ def dataset_format(payload: dict[str, Any]) -> str:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "version": "4.0.0",
+        "version": "5.0.0",
         "paper_only": True,
         "data_dir": str(get_data_dir()),
         "swarm_agents": len(swarm_manager.agents),
+        "mcp_tools": len(mcp_server.list_tools()),
+        "emergency_paused": risk_guard.emergency_paused,
         "server_ts_ms": int(time.time() * 1000),
     }
+
+
+@app.get("/api/swarm/presets")
+def swarm_presets() -> dict[str, Any]:
+    return {
+        "presets": [
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "description": p["description"],
+                "agent_count": len(p["agents"]),
+            }
+            for p in SWARM_PRESETS.values()
+        ]
+    }
+
+
+@app.get("/api/tournament/presets")
+def tournament_presets() -> dict[str, Any]:
+    return swarm_presets()
+
+
+@app.get("/api/settings/ollama-models")
+def ollama_models(
+    url: str = "http://localhost:11434",
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    return config_store.discover_ollama_models(url)
+
+
+@app.get("/api/risk/status")
+def risk_status(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    return risk_guard.status()
+
+
+@app.post("/api/risk/limits")
+def risk_limits(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    return risk_guard.update_limits(
+        max_daily_drawdown_pct=payload.get("max_daily_drawdown_pct"),
+        max_concurrent_positions=payload.get("max_concurrent_positions"),
+        max_trade_risk_pct=payload.get("max_trade_risk_pct"),
+    )
+
+
+@app.post("/api/risk/kill-switch")
+def risk_kill_switch(payload: dict[str, Any] | None = None, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    body = payload or {}
+    from . import api as external_api
+
+    candles = external_api._active_candles
+    active_sym = external_api.get_active_symbol()
+    default_px = candles[-1].close if candles else 100.0
+    market_price = float(body.get("market_price") or default_px)
+    cfg = config_store.load_raw()
+    fee_bps = float(body.get("fee_bps", cfg.get("default_fee_bps", 10.0)))
+    slippage_bps = float(body.get("slippage_bps", cfg.get("default_slippage_bps", 5.0)))
+    reason = str(body.get("reason") or "Emergency kill-switch: flatten all & pause")
+    swarm_manager.set_swarm_paused(True)
+    result = risk_guard.kill_switch(
+        market_price,
+        symbol=str(body.get("symbol") or active_sym),
+        prices_by_symbol=external_api.get_last_prices_by_symbol(),
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        reason=reason,
+    )
+    # Also liquidate any tracked open paper positions across live swarm brokers
+    swarm_flattened: list[dict[str, Any]] = []
+    for agent_name, agent_data in (_last_replay_cache.get("agents") or {}).items():
+        for tr in agent_data.get("trades") or []:
+            if tr.get("closed_index") is None and tr.get("exit") is None:
+                swarm_flattened.append({
+                    "agent": agent_name,
+                    "symbol": active_sym,
+                    "side": tr.get("side", "long"),
+                    "exit_price": market_price,
+                    "close_reason": "kill_switch_swarm_flatten",
+                })
+    if swarm_flattened:
+        result["swarm_flattened_count"] = len(swarm_flattened)
+        result["swarm_flattened_positions"] = swarm_flattened
+    result["swarm"] = swarm_manager.state()
+    return result
+
+
+@app.post("/api/risk/resume")
+def risk_resume(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    swarm_manager.set_swarm_paused(False)
+    st = risk_guard.resume()
+    return {"status": st, "swarm": swarm_manager.state()}
+
+
+@app.post("/api/autopsy/snapshot")
+def autopsy_snapshot(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    from . import api as external_api
+
+    tournament_run_id = str(payload.get("tournament_run_id") or "").strip()
+    raw_candles = payload.get("candles")
+    if isinstance(raw_candles, list) and raw_candles:
+        candles = [Candle(**row) for row in raw_candles]
+    elif tournament_run_id and tournament_run_id in _tournament_candles:
+        candles = list(_tournament_candles[tournament_run_id])
+    elif external_api._active_candles:
+        candles = list(external_api._active_candles)
+    else:
+        candles = synthetic_candles(120)
+
+    agent = str(payload.get("agent") or "committee")
+    opened_index = int(payload.get("opened_index", 0))
+    closed_index = payload.get("closed_index")
+    trade = payload.get("trade") if isinstance(payload.get("trade"), dict) else None
+    fold_offset = 0
+    if (
+        tournament_run_id
+        and isinstance(trade, dict)
+        and trade.get("fold_start") is not None
+        and trade.get("fold_end") is not None
+    ):
+        f_start = max(0, int(trade["fold_start"]))
+        f_end = min(len(candles), int(trade["fold_end"]))
+        if f_end > f_start:
+            fold_offset = f_start
+            candles = candles[f_start:f_end]
+            opened_index = max(0, opened_index - f_start)
+            if closed_index is not None:
+                closed_index = max(0, int(closed_index) - f_start)
+
+    drawings = payload.get("drawings")
+    if not isinstance(drawings, list):
+        cached_agent = (_last_replay_cache.get("agents") or {}).get(agent) or {}
+        drawings = list(cached_agent.get("drawings") or [])
+
+    committee_decisions = payload.get("committee_decisions")
+    if not isinstance(committee_decisions, list):
+        committee_decisions = list(_last_replay_cache.get("committee_decisions") or [])
+
+    # Only include private episodic memory when LAB_API_TOKEN is explicitly configured and verified
+    expected_tok = os.getenv("LAB_API_TOKEN")
+    autopsy_memory = memory if (expected_tok and authorization == f"Bearer {expected_tok}") else None
+    real_trades = (
+        external_api._active_orderflow.trades_by_bar
+        if (external_api._active_orderflow and not tournament_run_id)
+        else None
+    )
+    snap = build_trade_autopsy_snapshot(
+        candles,
+        agent=agent,
+        opened_index=opened_index,
+        closed_index=int(closed_index) if closed_index is not None else None,
+        trade=trade,
+        drawings=drawings,
+        committee_decisions=committee_decisions,
+        memory=autopsy_memory,
+        real_trades_by_bar=real_trades,
+    )
+    if fold_offset:
+        snap["decision_index"] = int(snap["decision_index"]) + fold_offset
+        snap["opened_index"] = int(snap["opened_index"]) + fold_offset
+        if snap.get("closed_index") is not None:
+            snap["closed_index"] = int(snap["closed_index"]) + fold_offset
+        if snap.get("window_start") is not None:
+            snap["window_start"] = int(snap["window_start"]) + fold_offset
+        if snap.get("window_end") is not None:
+            snap["window_end"] = int(snap["window_end"]) + fold_offset
+    return snap
 
 
 @app.get("/api/orderflow")
@@ -292,6 +483,7 @@ async def tournament_run(payload: dict[str, Any], authorization: str | None = He
     n_splits = max(1, min(5, int(payload.get("n_splits", 3))))
     purge_bars = max(2, min(50, int(payload.get("purge_bars", 12))))
     preset_ids = payload.get("preset_ids")
+    compare_models = payload.get("compare_models")
 
     candles, resolved_source = await asyncio.to_thread(fetch_historical_candles, symbol, interval, bars, source)
     result = await asyncio.to_thread(
@@ -305,14 +497,17 @@ async def tournament_run(payload: dict[str, Any], authorization: str | None = He
         n_splits=n_splits,
         purge_bars=purge_bars,
         preset_ids=preset_ids if isinstance(preset_ids, list) else None,
+        compare_models=compare_models if isinstance(compare_models, list) else None,
     )
     _last_tournament = result
     run_id = str(result.get("run_id", ""))
     if run_id:
         _tournament_runs[run_id] = result
+        _tournament_candles[run_id] = list(candles)
         if len(_tournament_runs) > 12:
             oldest_key = next(iter(_tournament_runs))
             _tournament_runs.pop(oldest_key, None)
+            _tournament_candles.pop(oldest_key, None)
     # Return public payload without duplicating giant raw events list in UI state
     return {k: v for k, v in result.items() if k != "profitable_oos_events"}
 
@@ -326,7 +521,7 @@ def tournament_latest() -> dict[str, Any]:
 
 @app.post("/api/tournament/export")
 def tournament_export(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    require_token(authorization)
+    require_sensitive_auth(authorization)
     requested_run_id = str(payload.get("run_id", "")).strip()
     if requested_run_id:
         target = _tournament_runs.get(requested_run_id)
@@ -459,9 +654,11 @@ async def swarm_replay(
     preset_id: str | None = None,
 ) -> dict[str, Any]:
     candles, resolved_source = await asyncio.to_thread(_load_candles, symbol, interval, limit, source)
-    set_active_candles(candles)
+    set_active_candles(candles, symbol=symbol)
     clear_active_orderflow()
     runner = _resolve_swarm_runner(preset_id)
+    if risk_guard.emergency_paused:
+        runner.set_swarm_paused(True)
     result = await runner.run_swarm_async(
         candles,
         fee_bps=max(0.0, fee_bps),
@@ -471,6 +668,9 @@ async def swarm_replay(
     result["source"] = resolved_source
     result["symbol"] = symbol
     result["interval"] = interval
+    _last_replay_cache.clear()
+    _last_replay_cache["agents"] = result.get("agents", {})
+    _last_replay_cache["committee_decisions"] = result.get("committee_decisions", [])
     return result
 
 
@@ -482,8 +682,29 @@ async def _build_live_agent_update(
     use_swarm: bool = True,
     collector: LiveOrderflowCollector | None = None,
     runner: SwarmManager | None = None,
+    symbol: str = "BTCUSDT",
+    process_stops: bool = False,
+    interval: str = "1m",
 ) -> dict[str, Any]:
     active_runner = runner or swarm_manager
+    if active_runner is not swarm_manager:
+        active_runner.set_swarm_paused(risk_guard.emergency_paused)
+    elif risk_guard.emergency_paused:
+        active_runner.set_swarm_paused(True)
+    if process_stops and history:
+        latest = history[-1]
+        cfg = config_store.load_raw()
+        server_fee = float(cfg.get("default_fee_bps", 10.0))
+        server_slip = float(cfg.get("default_slippage_bps", 5.0))
+        risk_guard.process_candle(
+            symbol,
+            high=latest.high,
+            low=latest.low,
+            close=latest.close,
+            candle_open_ms=int(latest.open_time),
+            fee_bps=server_fee,
+            slippage_bps=server_slip,
+        )
     if use_swarm and active_runner.agents:
         replay = await active_runner.run_swarm_async(
             history,
@@ -502,7 +723,7 @@ async def _build_live_agent_update(
             enable_committee=committee,
             liquidate_open=False,
         )
-    set_active_candles(history)
+    set_active_candles(history, symbol=symbol)
     set_active_orderflow(collector)
     cursors = {
         name: (agent["cursors"][-1] if agent.get("cursors") else None)
@@ -554,7 +775,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
         ),
     })
 
@@ -570,7 +791,7 @@ async def live_socket(
                         if not history or bar.open_time > history[-1].open_time:
                             history.append(bar)
                             snapshot = await _build_live_agent_update(
-                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner
+                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
                             )
                             await websocket.send_json({
                                 "event": "closed_candle",
@@ -650,7 +871,7 @@ async def live_socket(
                         else:
                             history[-1] = candle
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
@@ -687,7 +908,7 @@ async def live_socket(
                         last_closed_time = new_closed.open_time
                         history.append(new_closed)
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=runner, symbol=symbol, process_stops=True, interval=interval
                         )
                         await websocket.send_json({
                             "event": "closed_candle",

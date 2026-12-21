@@ -317,7 +317,7 @@ export type OrderflowData = {
 export type TournamentRow = {
   id: string
   name: string
-  kind: 'swarm_preset' | 'individual_agent' | 'baseline'
+  kind: 'swarm_preset' | 'individual_agent' | 'local_model' | 'baseline'
   preset_id: string
   oos_net_return: number
   net_sharpe_1x: number
@@ -330,6 +330,25 @@ export type TournamentRow = {
   deflated_sharpe: number
   badge: 'PASS' | 'BORDERLINE' | 'KILL'
   badge_reason: string
+}
+
+export type TournamentTrade = {
+  agent: string
+  side: 'long' | 'short' | string
+  entry: number
+  exit: number | null
+  stop_loss: number | null
+  take_profit: number | null
+  size_pct: number
+  pnl: number
+  pnl_pct: number
+  r_multiple: number | null
+  fee: number
+  reason: string
+  opened_index: number
+  closed_index: number | null
+  patterns: string[]
+  regime_label: string
 }
 
 export type TournamentResult = {
@@ -350,12 +369,104 @@ export type TournamentResult = {
     test_range: [number, number]
   }[]
   leaderboard: TournamentRow[]
+  oos_trades?: TournamentTrade[]
   summary: {
     pass_count: number
     borderline_count: number
     kill_count: number
     profitable_oos_trajectories: number
   }
+}
+
+export type OllamaModel = {
+  name: string
+  size_gb: number
+  modified_at: string
+}
+
+export type GlobalRiskStatus = {
+  paper_only: boolean
+  emergency_paused: boolean
+  pause_reason: string
+  limits: {
+    max_daily_drawdown_pct: number
+    max_concurrent_positions: number
+    max_trade_risk_pct: number
+  }
+  open_count: number
+  open_positions: {
+    position_id: string
+    agent: string
+    symbol: string
+    side: string
+    entry_price: number
+    size_pct: number
+  }[]
+  closed_count: number
+  daily_realized_pnl: number
+  daily_drawdown_pct: number
+  initial_equity: number
+}
+
+export type MCPStatus = {
+  protocol_version: string
+  server: { name: string; version: string }
+  tool_count: number
+  active_sessions: {
+    session_id: string
+    client_name: string
+    connected_at: number
+    calls: number
+  }[]
+  recent_calls: {
+    ts: number
+    tool: string
+    agent: string
+    session_id: string
+  }[]
+}
+
+export type AutopsySnapshot = {
+  agent: string
+  decision_index: number
+  opened_index: number
+  closed_index: number
+  window_start: number
+  window_end: number
+  trade: {
+    side: string
+    entry: number
+    exit: number
+    stop_loss: number | null
+    take_profit: number | null
+    size_pct: number
+    pnl: number
+    pnl_pct: number
+    r_multiple: number | null
+    fee_drag: number
+    reason: string
+    regime_label: string
+  }
+  patterns: string[]
+  structure: Record<string, unknown>
+  htf: Record<string, unknown>
+  indicators: Record<string, number | null>
+  orderflow: {
+    source: string
+    is_real: boolean
+    delta: number
+    cvd: number
+    cvd_divergence: string | null
+    candle_poc: number
+    stacked_buy_imbalances: number
+    stacked_sell_imbalances: number
+    session_poc: number
+    session_vah: number
+    session_val: number
+  }
+  drawings: Drawing[]
+  retrieved_memories: EpisodeItem[]
+  committee_decision: CommitteeDecision | null
 }
 
 export type ReplayData = {

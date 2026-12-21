@@ -6,17 +6,23 @@ import { MultiChartTile } from './MultiChartTile'
 import { SettingsModal } from './SettingsModal'
 import { SwarmPanel } from './SwarmPanel'
 import { TournamentPanel } from './TournamentPanel'
+import { TradeAutopsyCard } from './TradeAutopsyCard'
 import {
   AGENT_COLORS,
   AppSettings,
+  AutopsySnapshot,
   Candle,
   ExternalAgentState,
+  GlobalRiskStatus,
   LayoutMode,
+  MCPStatus,
   OrderflowLayers,
   OverlayFilter,
   ReplayData,
   SwarmConsensus,
   SwarmState,
+  TournamentTrade,
+  Trade,
 } from './types'
 import './styles.css'
 
@@ -106,6 +112,131 @@ function App() {
   const [externalState, setExternalState] = useState<ExternalAgentState>({ agents: [], drawings: [], trades: [] })
   const wsRef = useRef<WebSocket | null>(null)
 
+  // v5: Global Risk & Kill-Switch, Trade Autopsy, and Native MCP status
+  const [riskStatus, setRiskStatus] = useState<GlobalRiskStatus | null>(null)
+  const [maxDdInput, setMaxDdInput] = useState(5)
+  const [maxPosInput, setMaxPosInput] = useState(3)
+  const [maxRiskInput, setMaxRiskInput] = useState(2)
+  const [riskBusy, setRiskBusy] = useState(false)
+  const [autopsy, setAutopsy] = useState<AutopsySnapshot | null>(null)
+  const [mcpStatus, setMcpStatus] = useState<MCPStatus | null>(null)
+
+  const refreshRiskStatus = useCallback(() => {
+    const headers: Record<string, string> = {}
+    if (apiToken) headers.Authorization = `Bearer ${apiToken}`
+    fetch(`${API}/api/risk/status`, { headers })
+      .then(r => (r.ok ? r.json() : null))
+      .then((st: GlobalRiskStatus | null) => {
+        if (!st) return
+        setRiskStatus(st)
+        setMaxDdInput(st.limits.max_daily_drawdown_pct)
+        setMaxPosInput(st.limits.max_concurrent_positions)
+        setMaxRiskInput(st.limits.max_trade_risk_pct)
+      })
+      .catch(() => {})
+  }, [apiToken])
+
+  const saveRiskLimits = async () => {
+    setRiskBusy(true)
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (apiToken) headers.Authorization = `Bearer ${apiToken}`
+      const res = await fetch(`${API}/api/risk/limits`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          max_daily_drawdown_pct: maxDdInput,
+          max_concurrent_positions: maxPosInput,
+          max_trade_risk_pct: maxRiskInput,
+        }),
+      })
+      const out = await res.json()
+      if (!res.ok) {
+        setErrorMsg(out.detail || `Failed to update risk limits (${res.status})`)
+        return
+      }
+      setRiskStatus(out)
+    } finally {
+      setRiskBusy(false)
+    }
+  }
+
+  const triggerKillSwitch = async () => {
+    setRiskBusy(true)
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (apiToken) headers.Authorization = `Bearer ${apiToken}`
+      const res = await fetch(`${API}/api/risk/kill-switch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ fee_bps: feeBps, slippage_bps: slippageBps }),
+      })
+      const out = await res.json()
+      if (!res.ok) {
+        setErrorMsg(out.detail || `Kill-switch failed (${res.status})`)
+        return
+      }
+      if (out.status) setRiskStatus(out.status)
+      if (out.swarm) setSwarm(out.swarm)
+      setPlaying(false)
+    } finally {
+      setRiskBusy(false)
+    }
+  }
+
+  const resumeAfterKillSwitch = async () => {
+    setRiskBusy(true)
+    try {
+      const headers: Record<string, string> = {}
+      if (apiToken) headers.Authorization = `Bearer ${apiToken}`
+      const res = await fetch(`${API}/api/risk/resume`, { method: 'POST', headers })
+      const out = await res.json()
+      if (!res.ok) {
+        setErrorMsg(out.detail || `Resume failed (${res.status})`)
+        return
+      }
+      if (out.status) setRiskStatus(out.status)
+      if (out.swarm) setSwarm(out.swarm)
+    } finally {
+      setRiskBusy(false)
+    }
+  }
+
+  const inspectTrade = useCallback(
+    async (agentName: string, trade: Trade | TournamentTrade, tournamentRunId?: string) => {
+      const openIdx = Math.max(0, trade.opened_index ?? 0)
+      const closeIdx = trade.closed_index ?? openIdx
+      if (!tournamentRunId) {
+        setPlaying(false)
+        setCursor(Math.min(Math.max(closeIdx, openIdx), Math.max(0, (replay?.candles.length || 1) - 1)))
+      }
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+        if (apiToken) headers.Authorization = `Bearer ${apiToken}`
+        const res = await fetch(`${API}/api/autopsy/snapshot`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            agent: agentName,
+            opened_index: openIdx,
+            closed_index: closeIdx,
+            trade,
+            tournament_run_id: tournamentRunId || undefined,
+            drawings: tournamentRunId ? [] : (replay?.agents[agentName]?.drawings || []),
+            committee_decisions: tournamentRunId ? [] : (replay?.committee_decisions || []),
+          }),
+        })
+        if (res.ok) {
+          const snap: AutopsySnapshot = await res.json()
+          setAutopsy(snap)
+        }
+      } catch {
+        // ignore transient errors
+      }
+    },
+    [replay, apiToken]
+  )
+
   const syncSelectedForAgents = useCallback((agents: Record<string, unknown>) => {
     const names = Object.keys(agents)
     setSelected(prev => {
@@ -137,7 +268,26 @@ function App() {
         }
       })
       .catch(() => {})
-  }, [])
+    refreshRiskStatus()
+  }, [refreshRiskStatus])
+
+  // Poll MCP status when API tab is active
+  useEffect(() => {
+    if (tab !== 'api') return
+    const loadMcp = () => {
+      const headers: Record<string, string> = {}
+      if (apiToken) headers.Authorization = `Bearer ${apiToken}`
+      fetch(`${API}/mcp/status`, { headers })
+        .then(r => (r.ok ? r.json() : null))
+        .then((st: MCPStatus | null) => {
+          if (st) setMcpStatus(st)
+        })
+        .catch(() => {})
+    }
+    loadMcp()
+    const timer = window.setInterval(loadMcp, 4000)
+    return () => window.clearInterval(timer)
+  }, [tab, apiToken])
 
   const loadReplay = useCallback(async () => {
     setLoading(true)
@@ -427,7 +577,7 @@ function App() {
     <main>
       <header className="topbar">
         <div>
-          <span className="eyebrow">CHART AGENT LAB v4 · ORDERFLOW &amp; WALK-FORWARD TOURNAMENT · PAPER ONLY</span>
+          <span className="eyebrow">CHART AGENT LAB v5 · MCP · ORDERFLOW · AUTOPSY · TOURNAMENT · PAPER ONLY</span>
           <h1>Multi-agent orderflow &amp; swarm arena</h1>
         </div>
         <div className="top-actions">
@@ -491,6 +641,49 @@ function App() {
       />
 
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
+
+      {/* v5 Global Portfolio Risk & Emergency Kill-Switch Bar */}
+      <section className={`risk-bar ${riskStatus?.emergency_paused ? 'paused' : ''}`} data-testid="risk-kill-switch-bar">
+        <div className="risk-stats">
+          <span className={`risk-pill ${riskStatus?.emergency_paused ? 'bad' : 'ok'}`}>
+            {riskStatus?.emergency_paused ? 'EMERGENCY PAUSED' : 'RISK GUARD ACTIVE'}
+          </span>
+          <span>
+            Open Pos: <b>{riskStatus?.open_count ?? 0}/{riskStatus?.limits.max_concurrent_positions ?? maxPosInput}</b>
+          </span>
+          <span>
+            Daily DD: <b>{(riskStatus?.daily_drawdown_pct ?? 0).toFixed(2)}%</b> / {riskStatus?.limits.max_daily_drawdown_pct ?? maxDdInput}%
+          </span>
+        </div>
+        <div className="risk-controls">
+          <label className="num-input">
+            <span>Max DD</span>
+            <input type="number" min={0.5} max={50} step={0.5} value={maxDdInput} onChange={e => setMaxDdInput(Number(e.target.value))} />
+            <small>%</small>
+          </label>
+          <label className="num-input">
+            <span>Max Pos</span>
+            <input type="number" min={1} max={20} step={1} value={maxPosInput} onChange={e => setMaxPosInput(Number(e.target.value))} />
+          </label>
+          <label className="num-input">
+            <span>Risk/Tr</span>
+            <input type="number" min={0.1} max={25} step={0.2} value={maxRiskInput} onChange={e => setMaxRiskInput(Number(e.target.value))} />
+            <small>%</small>
+          </label>
+          <button className="btn-xs" onClick={saveRiskLimits} disabled={riskBusy}>
+            Save Limits
+          </button>
+          {riskStatus?.emergency_paused ? (
+            <button className="btn-resume" onClick={resumeAfterKillSwitch} disabled={riskBusy}>
+              Resume Swarm
+            </button>
+          ) : (
+            <button className="btn-kill" onClick={triggerKillSwitch} disabled={riskBusy}>
+              Flatten All &amp; Emergency Pause
+            </button>
+          )}
+        </div>
+      </section>
 
       {/* Swarm Consensus Banner */}
       {activeConsensus && (
@@ -744,6 +937,13 @@ function App() {
               </>
             )}
           </div>
+          {autopsy && (
+            <TradeAutopsyCard
+              snapshot={autopsy}
+              onClose={() => setAutopsy(null)}
+              onJumpToBar={barIdx => setCursor(Math.max(0, Math.min(barIdx, maxCursor)))}
+            />
+          )}
         </div>
 
         <aside className="panel side-panel">
@@ -772,6 +972,7 @@ function App() {
                 feeBps={feeBps}
                 slippageBps={slippageBps}
                 apiToken={apiToken}
+                onInspectTrade={inspectTrade}
               />
             )}
             {/* TAB 0: SWARM ROSTER & CONTROLS */}
@@ -868,6 +1069,32 @@ function App() {
                       <small>#{tc.bar_index + 1}</small>
                     </div>
                   ))}
+
+                <h4>Closed Trades (Click for Autopsy)</h4>
+                {replay &&
+                  Object.entries(replay.agents)
+                    .flatMap(([name, a]) =>
+                      a.trades
+                        .filter(t => t.closed_index !== null && t.closed_index <= cursor)
+                        .map(t => ({ name, t }))
+                    )
+                    .slice(-8)
+                    .reverse()
+                    .map(({ name, t }, idx) => (
+                      <button
+                        key={`ft-${idx}`}
+                        type="button"
+                        className="trade-click-row"
+                        onClick={() => inspectTrade(name, t)}
+                      >
+                        <span>
+                          <b>{name.replace(/_/g, ' ')}</b> · {t.side.toUpperCase()} #{t.opened_index + 1}→{(t.closed_index ?? t.opened_index) + 1}
+                        </span>
+                        <span className={(t.pnl ?? 0) >= 0 ? 'pos' : 'neg'}>
+                          {(t.pnl ?? 0) >= 0 ? '+' : ''}${(t.pnl ?? 0).toFixed(2)}
+                        </span>
+                      </button>
+                    ))}
               </div>
             )}
 
@@ -911,6 +1138,33 @@ function App() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+
+                <h4>Recent Closed Trades (Click for Trade Autopsy)</h4>
+                <div className="oos-trades-list">
+                  {Object.entries(replay.agents)
+                    .flatMap(([name, a]) =>
+                      a.trades
+                        .filter(t => t.closed_index !== null && t.closed_index <= cursor)
+                        .map(t => ({ name, t }))
+                    )
+                    .slice(-10)
+                    .reverse()
+                    .map(({ name, t }, idx) => (
+                      <button
+                        key={`lbt-${idx}`}
+                        type="button"
+                        className="trade-click-row"
+                        onClick={() => inspectTrade(name, t)}
+                      >
+                        <span>
+                          <b>{name.replace(/_/g, ' ')}</b> · {t.side.toUpperCase()} #{t.opened_index + 1}→{(t.closed_index ?? t.opened_index) + 1}
+                        </span>
+                        <span className={(t.pnl ?? 0) >= 0 ? 'pos' : 'neg'}>
+                          {(t.pnl ?? 0) >= 0 ? '+' : ''}${(t.pnl ?? 0).toFixed(2)} ({((t.pnl_pct ?? 0) * 100).toFixed(2)}%)
+                        </span>
+                      </button>
+                    ))}
                 </div>
               </div>
             )}
@@ -1022,12 +1276,86 @@ function App() {
               </div>
             )}
 
-            {/* TAB 4: HEADLESS EXTERNAL AGENT API */}
-            {tab === 'api' && (
-              <div className="api-tab">
-                <h4>Connected External Agents ({externalState.agents.length})</h4>
+            {/* TAB 4: HEADLESS EXTERNAL AGENT API & NATIVE MCP SERVER */}
+            {tab === 'api' && (() => {
+              const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8765'
+              const sseUrl = `${origin}/mcp/sse`
+              const cursorEntry: Record<string, unknown> = { url: sseUrl }
+              if (apiToken) {
+                cursorEntry.headers = { Authorization: `Bearer ${apiToken}` }
+              }
+              const cursorMcpConfig = JSON.stringify(
+                { mcpServers: { 'chart-agent-lab': cursorEntry } },
+                null,
+                2
+              )
+              const stdioEnv: Record<string, string> = { CHART_LAB_URL: origin }
+              if (apiToken) {
+                stdioEnv.LAB_API_TOKEN = apiToken
+              }
+              const claudeStdioConfig = JSON.stringify(
+                {
+                  mcpServers: {
+                    'chart-agent-lab': {
+                      command: 'python',
+                      args: ['-m', 'chart_agent_lab.backend.mcp_server'],
+                      env: stdioEnv,
+                    },
+                  },
+                },
+                null,
+                2
+              )
+              const codexEnvStr = apiToken
+                ? `{ CHART_LAB_URL = "${origin}", LAB_API_TOKEN = "${apiToken}" }`
+                : `{ CHART_LAB_URL = "${origin}" }`
+              const codexMcpConfig = `[mcp_servers.chart_agent_lab]\ncommand = "python"\nargs = ["-m", "chart_agent_lab.backend.mcp_server"]\nenv = ${codexEnvStr}`
+              return (
+              <div className="api-tab" data-testid="mcp-api-tab">
+                <h4>Native MCP Server ({mcpStatus?.tool_count ?? 20} Tools · SSE + Stdio)</h4>
+                <div className="feed-card">
+                  <div className="feed-head">
+                    <strong>Status: {mcpStatus ? 'ONLINE' : 'READY'}</strong>
+                    <small>{mcpStatus?.active_sessions.length ?? 0} live SSE client(s)</small>
+                  </div>
+                  <p>
+                    SSE: <code>{sseUrl}</code> · Stdio: <code>python -m chart_agent_lab.backend.mcp_server</code>
+                  </p>
+                  {mcpStatus && mcpStatus.recent_calls.length > 0 && (
+                    <div className="muted-tiny" style={{ marginTop: 6 }}>
+                      Recent MCP tool calls:{' '}
+                      {mcpStatus.recent_calls.slice(-5).map(c => c.tool).join(', ')}
+                    </div>
+                  )}
+                </div>
+
+                <div className="snippet-head">
+                  <h4>Cursor MCP Config (SSE JSON)</h4>
+                  <button onClick={() => copyText('cursor-mcp', cursorMcpConfig)}>
+                    {copiedKey === 'cursor-mcp' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <pre className="code-box">{cursorMcpConfig}</pre>
+
+                <div className="snippet-head">
+                  <h4>Claude Desktop MCP Config (Stdio JSON)</h4>
+                  <button onClick={() => copyText('claude-mcp', claudeStdioConfig)}>
+                    {copiedKey === 'claude-mcp' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <pre className="code-box">{claudeStdioConfig}</pre>
+
+                <div className="snippet-head">
+                  <h4>Codex CLI MCP Config (TOML)</h4>
+                  <button onClick={() => copyText('codex-mcp', codexMcpConfig)}>
+                    {copiedKey === 'codex-mcp' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <pre className="code-box">{codexMcpConfig}</pre>
+
+                <h4>Connected External &amp; MCP Agents ({externalState.agents.length})</h4>
                 {externalState.agents.length === 0 ? (
-                  <p className="muted">No external agents connected yet. Register one via HTTP below to push live cursors, drawings, and paper trades onto this chart.</p>
+                  <p className="muted">No external agents connected yet. Connect via MCP above or HTTP below to push live cursors, drawings, and paper trades onto this chart.</p>
                 ) : (
                   externalState.agents.map(a => (
                     <div key={a.id} className="feed-card">
@@ -1054,7 +1382,8 @@ function App() {
                 </div>
                 <pre className="code-box">{pythonSnippet}</pre>
               </div>
-            )}
+              )
+            })()}
           </div>
         </aside>
       </section>

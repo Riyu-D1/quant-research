@@ -44,9 +44,11 @@ hiddenimports = [
     "chart_agent_lab.backend.export_dataset",
     "chart_agent_lab.backend.learner",
     "chart_agent_lab.backend.llm",
+    "chart_agent_lab.backend.mcp_server",
     "chart_agent_lab.backend.memory",
     "chart_agent_lab.backend.orderflow",
     "chart_agent_lab.backend.patterns",
+    "chart_agent_lab.backend.risk_guard",
     "chart_agent_lab.backend.swarm",
     "chart_agent_lab.backend.tournament",
 ]

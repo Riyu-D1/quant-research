@@ -216,7 +216,8 @@ def test_walk_forward_tournament_and_jsonl_export(tmp_path: Path, monkeypatch) -
     sft_line = json.loads(sft_file.read_text(encoding="utf-8").strip())
     assert len(sft_line["messages"]) == 2 and sft_line["outcome"] == 12.5
 
-    # HTTP Tournament endpoints
+    # HTTP Tournament endpoints (export requires LAB_API_TOKEN via require_sensitive_auth)
+    monkeypatch.delenv("LAB_API_TOKEN", raising=False)
     client = TestClient(app)
     r_run = client.post(
         "/api/tournament/run",
@@ -225,7 +226,18 @@ def test_walk_forward_tournament_and_jsonl_export(tmp_path: Path, monkeypatch) -
     assert r_run.status_code == 200
     assert "leaderboard" in r_run.json()
 
-    r_exp = client.post("/api/tournament/export", json={"prefix": "http_test"})
+    r_unauth = client.post("/api/tournament/export", json={"prefix": "http_test"})
+    assert r_unauth.status_code == 503
+
+    monkeypatch.setenv("LAB_API_TOKEN", "test-secret-token")
+    r_bad = client.post("/api/tournament/export", json={"prefix": "http_test"})
+    assert r_bad.status_code == 401
+
+    r_exp = client.post(
+        "/api/tournament/export",
+        json={"prefix": "http_test"},
+        headers={"Authorization": "Bearer test-secret-token"},
+    )
     assert r_exp.status_code == 200
     assert Path(r_exp.json()["datasets_dir"]) == tmp_path / "datasets"
 

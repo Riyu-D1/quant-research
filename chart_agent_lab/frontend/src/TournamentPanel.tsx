@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { TournamentResult } from './types'
+import { TournamentResult, TournamentTrade } from './types'
 
 type Props = {
   symbol: string
@@ -7,13 +7,15 @@ type Props = {
   feeBps: number
   slippageBps: number
   apiToken: string
+  onInspectTrade?: (agent: string, trade: TournamentTrade, tournamentRunId?: string) => void
 }
 
-export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToken }: Props) {
+export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToken, onInspectTrade }: Props) {
   const [bars, setBars] = useState(600)
   const [nSplits, setNSplits] = useState(3)
   const [purgeBars, setPurgeBars] = useState(12)
   const [source, setSource] = useState<'auto' | 'synthetic'>('auto')
+  const [compareModelsText, setCompareModelsText] = useState('')
   const [running, setRunning] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -36,6 +38,10 @@ export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToke
     setError(null)
     setExportInfo(null)
     try {
+      const compareModels = compareModelsText
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
       const res = await fetch('/api/tournament/run', {
         method: 'POST',
         headers: headers(),
@@ -48,6 +54,7 @@ export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToke
           slippage_bps: slippageBps,
           n_splits: nSplits,
           purge_bars: purgeBars,
+          compare_models: compareModels.length ? compareModels : undefined,
         }),
       })
       if (!res.ok) {
@@ -132,6 +139,16 @@ export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToke
         </label>
       </div>
 
+      <label className="tournament-model-compare">
+        <span className="muted-tiny">Optional Model Comparison (comma-separated local Ollama models vs base LLM &amp; swarms)</span>
+        <input
+          type="text"
+          placeholder="e.g. chart-agent-v5, qwen2.5:3b"
+          value={compareModelsText}
+          onChange={e => setCompareModelsText(e.target.value)}
+        />
+      </label>
+
       <div className="tournament-actions">
         <button className="btn-primary" onClick={runTournament} disabled={running}>
           {running ? 'Running Purged Splits...' : `Run Tournament (${symbol} ${interval})`}
@@ -207,6 +224,29 @@ export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToke
               </tbody>
             </table>
           </div>
+
+          {result.oos_trades && result.oos_trades.length > 0 && onInspectTrade && (
+            <div className="oos-trades-list">
+              <div className="muted-tiny" style={{ marginBottom: 4 }}>
+                Sample OOS Closed Trades (click to open Trade Autopsy)
+              </div>
+              {result.oos_trades.slice(0, 8).map((t, idx) => (
+                <button
+                  key={`oost-${idx}`}
+                  type="button"
+                  className="trade-click-row"
+                  onClick={() => onInspectTrade(t.agent, t, result?.run_id)}
+                >
+                  <span>
+                    <b>{t.agent}</b> · {t.side.toUpperCase()} #{t.opened_index + 1}→{(t.closed_index ?? t.opened_index) + 1}
+                  </span>
+                  <span className={t.pnl >= 0 ? 'pos' : 'neg'}>
+                    {t.pnl >= 0 ? '+' : ''}${(t.pnl ?? 0).toFixed(2)} ({(t.pnl_pct * 100).toFixed(2)}%)
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>

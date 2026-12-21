@@ -1,6 +1,20 @@
-# Chart Agent Lab v4 (Orderflow, Multi-Chart Workspace & Walk-Forward Tournament)
+# Chart Agent Lab v5 (Native MCP Server, QLoRA Training, Trade Autopsy & Global Kill-Switch)
 
-A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-agent crypto charting, **causal orderflow**, **multi-chart synced workspaces**, **multi-agent swarms**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/` (plus `.github/workflows/build-chart-lab-macos.yml`); it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-agent crypto charting, **native local MCP**, **causal orderflow**, **multi-chart synced workspaces**, **Trade Autopsy debugging**, **global risk kill-switch**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/` (plus `.github/workflows/build-chart-lab-macos.yml`); it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+
+## What's new in v5
+
+- **Native Local MCP Server (`backend/mcp_server.py`)**:
+  - JSON-RPC 2.0 over SSE (`/mcp/sse` + `/mcp/messages` + `/mcp/tools` + `/mcp/status`) on the running FastAPI backend, plus a thin stdio bridge (`python -m chart_agent_lab.backend.mcp_server`) for Cursor, Claude Desktop, and Codex.
+  - Exposes 20 tools across **Read** (`get_candles`, `get_htf_context`, `get_indicators`, `get_patterns`, `get_orderflow_state`, `get_orderbook_walls`, `recall_memory`, `get_swarm_status`, `get_account_state`), **Draw** (`draw_level`, `draw_zone`, `draw_trendline`, `draw_fib`, `draw_measure`, `draw_note`, `move_cursor`, `clear_my_drawings`), and **Paper Trade** (`open_paper_trade`, `close_paper_trade`, `hold`) routed through the honest paper broker and global risk guard.
+  - Respects `LAB_API_TOKEN` when configured; the **Headless API** tab provides live MCP session status and one-click copyable configs for Cursor, Claude Desktop, and Codex.
+- **Free-Tier Kaggle T4 QLoRA Training & Local Ollama Benchmark (`training/train_lora_kaggle.py`, `training/README.md`)**:
+  - Loads exported `sft` / `dpo` JSONL datasets with strict chronological train/val splitting (never shuffles future bars into training), 4-bit QLoRA fine-tuning for `Qwen/Qwen2.5-3B-Instruct`, Ollama `Modelfile` generation, and a zero-GPU `--dry-run` validator.
+  - **Local Ollama Auto-Discovery** (`GET /api/settings/ollama-models`) inside `SettingsModal.tsx` plus **Model Comparison** in `TournamentPanel.tsx` to benchmark your fine-tuned local model head-to-head against a base LLM, algo swarms, and Buy-and-Hold on identical OOS bars.
+- **Visual Trade Autopsy Debugger & Global Portfolio Risk Kill-Switch (`backend/risk_guard.py`, `TradeAutopsyCard.tsx`)**:
+  - Click any closed trade in Leaderboard, Feed, or Tournament to jump `ChartCanvas.tsx` to the trade window and inspect exact decision-time patterns, drawings, orderflow delta/CVD, retrieved memories, committee decision, and fee drag.
+  - Top-bar **Global Portfolio Risk & Kill-Switch** enforces configurable max daily drawdown %, max concurrent open positions, and max per-trade risk %, with one-click **Flatten All & Emergency Pause** logged to SQLite.
+- **macOS Desktop Packaging Hardening**: All v1–v5 backend modules (`app`, `api`, `config_store`, `engine`, `export_dataset`, `learner`, `llm`, `mcp_server`, `memory`, `orderflow`, `patterns`, `risk_guard`, `swarm`, `tournament`) are explicitly bundled in `chart_lab_backend.spec`.
 
 ## What's new in v4
 
