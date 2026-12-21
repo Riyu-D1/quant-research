@@ -351,8 +351,20 @@ class AlertEngine:
                     message = f"Detected {', '.join(matched[:3])} on {sym} @ {price:.4f}."
 
             elif rule["kind"] == "consensus" and isinstance(consensus, dict):
-                conv = float(consensus.get("conviction") or consensus.get("confidence") or 0.0)
-                side = str(consensus.get("side") or consensus.get("action") or "hold").lower()
+                raw_conv = consensus.get("conviction")
+                if raw_conv is None:
+                    raw_conv = consensus.get("confidence")
+                if raw_conv is None and consensus.get("conviction_pct") is not None:
+                    raw_conv = float(consensus["conviction_pct"]) / 100.0
+                conv = float(raw_conv or 0.0)
+                if conv > 1.0:
+                    conv = conv / 100.0
+                side = str(
+                    consensus.get("side")
+                    or consensus.get("direction")
+                    or consensus.get("action")
+                    or "hold"
+                ).lower()
                 req_side = str(cfg.get("side", "any")).lower()
                 min_conv = float(cfg.get("min_conviction", 0.7))
                 if conv >= min_conv and side in {"long", "short"} and (req_side == "any" or req_side == side):

@@ -326,14 +326,17 @@ def sandbox_run(payload: dict[str, Any], authorization: str | None = Header(defa
 
     code = str(payload.get("code") or "")
     raw_candles = payload.get("candles")
+    req_symbol = str(payload.get("symbol") or "").strip().upper()
+    active_sym = (external_api.get_active_symbol() or "").strip().upper()
     if isinstance(raw_candles, list) and raw_candles:
         candles = [Candle(**row) for row in raw_candles]
-    elif external_api._active_candles:
+    elif external_api._active_candles and (not req_symbol or req_symbol == active_sym) and payload.get("source") != "synthetic":
         candles = list(external_api._active_candles)
     else:
-        symbol = str(payload.get("symbol") or "BTCUSDT")
+        symbol = req_symbol or active_sym or "BTCUSDT"
         interval = str(payload.get("interval") or "5m")
-        candles, _ = _load_candles(symbol, interval, int(payload.get("limit", 240)), "auto")
+        source_pref = str(payload.get("source") or "auto")
+        candles, _ = _load_candles(symbol, interval, int(payload.get("limit", 240)), source_pref)
     try:
         res = execute_sandbox_script(code, candles)
     except (SandboxSecurityError, SandboxRuntimeError) as exc:
@@ -361,13 +364,16 @@ def sandbox_backtest(payload: dict[str, Any], authorization: str | None = Header
     purge_bars = max(2, min(40, int(payload.get("purge_bars", 10))))
 
     raw_candles = payload.get("candles")
+    req_symbol = str(payload.get("symbol") or "").strip().upper()
+    active_sym = (external_api.get_active_symbol() or "").strip().upper()
     if isinstance(raw_candles, list) and raw_candles:
         candles = [Candle(**row) for row in raw_candles]
-    elif external_api._active_candles and len(external_api._active_candles) >= 60:
+    elif external_api._active_candles and len(external_api._active_candles) >= 60 and (not req_symbol or req_symbol == active_sym) and payload.get("source") != "synthetic":
         candles = list(external_api._active_candles)
     else:
         interval = str(payload.get("interval") or "5m")
-        candles, _ = _load_candles(symbol, interval, int(payload.get("limit", 360)), "auto")
+        source_pref = str(payload.get("source") or "auto")
+        candles, _ = _load_candles(symbol, interval, int(payload.get("limit", 360)), source_pref)
     try:
         return backtest_custom_strategy(
             candles,
@@ -899,7 +905,13 @@ async def _build_live_agent_update(
     triggered_alerts: list[dict[str, Any]] = []
     if process_stops and history:
         latest = history[-1]
-        pat_names = [str(p.get("name", "")) for p in (replay.get("patterns_feed") or [])[-5:]]
+        pat_names: list[str] = []
+        for p in (replay.get("patterns_feed") or [])[-5:]:
+            tags = p.get("tags")
+            if isinstance(tags, list):
+                pat_names.extend(str(t) for t in tags if t)
+            elif p.get("name"):
+                pat_names.append(str(p["name"]))
         consensus_dict = replay.get("consensus") or active_runner.last_consensus.to_dict()
         triggered_alerts = alert_engine.evaluate(
             symbol=symbol,
@@ -908,6 +920,8 @@ async def _build_live_agent_update(
             patterns=pat_names,
             consensus=consensus_dict,
         )
+    # Do not leak saved alert events to unauthenticated WS clients when LAB_API_TOKEN is set
+    expose_alerts = not bool(config_store.get_effective_api_token())
     return {
         "agents": replay["agents"],
         "cursors": cursors,
@@ -918,7 +932,7 @@ async def _build_live_agent_update(
         "orderflow": replay.get("orderflow"),
         "swarm": replay.get("swarm") or active_runner.state(),
         "consensus": replay.get("consensus") or active_runner.last_consensus.to_dict(),
-        "triggered_alerts": triggered_alerts,
+        "triggered_alerts": triggered_alerts if expose_alerts else [],
     }
 
 
