@@ -1570,6 +1570,9 @@ def autopilot_status_endpoint(authorization: str | None = Header(default=None)) 
     }
 
 
+_autopilot_tournament_runs: dict[str, dict[str, Any]] = {}
+
+
 @app.post("/api/autopilot/run-tournament")
 def autopilot_run_tournament_endpoint(
     payload: dict[str, Any] | None = None,
@@ -1631,12 +1634,20 @@ def autopilot_run_tournament_endpoint(
         cand["gate"] = gate.to_dict()
         ranked.append(cand)
     ranked.sort(key=lambda c: (1 if c["gate"]["eligible"] else 0, c["sharpe_2x"], c["sharpe_1x"]), reverse=True)
+    run_id = str(result.get("run_id") or f"ap-{int(time.time() * 1000)}")
+    _autopilot_tournament_runs[run_id] = {
+        "symbol": symbol,
+        "interval": interval,
+        "candidates": {str(c.get("preset_id") or c.get("name")): dict(c) for c in ranked},
+    }
+    while len(_autopilot_tournament_runs) > 30:
+        _autopilot_tournament_runs.pop(next(iter(_autopilot_tournament_runs)))
     return {
         "symbol": symbol,
         "interval": interval,
         "source": used_source,
         "ranked_candidates": ranked,
-        "tournament_id": result.get("run_id"),
+        "tournament_id": run_id,
     }
 
 
@@ -1646,11 +1657,41 @@ def autopilot_promote_endpoint(
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     require_token(authorization)
-    candidate = payload.get("candidate") if isinstance(payload.get("candidate"), dict) else payload
-    symbol = str(payload.get("symbol") or candidate.get("symbol") or "BTCUSDT").strip().upper()
-    interval = str(payload.get("interval") or candidate.get("interval") or "5m").strip()
+    raw_candidate = payload.get("candidate") if isinstance(payload.get("candidate"), dict) else payload
+    tournament_id = str(payload.get("tournament_id") or raw_candidate.get("tournament_id") or "").strip()
+    preset_key = str(
+        payload.get("preset_id")
+        or raw_candidate.get("preset_id")
+        or raw_candidate.get("name")
+        or ""
+    ).strip()
     manual_override = bool(payload.get("manual_override", False))
     dd_limit = float(payload.get("max_drawdown_limit_pct", autopilot_desk.max_drawdown_limit_pct))
+
+    cached_run = _autopilot_tournament_runs.get(tournament_id) if tournament_id else None
+    verified_cand = cached_run["candidates"].get(preset_key) if cached_run and preset_key else None
+    if verified_cand is not None:
+        candidate = dict(verified_cand)
+        symbol = str(cached_run["symbol"]).strip().upper()
+        interval = str(cached_run["interval"]).strip()
+    else:
+        if not manual_override:
+            raise HTTPException(
+                status_code=400,
+                detail="Verified promotion requires a valid tournament_id and candidate from a completed Autopilot tournament run.",
+            )
+        symbol = str(payload.get("symbol") or raw_candidate.get("symbol") or "BTCUSDT").strip().upper()
+        interval = str(payload.get("interval") or raw_candidate.get("interval") or "5m").strip()
+        candidate = {
+            "name": str(raw_candidate.get("name") or preset_key or "unverified_swarm"),
+            "preset_id": preset_key or str(raw_candidate.get("name") or "unverified_swarm"),
+            "verdict": "UNVERIFIED",
+            "sharpe_1x": 0.0,
+            "sharpe_2x": 0.0,
+            "max_drawdown_pct": 0.0,
+            "win_rate": 0.0,
+            "oos_expected_slippage_bps": float(raw_candidate.get("oos_expected_slippage_bps", 5.0) or 5.0),
+        }
     try:
         promo = autopilot_desk.promote(
             candidate,
