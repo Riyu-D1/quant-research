@@ -761,6 +761,7 @@ class ProPaperBroker:
         ts_ms = int(candle.open_time)
 
         # 1. Evaluate working orders for this symbol
+        just_filled_in_bar = False
         orders = self.conn.execute(
             "SELECT * FROM working_orders WHERE symbol = ? AND status = 'open' ORDER BY created_at ASC",
             (sym,),
@@ -810,6 +811,8 @@ class ProPaperBroker:
                     reduce_only=bool(o["reduce_only"]),
                     reason=f"{otype}_fill",
                 )
+                if not bool(o["reduce_only"]):
+                    just_filled_in_bar = True
                 events.append({"event": "order_filled", "order_id": o["id"], **fill})
 
         # 2. Evaluate open position trailing stop + bracket SL/TP (conservative: SL checked before TP)
@@ -826,9 +829,10 @@ class ProPaperBroker:
             tr_pct = float(pos["trailing_stop_pct"]) if pos["trailing_stop_pct"] is not None else None
             anchor = float(pos["trailing_anchor"]) if pos["trailing_anchor"] is not None else float(pos["entry_price"])
 
-            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms), intrabar high/low may
-            # predate entry; evaluate stops/TPs strictly against post-entry candle.close at bar close.
-            mid_candle = ts_ms < int(pos["opened_at"])
+            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms) or a resting working order
+            # that just filled inside this bar, intrabar high/low may predate entry; evaluate
+            # stops/TPs strictly against post-entry candle.close at bar close.
+            mid_candle = (ts_ms < int(pos["opened_at"])) or just_filled_in_bar
             eval_open = candle.close if mid_candle else candle.open
             eval_high = candle.close if mid_candle else candle.high
             eval_low = candle.close if mid_candle else candle.low
