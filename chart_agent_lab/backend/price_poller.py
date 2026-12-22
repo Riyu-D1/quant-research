@@ -101,13 +101,17 @@ class BackgroundPricePoller:
         active = set(self.active_feed_symbols())
         return [s for s in self.tracked_symbols() if s not in active]
 
-    def _default_fetch_bar(self, symbol: str) -> Candle | None:
+    def _default_fetch_bars(self, symbol: str) -> list[Candle]:
         from .markets import load_market_candles
 
-        candles, _source, meta = load_market_candles(symbol, "1m", limit=5)
+        candles, _source, meta = load_market_candles(symbol, "1m", limit=60)
         if not candles or bool(meta.get("is_synthetic")):
-            return None
-        return candles[-1]
+            return []
+        return sorted(candles, key=lambda c: int(c.open_time))
+
+    def _default_fetch_bar(self, symbol: str) -> Candle | None:
+        bars = self._default_fetch_bars(symbol)
+        return bars[-1] if bars else None
 
     def poll_once(self) -> list[dict[str, Any]]:
         """Run one synchronous poll cycle across all unwatched tracked symbols."""
@@ -117,57 +121,62 @@ class BackgroundPricePoller:
         self.last_polled_symbols = list(unwatched)
         all_events: list[dict[str, Any]] = []
 
-        fetcher = self._fetch_bar or self._default_fetch_bar
         for sym in unwatched:
             try:
-                bar = fetcher(sym)
-                if bar is None:
+                if self._fetch_bar is not None:
+                    single = self._fetch_bar(sym)
+                    bars = [single] if single is not None else []
+                else:
+                    bars = self._default_fetch_bars(sym)
+                if not bars:
                     continue
-                bar_ts = int(bar.open_time)
-                with self._lock:
-                    # Skip if an active feed registered mid-poll or bar was already processed
-                    if self._active_feeds.get(sym, 0) > 0:
-                        continue
-                    if bar_ts <= self._last_processed_ts.get(sym, -1):
-                        continue
-                    self._last_processed_ts[sym] = bar_ts
 
-                if self.risk_guard is not None:
-                    self.risk_guard.process_candle(
-                        sym,
-                        high=bar.high,
-                        low=bar.low,
-                        close=bar.close,
-                        candle_open_ms=bar_ts,
-                    )
+                for bar in bars:
+                    bar_ts = int(bar.open_time)
+                    with self._lock:
+                        # Skip if an active feed registered mid-poll or bar was already processed
+                        if self._active_feeds.get(sym, 0) > 0:
+                            break
+                        if bar_ts <= self._last_processed_ts.get(sym, -1):
+                            continue
+                        self._last_processed_ts[sym] = bar_ts
 
-                events = self.broker.process_bar(sym, bar, bar_duration_ms=60_000)
-                for ev in events:
-                    ev_copy = {**ev, "poller": True, "ts": time.time()}
-                    all_events.append(ev_copy)
-                    self.triggered_events_count += 1
-                    self.recent_events.append(ev_copy)
-                    if len(self.recent_events) > 50:
-                        self.recent_events = self.recent_events[-50:]
-
-                    if (
-                        ev.get("event") == "position_closed"
-                        and self.regime_learner is not None
-                        and hasattr(self.regime_learner, "record_session_regime_trade")
-                    ):
-                        notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
-                        rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))
-                        pnl_pct = rt_pnl / notional
-                        self.regime_learner.record_session_regime_trade(
-                            "pro_broker",
-                            str(ev.get("session") or "Off-hours"),
-                            str(ev.get("regime") or "Low-Vol Range"),
-                            pnl_pct,
-                            pnl_pct / 0.01,
-                            persist_broker=self.broker,
+                    if self.risk_guard is not None:
+                        self.risk_guard.process_candle(
+                            sym,
+                            high=bar.high,
+                            low=bar.low,
+                            close=bar.close,
+                            candle_open_ms=bar_ts,
                         )
-                    if ev.get("event") == "position_closed" and self._on_position_closed is not None:
-                        self._on_position_closed()
+
+                    events = self.broker.process_bar(sym, bar, bar_duration_ms=60_000)
+                    for ev in events:
+                        ev_copy = {**ev, "poller": True, "ts": time.time()}
+                        all_events.append(ev_copy)
+                        self.triggered_events_count += 1
+                        self.recent_events.append(ev_copy)
+                        if len(self.recent_events) > 50:
+                            self.recent_events = self.recent_events[-50:]
+
+                        if (
+                            ev.get("event") == "position_closed"
+                            and self.regime_learner is not None
+                            and hasattr(self.regime_learner, "record_session_regime_trade")
+                        ):
+                            notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
+                            rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))
+                            pnl_pct = rt_pnl / notional
+                            self.regime_learner.record_session_regime_trade(
+                                "pro_broker",
+                                str(ev.get("session") or "Off-hours"),
+                                str(ev.get("regime") or "Low-Vol Range"),
+                                pnl_pct,
+                                pnl_pct / 0.01,
+                                persist_broker=self.broker,
+                            )
+                        if ev.get("event") == "position_closed" and self._on_position_closed is not None:
+                            self._on_position_closed()
                 self.last_error = None
             except (OSError, ValueError, RuntimeError) as exc:
                 self.last_error = f"{sym}: {exc}"
