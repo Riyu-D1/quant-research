@@ -319,3 +319,62 @@ class PatternRegimeLearner:
             )
             self._by_agent_session_regime.setdefault(ag, {})[key] = st
         return len(rows)
+
+    # --- v9 Bayesian Self-Pruning ---
+
+    def prune_status(self, agent: str, *, min_trades: int = 8) -> dict[str, Any]:
+        """Evaluate whether `agent` should be auto-paused by Bayesian self-pruning.
+
+        Aggregates all session/regime stats for `agent` and checks if posterior
+        after-fee expectancy is negative after at least `min_trades` closed trades.
+        """
+        with self._lock:
+            buckets = self._by_agent_session_regime.get(agent, {})
+            total_trades = sum(st.trades for st in buckets.values())
+            total_wins = sum(st.wins for st in buckets.values())
+            total_sum_pnl = sum(st.sum_net_pnl_pct for st in buckets.values())
+            total_sum_r = sum(st.sum_r for st in buckets.values())
+
+            # Also fall back to pattern history if session_regime buckets are empty
+            if total_trades == 0 and agent in self._history:
+                hist = self._history[agent]
+                total_trades = len(hist)
+                total_wins = sum(1 for h in hist if h.net_pnl_pct > 0)
+                total_sum_pnl = sum(h.net_pnl_pct for h in hist)
+                total_sum_r = sum(h.r_multiple for h in hist)
+
+            post_wr = (2.0 + total_wins) / (4.0 + total_trades)
+            avg_pnl = total_sum_pnl / total_trades if total_trades else 0.0
+            avg_r = total_sum_r / total_trades if total_trades else 0.0
+            shrink = total_trades / (total_trades + self.prior_strength) if total_trades else 0.0
+            posterior_exp = avg_pnl * shrink
+
+            pruned = bool(total_trades >= min_trades and posterior_exp < 0.0 and avg_r < 0.0)
+            reason = (
+                f"Auto-paused after {total_trades} trades: posterior expectancy {posterior_exp * 100:.2f}%, "
+                f"avg {avg_r:+.2f}R, posterior WR {post_wr * 100:.0f}%."
+                if pruned
+                else ""
+            )
+            return {
+                "agent": agent,
+                "pruned": pruned,
+                "trades": total_trades,
+                "min_trades": min_trades,
+                "posterior_win_rate": round(post_wr, 4),
+                "posterior_expectancy_pct": round(posterior_exp, 5),
+                "avg_r": round(avg_r, 4),
+                "reason": reason,
+            }
+
+    def should_prune(self, agent: str, *, min_trades: int = 8) -> bool:
+        return bool(self.prune_status(agent, min_trades=min_trades)["pruned"])
+
+    def list_pruned_agents(self, *, min_trades: int = 8) -> list[dict[str, Any]]:
+        with self._lock:
+            agents = sorted(set(self._by_agent_session_regime.keys()) | set(self._history.keys()))
+            return [
+                st
+                for ag in agents
+                if (st := self.prune_status(ag, min_trades=min_trades))["pruned"]
+            ]

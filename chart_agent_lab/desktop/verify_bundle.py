@@ -78,7 +78,7 @@ def verify_bundle(binary_path: Path | None = None, *, use_python: bool = False, 
             if health_payload is None:
                 raise RuntimeError(f"Backend did not respond to /api/health within {timeout_sec}s")
 
-            assert health_payload.get("version") == "8.0.0", f"Expected version 8.0.0, got {health_payload}"
+            assert health_payload.get("version") == "9.0.0", f"Expected version 9.0.0, got {health_payload}"
             assert health_payload.get("paper_only") is True, f"Expected paper_only=True, got {health_payload}"
             assert health_payload.get("price_poller_running") is True, f"Expected price_poller_running=True, got {health_payload}"
 
@@ -91,12 +91,15 @@ def verify_bundle(binary_path: Path | None = None, *, use_python: bool = False, 
                 "broker": _get_json(f"{base}/api/broker/state")[1],
                 "mtf": _get_json(f"{base}/api/mtf/context?symbol=BTCUSDT&interval=5m&source=synthetic")[1],
                 "regimes": _get_json(f"{base}/api/regimes/current?symbol=BTCUSDT&interval=5m&source=synthetic")[1],
+                "skills": _get_json(f"{base}/api/skills")[1],
+                "protections": _get_json(f"{base}/api/protections")[1],
                 "mcp_tools": len(_get_json(f"{base}/mcp/tools")[1].get("tools", [])),
             }
             assert checks["root_html"] == 200
             assert checks["onboarding"].get("zero_config_ready") is True
-            assert checks["diagnostics"].get("version") == "8.0.0"
-            for db_name in ("pro_broker.db", "autopilot.db", "alerts.db"):
+            assert checks["diagnostics"].get("version") == "9.0.0"
+            assert len(checks["skills"].get("skills", [])) == 5
+            for db_name in ("pro_broker.db", "autopilot.db", "alerts.db", "skills.db"):
                 assert (Path(tmp_dir) / db_name).exists(), f"Missing cold-start SQLite DB: {db_name}"
         finally:
             if proc.poll() is None:

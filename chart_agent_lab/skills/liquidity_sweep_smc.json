@@ -1,0 +1,23 @@
+{
+  "id": "liquidity_sweep_smc",
+  "name": "Liquidity Sweep (SMC)",
+  "category": "structure",
+  "description": "Stop-run sweep of a prior swing high/low followed by an immediate close reclaim aligned with higher-timeframe structure.",
+  "allowed_regimes": [
+    "Trending Up",
+    "Trending Down",
+    "High-Vol Range"
+  ],
+  "min_confluence": 60.0,
+  "min_net_rr": 1.6,
+  "stop_atr_mult": 1.25,
+  "target_atr_mult": 2.6,
+  "exit_template": {
+    "breakeven_r": 1.0,
+    "scale_out_r": 1.35,
+    "scale_out_fraction": 0.45,
+    "trailing_atr_mult": 1.4,
+    "exit_style": "trend_runner"
+  },
+  "default_enabled": true
+}

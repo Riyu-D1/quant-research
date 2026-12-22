@@ -1,0 +1,69 @@
+/* Chart Agent Lab v9 — Semantic Design Tokens
+ * Quiet dark chrome, 1 neutral ramp, hairline borders, 1 accent, semantic profit/loss/warn.
+ * Minimum font size >= 11px, >= 4.5:1 contrast, 4px spacing grid, zero external font fetches.
+ */
+:root {
+  /* Surface ramp */
+  --bg-0: #0b0e14;
+  --bg-1: #11161f;
+  --bg-2: #171d29;
+  --bg-3: #1e2636;
+
+  /* Hairline borders */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+
+  /* Typography — >= 4.5:1 contrast on --bg-0 and --bg-1 */
+  --text-primary: #eef2f7;
+  --text-secondary: #a4b0c2;
+  --text-muted: #8492a6;
+
+  /* Single restrained accent + semantic signals */
+  --accent: #4c8dff;
+  --accent-hover: #69a0ff;
+  --accent-soft: rgba(76, 141, 255, 0.14);
+
+  --profit: #22c55e;
+  --profit-soft: rgba(34, 197, 94, 0.14);
+  --loss: #ef4444;
+  --loss-soft: rgba(239, 68, 68, 0.14);
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+
+  /* Font stacks (100% offline-safe) */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  /* Type scale — strict floor >= 11px */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 20px;
+
+  /* 4px spacing grid */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* Radii */
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+
+  /* Layout constants */
+  --topbar-h: 48px;
+  --rail-w: 56px;
+  --right-panel-w: 320px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
