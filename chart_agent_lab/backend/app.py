@@ -1080,7 +1080,20 @@ async def live_socket(
     preset_id: str | None = None,
 ) -> None:
     await websocket.accept()
-    price_poller.register_active_feed(symbol)
+    feed_registered = False
+
+    def _sync_ws_auth() -> bool:
+        nonlocal feed_registered
+        authed = _ws_alerts_authorized(websocket)
+        if authed and not feed_registered:
+            price_poller.register_active_feed(symbol)
+            feed_registered = True
+        elif not authed and feed_registered:
+            price_poller.unregister_active_feed(symbol)
+            feed_registered = False
+        return authed
+
+    _sync_ws_auth()
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
     iv_ms = interval_milliseconds(interval)
     collector = LiveOrderflowCollector(symbol=symbol, interval_ms=iv_ms)
@@ -1101,7 +1114,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
         ),
     })
 
@@ -1117,7 +1130,7 @@ async def live_socket(
                         if not history or bar.open_time > history[-1].open_time:
                             history.append(bar)
                             snapshot = await _build_live_agent_update(
-                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
                             )
                             await websocket.send_json({
                                 "event": "closed_candle",
@@ -1197,7 +1210,7 @@ async def live_socket(
                         else:
                             history[-1] = candle
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
@@ -1234,7 +1247,7 @@ async def live_socket(
                         last_closed_time = new_closed.open_time
                         history.append(new_closed)
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
@@ -1255,7 +1268,8 @@ async def live_socket(
     except WebSocketDisconnect:
         return
     finally:
-        price_poller.unregister_active_feed(symbol)
+        if feed_registered:
+            price_poller.unregister_active_feed(symbol)
         clear_active_orderflow(collector)
 
 
