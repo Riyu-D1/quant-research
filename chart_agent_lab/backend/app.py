@@ -1032,7 +1032,7 @@ async def _build_live_agent_update(
                         )
                         existing_pos = None
                         _run_autopilot_drift_check()
-                    if existing_pos is None:
+                    if existing_pos is None and not risk_guard.protections.check(symbol)["blocked"]:
                         snap = pro_broker.snapshot()
                         risk_notional = max(float(snap.get("equity", 10_000.0)) * 0.02, 10.0)
                         qty = round(risk_notional / latest.close, 6)
@@ -1465,6 +1465,11 @@ def broker_place_order(payload: dict[str, Any], authorization: str | None = Head
     from . import api as external_api
 
     symbol = str(payload.get("symbol") or external_api.get_active_symbol() or "BTCUSDT").strip().upper()
+    reduce_only = bool(payload.get("reduce_only", False))
+    if not reduce_only:
+        prot = risk_guard.protections.check(symbol)
+        if prot["blocked"]:
+            raise HTTPException(status_code=409, detail=str(prot["reason"]))
     side = str(payload.get("side") or "long")
     order_type = str(payload.get("order_type") or "market")
     qty = float(payload.get("qty") or 0.0)
@@ -1554,6 +1559,12 @@ def broker_close_position(
         pnl_pct,
         r_mult,
         persist_broker=pro_broker,
+    )
+    risk_guard.protections.record_trade_outcome(
+        sym,
+        net_pnl=rt_pnl,
+        reason=str(res.get("reason") or "manual_close"),
+        ts_ms=int(res.get("closed_at") or time.time() * 1000),
     )
     return {"closed": res, "snapshot": pro_broker.snapshot()}
 
