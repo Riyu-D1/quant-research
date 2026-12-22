@@ -33,6 +33,7 @@ class LLMSettings:
 TOOLS = [{"type": "function", "function": {"name": name, "description": description, "parameters": schema}} for name, description, schema in [
     ("get_candles", "Read closed candles up to the current replay bar.", {"type": "object", "properties": {"limit": {"type": "integer"}}, "required": []}),
     ("get_htf_context", "Read strictly aligned completed higher-timeframe trend and levels.", {"type": "object", "properties": {"factor": {"type": "integer"}}, "required": []}),
+    ("get_higher_timeframe_context", "Read strictly causal multi-timeframe confluence (closed HTF bars only: trend, swing S/R, FVGs, order blocks, alignment score -1..+1).", {"type": "object", "properties": {"exec_interval": {"type": "string"}, "htf_intervals": {"type": "array", "items": {"type": "string"}}}, "required": []}),
     ("get_indicators", "Read causal indicators for the current bar.", {"type": "object", "properties": {}, "required": []}),
     ("get_patterns", "Read detected candlestick patterns, market structure, zones, squeeze, VWAP deviation, and HTF context.", {"type": "object", "properties": {"htf_factor": {"type": "integer"}}, "required": []}),
     ("get_market_structure", "Read causal swing highs/lows, BOS/CHoCH, FVGs, order blocks, and liquidity sweeps.", {"type": "object", "properties": {}, "required": []}),

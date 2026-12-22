@@ -19,6 +19,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .engine import Candle
+from .regimes import compute_session_regime_breakdown
+
 
 def utc_session_bucket(timestamp_ms: float | None) -> str:
     """Classify a Unix timestamp (ms or s) into Asia / London / New York / Rollover UTC session."""
@@ -141,6 +144,20 @@ def compute_edge_analytics(
     underwater = compute_underwater_drawdown(equity_curve or [])
     max_dd_pct = min((u["drawdown_pct"] for u in underwater), default=0.0)
     overall = _summarize_bucket("All Closed Trades", closed)
+    candle_objs: list[Candle] | None = None
+    if candles:
+        candle_objs = [
+            c if isinstance(c, Candle) else Candle(
+                open_time=int(c.get("open_time", 0)),
+                open=float(c.get("open", 0.0)),
+                high=float(c.get("high", 0.0)),
+                low=float(c.get("low", 0.0)),
+                close=float(c.get("close", 0.0)),
+                volume=float(c.get("volume", 0.0)),
+            )
+            for c in candles
+        ]
+    session_regime_breakdown = compute_session_regime_breakdown(closed, candles=candle_objs)
 
     return {
         "overall": overall,
@@ -149,6 +166,7 @@ def compute_edge_analytics(
         "session_heatmap": session_heatmap,
         "pattern_attribution": pattern_attribution,
         "regime_attribution": regime_attribution,
+        "session_regime_breakdown": session_regime_breakdown,
     }
 
 

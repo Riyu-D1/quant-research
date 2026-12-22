@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from . import api as external_api
 from .engine import Candle, synthetic_candles
 from .memory import TradeMemory
+from .mtf import get_higher_timeframe_context
 from .orderflow import (
     compute_orderflow_at,
     estimate_orderbook_walls_from_candles,
@@ -26,7 +27,7 @@ from .patterns import analyze_bar, detect_htf_context
 from .risk_guard import GlobalRiskGuard
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "chart-agent-lab-mcp", "version": "6.0.0"}
+SERVER_INFO = {"name": "chart-agent-lab-mcp", "version": "7.0.0"}
 
 
 def _tool_spec(name: str, description: str, properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -57,6 +58,19 @@ MCP_TOOLS: list[dict[str, Any]] = [
         {
             "htf_factor": {"type": "integer", "default": 12},
             "index": {"type": "integer"},
+        },
+    ),
+    _tool_spec(
+        "get_higher_timeframe_context",
+        "Get strictly causal multi-timeframe confluence (closed HTF bars only: trend, swing S/R, HTF FVGs/order blocks, alignment score -1..+1).",
+        {
+            "exec_interval": {"type": "string", "default": "5m", "description": "Execution timeframe (e.g. 1m, 5m, 15m)."},
+            "htf_intervals": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional list of higher timeframes (e.g. ['1h', '4h']).",
+            },
+            "index": {"type": "integer", "description": "Optional causal bar cutoff index."},
         },
     ),
     _tool_spec(
@@ -324,6 +338,11 @@ class MCPChartServer:
         elif name == "get_htf_context":
             htf_factor = max(2, int(args.get("htf_factor", 12)))
             result = detect_htf_context(candles[: idx + 1], factor=htf_factor)
+        elif name == "get_higher_timeframe_context":
+            exec_iv = str(args.get("exec_interval") or "5m")
+            raw_tfs = args.get("htf_intervals")
+            htf_tfs = [str(t) for t in raw_tfs] if isinstance(raw_tfs, list) and raw_tfs else None
+            result = get_higher_timeframe_context(candles, idx, exec_interval=exec_iv, htf_intervals=htf_tfs)
         elif name == "get_indicators":
             result = analyze_bar(candles, idx).get("indicators", {})
         elif name == "get_patterns":

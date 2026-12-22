@@ -305,6 +305,19 @@ class AgentTools:
         self._log_tool("get_htf_context", {"factor": factor})
         return detect_htf_context(self.candles, self.index, factor=factor)
 
+    def get_higher_timeframe_context(
+        self,
+        exec_interval: str = "5m",
+        htf_intervals: list[str] | None = None,
+    ) -> dict[str, Any]:
+        from .mtf import get_higher_timeframe_context as _mtf_ctx
+
+        self._log_tool(
+            "get_higher_timeframe_context",
+            {"exec_interval": exec_interval, "htf_intervals": htf_intervals},
+        )
+        return _mtf_ctx(self.candles, self.index, exec_interval=exec_interval, htf_intervals=htf_intervals)
+
     def get_patterns(self, htf_factor: int = 12) -> dict[str, Any]:
         self._log_tool("get_patterns", {"htf_factor": htf_factor})
         return analyze_bar(self.candles, self.index, htf_factor=htf_factor)
