@@ -1021,7 +1021,10 @@ def run_v9_vs_v8_benchmark(
         preset_ids=["smc_orderflow_5"],
     )
     lb = base_tourney["leaderboard"]
-    v8_row = next((r for r in lb if r.get("preset_id") == "smc_orderflow_5"), None)
+    v8_row = next(
+        (r for r in lb if r.get("kind") == "swarm_preset" and r.get("preset_id") == "smc_orderflow_5"),
+        None,
+    )
     bh_row = next((r for r in lb if r.get("id") == "buy_and_hold"), None)
 
     comparison = [v9_row]
