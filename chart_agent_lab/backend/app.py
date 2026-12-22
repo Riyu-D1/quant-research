@@ -949,7 +949,12 @@ async def _build_live_agent_update(
                         pnl_pct / 0.01,
                         persist_broker=pro_broker,
                     )
-                if ev.get("event") == "position_closed":
+                    risk_guard.protections.record_trade_outcome(
+                        symbol,
+                        net_pnl=rt_pnl,
+                        reason=str(ev.get("reason") or "close"),
+                        ts_ms=int(ev.get("closed_at") or time.time() * 1000),
+                    )
                     _run_autopilot_drift_check()
     if use_swarm and active_runner.agents:
         replay = await active_runner.run_swarm_async(
