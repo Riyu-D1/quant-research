@@ -1032,16 +1032,27 @@ async def _build_live_agent_update(
                         (p for p in pro_broker.list_positions() if str(p.get("symbol") or "").upper() == symbol.strip().upper()),
                         None,
                     )
+                    can_open = True
                     if existing_pos is not None and str(existing_pos.get("side")) != direction:
                         pro_broker.close_position(
                             symbol,
-                            latest.close,
+                            price=latest.close,
                             ts_ms=latest_time,
                             reason="autopilot_flip",
                         )
                         existing_pos = None
-                        _run_autopilot_drift_check()
-                    if existing_pos is None and len(pro_broker.list_positions()) < risk_guard.max_concurrent_positions:
+                        drift_res = _run_autopilot_drift_check()
+                        if (
+                            drift_res.get("auto_paused")
+                            or autopilot_desk.status().get("paused")
+                            or risk_guard.emergency_paused
+                        ):
+                            can_open = False
+                    if (
+                        can_open
+                        and existing_pos is None
+                        and len(pro_broker.list_positions()) < risk_guard.max_concurrent_positions
+                    ):
                         snap = pro_broker.snapshot()
                         risk_notional = max(float(snap.get("equity", 10_000.0)) * 0.02, 10.0)
                         qty = round(risk_notional / latest.close, 6)
