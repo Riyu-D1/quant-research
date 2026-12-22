@@ -499,3 +499,93 @@ export const AGENT_COLORS: Record<string, string> = {
   committee: '#ef6b73',
   buy_and_hold: '#43d19e',
 }
+
+export type MarketProfile = {
+  symbol: string
+  name: string
+  asset_class: 'crypto' | 'equity' | 'fx_metals' | string
+  group_label: string
+  feed_provider: string
+  fee_bps: number
+  slippage_bps: number
+  session_schedule: string
+  supports_live_ws: boolean
+  session_status?: { is_open: boolean; label: string; session_bucket_utc: string }
+}
+
+export type SandboxPlot = {
+  name: string
+  pane: 'overlay' | 'subpane' | string
+  color: string
+  data: { time: number; value: number }[]
+}
+
+export type SandboxTemplate = {
+  id: string
+  name: string
+  description: string
+  code: string
+}
+
+export type SandboxBacktestResult = {
+  name: string
+  paper_only: boolean
+  badge: 'PASS' | 'BORDERLINE' | 'KILL' | string
+  net_sharpe_1x: number
+  net_sharpe_2x: number
+  deflated_sharpe: number
+  oos_net_return_1x: number
+  oos_net_return_2x: number
+  max_drawdown: number
+  trades_count: number
+  win_rate: number
+  buy_and_hold_return: number
+  buy_and_hold_curve: { time: number; equity: number }[]
+  equity_curve: { time: number; equity: number }[]
+  trades: Trade[]
+  plots: SandboxPlot[]
+  fee_bps: number
+  slippage_bps: number
+}
+
+export type EdgeBucket = {
+  label: string
+  trades: number
+  wins: number
+  win_rate: number
+  net_pnl: number
+  expectancy: number
+  profit_factor: number | null
+  fees: number
+}
+
+export type EdgeAnalytics = {
+  overall: EdgeBucket
+  max_drawdown_pct: number
+  underwater: { time: number; equity: number; drawdown_pct: number }[]
+  session_heatmap: EdgeBucket[]
+  pattern_attribution: EdgeBucket[]
+  regime_attribution: EdgeBucket[]
+}
+
+export type AlertRule = {
+  id: string
+  kind: 'price_cross' | 'pattern' | 'consensus' | string
+  symbol: string
+  config: Record<string, unknown>
+  enabled: boolean
+  cooldown_sec: number
+  created_at: number
+}
+
+export type AlertEvent = {
+  id: string
+  rule_id: string
+  symbol: string
+  kind: string
+  title: string
+  message: string
+  bar_time: number
+  triggered_at: number
+}
+

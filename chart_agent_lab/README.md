@@ -1,6 +1,21 @@
-# Chart Agent Lab v5 (Native MCP Server, QLoRA Training, Trade Autopsy & Global Kill-Switch)
+# Chart Agent Lab v6 (Multi-Market Feeds, Safe Strategy Sandbox, Edge Analytics & Alerts)
 
-A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-agent crypto charting, **native local MCP**, **causal orderflow**, **multi-chart synced workspaces**, **Trade Autopsy debugging**, **global risk kill-switch**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/` (plus `.github/workflows/build-chart-lab-macos.yml`); it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-asset charting (**Crypto + US Stocks/ETFs + FX/Metals**), **AST-validated custom indicator & strategy sandbox**, **edge analytics & real-time alerts**, **native local MCP**, **causal orderflow**, **Trade Autopsy debugging**, **global risk kill-switch**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/` (plus `.github/workflows/build-chart-lab-macos.yml`); it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+
+## What's new in v6
+
+- **Multi-Market Free Data Engine (`backend/markets.py`, `SymbolSearchBar.tsx`)**:
+  - Searchable, grouped Symbol Search bar across **Crypto (24/7)** (Binance Vision + Coinbase fallback, 10 bps fee + 5 bps slippage), **US Stocks & ETFs** (`SPY`, `QQQ`, `NVDA`, `AAPL`, `TSLA`, plus any custom ticker via Yahoo Finance public chart API, 2 bps fee + 3 bps slippage, US session-aware), and **FX & Metals** (`EURUSD=X`, `GBPUSD=X`, `GC=F` via Yahoo Finance, 0 bps fee + 1.5 bps spread/slippage).
+  - Selecting a symbol automatically configures the market fee/slippage profile; synthetic demo fallback is always explicitly labeled with a warning and never presented as real market data.
+- **Safe Custom Indicator & Strategy Sandbox (`backend/strategy_sandbox.py`, `StrategySandboxPanel.tsx`)**:
+  - Strictly AST-validated Python DSL sandbox (no `eval`/`exec`, no imports, no file/network/attribute/dunder escapes, and no negative/future `shift()` lookahead).
+  - Causal indicator whitelist (`ema`, `sma`, `rsi`, `atr`, `vwap`, `bbands`, `crossover`, `crossunder`, `shift`, `rolling_max`, `rolling_min`, `plot`, plus candle OHLCV and orderflow `delta`/`cvd`) with 4 built-in templates (**VWAP + RSI Mean-Reversion**, **EMA Trend + ATR Stop**, **Orderflow CVD Divergence**, **Opening Range Breakout**).
+  - Plots custom indicators directly onto `ChartCanvas.tsx` (overlays & sub-panes), runs 1-click purged walk-forward paper backtests (1x & 2x cost stress, Buy-and-Hold benchmark, Deflated Sharpe, `PASS`/`BORDERLINE`/`KILL` badge), and exposes `create_custom_indicator` & `backtest_custom_strategy` via MCP.
+- **Edge Analytics & Real-Time Alerts (`backend/alerts.py`, `EdgeAnalyticsPanel.tsx`, `AlertsPanel.tsx`)**:
+  - **Edge** tab renders an Underwater Drawdown chart alongside Equity vs Buy-and-Hold, a UTC **Trading Session Heatmap** (Asia / London / New York / Rollover win rate & net expectancy), and **Pattern/Regime PnL Attribution**.
+  - **Alerts** tab supports SQLite-backed Price Cross, Pattern/Orderflow, and Swarm Consensus conviction rules with per-bar deduplication, cooldowns, in-app toast banners, and native macOS notifications in Electron.
+- **Custom macOS App Icon & v6 Packaging (`desktop/assets/icon.png`, `desktop/assets/icon.icns`)**:
+  - Custom dark-slate candlestick macOS app icon wired in `desktop/package.json` (`version: 6.0.0`), with all v1–v6 backend modules (`markets`, `strategy_sandbox`, `alerts`) bundled in `chart_lab_backend.spec`.
 
 ## What's new in v5
 

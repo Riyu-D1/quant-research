@@ -15,6 +15,7 @@ import {
   OrderflowData,
   OrderflowLayers,
   ReplayData,
+  SandboxPlot,
 } from './types'
 
 type Props = {
@@ -25,6 +26,7 @@ type Props = {
   externalState: ExternalAgentState
   orderflow?: OrderflowData | null
   orderflowLayers?: OrderflowLayers
+  sandboxPlots?: SandboxPlot[]
   height?: number
   syncedTime?: number | null
   onCrosshairTime?: (timeSec: number | null) => void
@@ -46,6 +48,7 @@ export function ChartCanvas({
   externalState,
   orderflow,
   orderflowLayers = DEFAULT_LAYERS,
+  sandboxPlots = [],
   height = 460,
   syncedTime = null,
   onCrosshairTime,
@@ -55,6 +58,7 @@ export function ChartCanvas({
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
+  const overlaySeriesRef = useRef<ISeriesApi<'Line'>[]>([])
   const onCrosshairRef = useRef(onCrosshairTime)
   onCrosshairRef.current = onCrosshairTime
   const [renderTick, setRenderTick] = useState(0)
@@ -171,6 +175,37 @@ export function ChartCanvas({
     const id = requestAnimationFrame(() => setRenderTick(t => t + 1))
     return () => cancelAnimationFrame(id)
   }, [candles, cursor, replay, selected])
+
+  // v6: Sync custom sandbox overlay LineSeries onto main chart
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart) return
+    for (const ls of overlaySeriesRef.current) {
+      try {
+        chart.removeSeries(ls)
+      } catch {
+        // ignore removed series
+      }
+    }
+    overlaySeriesRef.current = []
+    if (!candles.length || !sandboxPlots.length) return
+    const latestTimeSec = Math.floor(candles[Math.min(cursor, candles.length - 1)].open_time / 1000)
+    for (const p of sandboxPlots) {
+      if (p.pane !== 'overlay') continue
+      const ls = chart.addLineSeries({
+        color: p.color || '#38bdf8',
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        title: p.name,
+      })
+      const pts = p.data
+        .map(d => ({ time: Math.floor(d.time / 1000) as Time, value: d.value }))
+        .filter(d => (d.time as number) <= latestTimeSec)
+      if (pts.length > 0) ls.setData(pts)
+      overlaySeriesRef.current.push(ls)
+    }
+  }, [candles, cursor, sandboxPlots])
 
   // Coordinate helpers for SVG overlay
   const chart = chartRef.current
@@ -705,6 +740,35 @@ export function ChartCanvas({
           </div>
         )
       })()}
+      {/* v6 Custom Sandbox Sub-Panes */}
+      {sandboxPlots
+        .filter(p => p.pane === 'subpane' && p.data.length > 1)
+        .map(p => {
+          const vals = p.data.map(d => d.value)
+          const minV = Math.min(...vals)
+          const maxV = Math.max(...vals)
+          const span = Math.max(1e-6, maxV - minV)
+          const pts = p.data
+            .map((d, idx) => {
+              const x = (idx / Math.max(1, p.data.length - 1)) * 600
+              const y = 44 - ((d.value - minV) / span) * 38
+              return `${x.toFixed(1)},${y.toFixed(1)}`
+            })
+            .join(' ')
+          const lastVal = vals[vals.length - 1]
+          return (
+            <div key={p.name} className="cvd-subpane" data-testid={`sandbox-subpane-${p.name}`}>
+              <div className="cvd-header">
+                <span className="cvd-title">{p.name}</span>
+                <span className="of-source-pill real">Sandbox</span>
+                <span style={{ color: p.color }}>{lastVal.toFixed(2)}</span>
+              </div>
+              <svg viewBox="0 0 600 48" preserveAspectRatio="none" width="100%" height={48} className="cvd-svg">
+                <polyline fill="none" stroke={p.color || '#38bdf8'} strokeWidth={1.7} points={pts} />
+              </svg>
+            </div>
+          )
+        })}
     </div>
   )
 }

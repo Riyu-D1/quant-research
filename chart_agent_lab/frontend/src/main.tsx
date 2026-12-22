@@ -7,18 +7,25 @@ import { SettingsModal } from './SettingsModal'
 import { SwarmPanel } from './SwarmPanel'
 import { TournamentPanel } from './TournamentPanel'
 import { TradeAutopsyCard } from './TradeAutopsyCard'
+import { SymbolSearchBar } from './SymbolSearchBar'
+import { StrategySandboxPanel } from './StrategySandboxPanel'
+import { EdgeAnalyticsPanel } from './EdgeAnalyticsPanel'
+import { AlertsPanel } from './AlertsPanel'
 import {
   AGENT_COLORS,
+  AlertEvent,
   AppSettings,
   AutopsySnapshot,
   Candle,
   ExternalAgentState,
   GlobalRiskStatus,
   LayoutMode,
+  MarketProfile,
   MCPStatus,
   OrderflowLayers,
   OverlayFilter,
   ReplayData,
+  SandboxPlot,
   SwarmConsensus,
   SwarmState,
   TournamentTrade,
@@ -34,7 +41,7 @@ function wsBaseUrl(): string {
   return `${proto}//${window.location.host}`
 }
 
-type SideTab = 'swarm' | 'feed' | 'leaderboard' | 'memory' | 'tournament' | 'api'
+type SideTab = 'swarm' | 'feed' | 'leaderboard' | 'memory' | 'tournament' | 'sandbox' | 'edge' | 'alerts' | 'api'
 
 function App() {
   const [runMode, setRunMode] = useState<'replay' | 'live'>('replay')
@@ -64,6 +71,8 @@ function App() {
   const [overlayFilter, setOverlayFilter] = useState<OverlayFilter>('top3')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [apiToken, setApiToken] = useState('')
+  const [sandboxPlots, setSandboxPlots] = useState<SandboxPlot[]>([])
+  const [alertToasts, setAlertToasts] = useState<AlertEvent[]>([])
 
   // v4: Orderflow layers, Multi-Chart layout, Connection Health & Native Notifications
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('1x1')
@@ -111,6 +120,7 @@ function App() {
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [externalState, setExternalState] = useState<ExternalAgentState>({ agents: [], drawings: [], trades: [] })
   const wsRef = useRef<WebSocket | null>(null)
+  const seenAlertsRef = useRef<Set<string>>(new Set())
 
   // v5: Global Risk & Kill-Switch, Trade Autopsy, and Native MCP status
   const [riskStatus, setRiskStatus] = useState<GlobalRiskStatus | null>(null)
@@ -369,6 +379,28 @@ function App() {
     setPlaying(false)
     setErrorMsg(null)
     setLiveStatus('connecting…')
+    const deliverAlerts = (fired: AlertEvent[]) => {
+      const fresh = fired.filter(ev => ev.id && !seenAlertsRef.current.has(ev.id))
+      if (!fresh.length) return
+      for (const ev of fresh) seenAlertsRef.current.add(ev.id)
+      setAlertToasts(prev => [...fresh, ...prev].slice(0, 4))
+      for (const ev of fresh) {
+        fireDesktopNotification(ev.title, ev.message, ev.id)
+      }
+    }
+    const syncAuthedAlerts = (barTime: number) => {
+      if (!apiToken) return
+      fetch(`${API}/api/alerts`, { headers: { Authorization: `Bearer ${apiToken}` } })
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: { events?: AlertEvent[] } | null) => {
+          const sym = symbol.toUpperCase()
+          const recent = (d?.events || []).filter(
+            ev => ev.bar_time === barTime && (ev.symbol || '').toUpperCase() === sym
+          )
+          if (recent.length) deliverAlerts(recent)
+        })
+        .catch(() => {})
+    }
     const url = `${wsBaseUrl()}/ws/live?symbol=${symbol}&interval=${interval}&fee_bps=${feeBps}&slippage_bps=${slippageBps}&committee=${enableCommittee}&swarm=true`
     const ws = new WebSocket(url)
     wsRef.current = ws
@@ -385,6 +417,11 @@ function App() {
         setLiveCandles(bars)
         setCursor(Math.max(0, bars.length - 1))
         if (msg.snapshot) {
+          if (Array.isArray(msg.snapshot.triggered_alerts) && msg.snapshot.triggered_alerts.length > 0) {
+            deliverAlerts(msg.snapshot.triggered_alerts)
+          } else if (bars.length > 0) {
+            syncAuthedAlerts(bars[bars.length - 1].open_time)
+          }
           if (msg.snapshot.swarm) setSwarm(msg.snapshot.swarm)
           if (msg.snapshot.consensus) setConsensus(msg.snapshot.consensus)
           syncSelectedForAgents(msg.snapshot.agents || {})
@@ -422,6 +459,11 @@ function App() {
           const next = idx >= 0 ? prev.map((c, i) => (i === idx ? msg.candle : c)) : [...prev, msg.candle].sort((a, b) => a.open_time - b.open_time)
           setCursor(next.length - 1)
           if (msg.snapshot) {
+            if (Array.isArray(msg.snapshot.triggered_alerts) && msg.snapshot.triggered_alerts.length > 0) {
+              deliverAlerts(msg.snapshot.triggered_alerts)
+            } else {
+              syncAuthedAlerts(msg.candle.open_time)
+            }
             if (msg.snapshot.swarm) setSwarm(msg.snapshot.swarm)
             if (msg.snapshot.consensus) {
               setConsensus(msg.snapshot.consensus)
@@ -470,7 +512,7 @@ function App() {
       ws.close()
       wsRef.current = null
     }
-  }, [runMode, symbol, interval, feeBps, slippageBps, enableCommittee])
+  }, [runMode, symbol, interval, feeBps, slippageBps, enableCommittee, apiToken])
 
   // Playback timer
   useEffect(() => {
@@ -577,7 +619,7 @@ function App() {
     <main>
       <header className="topbar">
         <div>
-          <span className="eyebrow">CHART AGENT LAB v5 · MCP · ORDERFLOW · AUTOPSY · TOURNAMENT · PAPER ONLY</span>
+          <span className="eyebrow">CHART AGENT LAB v6 · MULTI-MARKET · SANDBOX · EDGE · ALERTS · MCP · PAPER ONLY</span>
           <h1>Multi-agent orderflow &amp; swarm arena</h1>
         </div>
         <div className="top-actions">
@@ -709,11 +751,17 @@ function App() {
 
       {/* Controls Toolbar */}
       <section className="toolbar">
-        <select aria-label="Symbol" value={symbol} onChange={e => setSymbol(e.target.value)}>
-          <option value="BTCUSDT">BTCUSDT</option>
-          <option value="ETHUSDT">ETHUSDT</option>
-          <option value="SOLUSDT">SOLUSDT</option>
-        </select>
+        <SymbolSearchBar
+          symbol={symbol}
+          onSelectMarket={(profile: MarketProfile) => {
+            setSymbol(profile.symbol)
+            setFeeBps(profile.fee_bps)
+            setSlippageBps(profile.slippage_bps)
+            if (!profile.supports_live_ws && runMode === 'live') {
+              setRunMode('replay')
+            }
+          }}
+        />
 
         <select aria-label="Timeframe" value={interval} onChange={e => setIntervalTf(e.target.value)}>
           <option value="1m">1m</option>
@@ -869,6 +917,7 @@ function App() {
                 externalState={externalState}
                 orderflow={replay?.orderflow}
                 orderflowLayers={orderflowLayers}
+                sandboxPlots={sandboxPlots}
                 height={layoutMode === '2x2' ? 245 : layoutMode === '1x2' ? 360 : 440}
                 syncedTime={syncCrosshair ? syncedTime : null}
                 onCrosshairTime={t => {
@@ -955,6 +1004,9 @@ function App() {
                 ['leaderboard', 'Board'],
                 ['memory', 'Learning'],
                 ['tournament', 'Tournament'],
+                ['sandbox', 'Sandbox'],
+                ['edge', 'Edge'],
+                ['alerts', 'Alerts'],
                 ['api', 'API'],
               ] as [SideTab, string][]
             ).map(([key, label]) => (
@@ -965,6 +1017,46 @@ function App() {
           </div>
 
           <div className="tab-body">
+            {tab === 'sandbox' && (
+              <StrategySandboxPanel
+                symbol={symbol}
+                interval={interval}
+                feeBps={feeBps}
+                slippageBps={slippageBps}
+                apiToken={apiToken}
+                onPlotsChange={setSandboxPlots}
+              />
+            )}
+            {tab === 'edge' && (
+              <EdgeAnalyticsPanel
+                trades={Object.values(replay?.agents || {}).flatMap(a => a.trades || [])}
+                candles={activeCandles}
+                equityCurve={
+                  (() => {
+                    const first = Object.values(replay?.agents || {})[0]
+                    if (!first?.equity_curve?.length) return []
+                    return first.equity_curve.map((eq: number, i: number) => ({
+                      time: activeCandles[Math.min(i, activeCandles.length - 1)]?.open_time || i,
+                      equity: eq,
+                    }))
+                  })()
+                }
+                buyHoldCurve={
+                  replay?.agents?.buy_and_hold?.equity_curve?.map((eq: number, i: number) => ({
+                    time: activeCandles[Math.min(i, activeCandles.length - 1)]?.open_time || i,
+                    equity: eq,
+                  }))
+                }
+                apiToken={apiToken}
+              />
+            )}
+            {tab === 'alerts' && (
+              <AlertsPanel
+                symbol={symbol}
+                currentPrice={activeCandles.length > 0 ? activeCandles[activeCandles.length - 1].close : 0}
+                apiToken={apiToken}
+              />
+            )}
             {tab === 'tournament' && (
               <TournamentPanel
                 symbol={symbol}
@@ -1387,6 +1479,25 @@ function App() {
           </div>
         </aside>
       </section>
+
+      {alertToasts.length > 0 && (
+        <div className="alert-toast-stack" data-testid="alert-toast-stack">
+          {alertToasts.map(ev => (
+            <div key={ev.id} className="alert-toast">
+              <div>
+                <b>{ev.title}</b>
+                <div className="muted-tiny">{ev.message}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAlertToasts(prev => prev.filter(x => x.id !== ev.id))}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <footer>
         Paper-only execution. Next-bar open fills. Stop-loss takes priority on tie. No exchange order endpoints exist in this lab.

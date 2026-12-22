@@ -26,7 +26,7 @@ from .patterns import analyze_bar, detect_htf_context
 from .risk_guard import GlobalRiskGuard
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "chart-agent-lab-mcp", "version": "5.0.0"}
+SERVER_INFO = {"name": "chart-agent-lab-mcp", "version": "6.0.0"}
 
 
 def _tool_spec(name: str, description: str, properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -221,6 +221,27 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "reason": {"type": "string", "default": "no_edge"},
             "agent": {"type": "string", "default": "mcp_agent"},
         },
+    ),
+    # v6 Custom indicator & strategy sandbox tools
+    _tool_spec(
+        "create_custom_indicator",
+        "Validate and compute a custom causal indicator in the AST-validated Python DSL sandbox (returns plottable overlay/subpane series).",
+        {
+            "code": {"type": "string", "description": "Safe sandbox DSL script using whitelisted helpers (ema, sma, rsi, atr, vwap, bbands, crossover, crossunder, shift, rolling_max, rolling_min, plot)."},
+            "agent": {"type": "string", "default": "mcp_agent"},
+        },
+        required=["code"],
+    ),
+    _tool_spec(
+        "backtest_custom_strategy",
+        "Run a 1-click purged walk-forward paper backtest for a custom AST-validated strategy script (1x & 2x cost stress, Buy-and-Hold, DSR, PASS/BORDERLINE/KILL badge).",
+        {
+            "code": {"type": "string", "description": "Safe sandbox DSL script defining long_entry / short_entry signals."},
+            "name": {"type": "string", "default": "MCP Custom Strategy"},
+            "n_splits": {"type": "integer", "default": 3},
+            "agent": {"type": "string", "default": "mcp_agent"},
+        },
+        required=["code"],
     ),
 ]
 
@@ -428,6 +449,29 @@ class MCPChartServer:
                 "price": last_c.close,
                 "paper_only": True,
             }
+        elif name == "create_custom_indicator":
+            from .strategy_sandbox import execute_sandbox_script
+
+            code = str(args.get("code") or "")
+            out = execute_sandbox_script(code, candles)
+            result = {
+                "plots": out["plots"],
+                "long_signals": sum(1 for x in out["long_entry"] if x),
+                "short_signals": sum(1 for x in out["short_entry"] if x),
+            }
+        elif name == "backtest_custom_strategy":
+            from .strategy_sandbox import backtest_custom_strategy as run_sandbox_bt
+
+            code = str(args.get("code") or "")
+            fee_bps, slippage_bps = self._get_fees()
+            result = run_sandbox_bt(
+                candles,
+                code,
+                name=str(args.get("name") or "MCP Custom Strategy"),
+                fee_bps=fee_bps,
+                slippage_bps=slippage_bps,
+                n_splits=max(1, min(5, int(args.get("n_splits", 3)))),
+            )
         else:
             raise KeyError(f"Unknown MCP tool: {name}")
 
