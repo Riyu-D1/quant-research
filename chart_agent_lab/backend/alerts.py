@@ -414,3 +414,26 @@ class AlertEngine:
                 })
 
         return fired
+
+    def record_system_alert(self, symbol: str, message: str, *, title: str | None = None) -> dict[str, Any]:
+        """Persist a system-generated alert (e.g. Autopilot drift auto-pause)."""
+        ev_id = f"ev-{uuid.uuid4().hex[:8]}"
+        sym = (symbol or "PORTFOLIO").strip().upper()
+        ts_iso = datetime.now(UTC).isoformat()
+        ev_title = title or f"{sym} Autopilot Drift Alert"
+        self.conn.execute(
+            """INSERT INTO alert_events(id, rule_id, kind, symbol, title, message, ts, bar_time)
+               VALUES (?, 'system', 'autopilot', ?, ?, ?, ?, ?)""",
+            (ev_id, sym, ev_title, message, ts_iso, int(time.time() * 1000)),
+        )
+        self.conn.commit()
+        return {
+            "id": ev_id,
+            "rule_id": "system",
+            "kind": "autopilot",
+            "symbol": sym,
+            "title": ev_title,
+            "message": message,
+            "ts": ts_iso,
+            "bar_time": int(time.time() * 1000),
+        }

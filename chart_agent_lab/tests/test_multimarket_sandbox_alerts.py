@@ -280,7 +280,7 @@ def test_v6_api_endpoints_health_markets_sandbox_alerts() -> None:
 
     h = client.get("/api/health")
     assert h.status_code == 200
-    assert h.json()["version"] == "7.0.0"
+    assert h.json()["version"] == "8.0.0"
 
     m = client.get("/api/markets/search?q=NVDA")
     assert m.status_code == 200

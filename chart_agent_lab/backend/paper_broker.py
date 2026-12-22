@@ -741,10 +741,11 @@ class ProPaperBroker:
         candle: Candle,
         *,
         orderbook: dict[str, Any] | None = None,
+        bar_duration_ms: int = 0,
     ) -> list[dict[str, Any]]:
         """Causally advance working orders, bracket TP/SL, and trailing stops on a closed bar."""
         with self._lock:
-            return self._process_bar_locked(symbol, candle, orderbook=orderbook)
+            return self._process_bar_locked(symbol, candle, orderbook=orderbook, bar_duration_ms=bar_duration_ms)
 
     def _process_bar_locked(
         self,
@@ -752,6 +753,7 @@ class ProPaperBroker:
         candle: Candle,
         *,
         orderbook: dict[str, Any] | None = None,
+        bar_duration_ms: int = 0,
     ) -> list[dict[str, Any]]:
         sym = symbol.strip().upper()
         self._mark_prices[sym] = float(candle.close)
@@ -764,6 +766,9 @@ class ProPaperBroker:
             (sym,),
         ).fetchall()
         for o in orders:
+            # Causal guard: never fill an order on a bar opened before order submission
+            if ts_ms < int(o["created_at"]):
+                continue
             otype = str(o["order_type"])
             side = str(o["side"])
             lim = float(o["limit_price"]) if o["limit_price"] is not None else None
@@ -809,32 +814,45 @@ class ProPaperBroker:
 
         # 2. Evaluate open position trailing stop + bracket SL/TP (conservative: SL checked before TP)
         pos = self.conn.execute("SELECT * FROM positions WHERE symbol = ?", (sym,)).fetchone()
-        if pos is not None:
+        dur_ms = max(0, int(bar_duration_ms))
+        pos_eligible = (
+            pos is not None
+            and ((ts_ms + dur_ms > int(pos["opened_at"])) if dur_ms > 0 else (ts_ms >= int(pos["opened_at"])))
+        )
+        if pos_eligible and pos is not None:
             side = str(pos["side"])
             sl = float(pos["stop_loss"]) if pos["stop_loss"] is not None else None
             tp = float(pos["take_profit"]) if pos["take_profit"] is not None else None
             tr_pct = float(pos["trailing_stop_pct"]) if pos["trailing_stop_pct"] is not None else None
             anchor = float(pos["trailing_anchor"]) if pos["trailing_anchor"] is not None else float(pos["entry_price"])
 
+            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms), intrabar high/low may
+            # predate entry; evaluate stops/TPs strictly against post-entry candle.close at bar close.
+            mid_candle = ts_ms < int(pos["opened_at"])
+            eval_open = candle.close if mid_candle else candle.open
+            eval_high = candle.close if mid_candle else candle.high
+            eval_low = candle.close if mid_candle else candle.low
+            exit_ts_ms = (ts_ms + dur_ms) if mid_candle else ts_ms
+
             # Check SL/TP BEFORE ratcheting trailing stop with this bar's high/low (conservative causality)
             hit_reason: str | None = None
             hit_px: float | None = None
             is_maker_exit = False
             if side == "long":
-                if sl is not None and candle.low <= sl:
+                if sl is not None and eval_low <= sl:
                     hit_reason = "trailing_stop" if tr_pct else "stop_loss"
-                    hit_px = min(candle.open, sl) if candle.open <= sl else sl
-                elif tp is not None and candle.high >= tp:
+                    hit_px = min(eval_open, sl) if eval_open <= sl else sl
+                elif tp is not None and eval_high >= tp:
                     hit_reason = "take_profit"
-                    hit_px = max(candle.open, tp) if candle.open >= tp else tp
+                    hit_px = tp if mid_candle else (max(eval_open, tp) if eval_open >= tp else tp)
                     is_maker_exit = True
             else:
-                if sl is not None and candle.high >= sl:
+                if sl is not None and eval_high >= sl:
                     hit_reason = "trailing_stop" if tr_pct else "stop_loss"
-                    hit_px = max(candle.open, sl) if candle.open >= sl else sl
-                elif tp is not None and candle.low <= tp:
+                    hit_px = max(eval_open, sl) if eval_open >= sl else sl
+                elif tp is not None and eval_low <= tp:
                     hit_reason = "take_profit"
-                    hit_px = min(candle.open, tp) if candle.open <= tp else tp
+                    hit_px = tp if mid_candle else (min(eval_open, tp) if eval_open <= tp else tp)
                     is_maker_exit = True
 
             if hit_reason and hit_px is not None:
@@ -855,22 +873,22 @@ class ProPaperBroker:
                     close_qty=qty_f,
                     exit_price=exec_res.fill_price,
                     fee_usd=fee_usd,
-                    ts_ms=ts_ms,
+                    ts_ms=exit_ts_ms,
                     reason=hit_reason,
                 )
                 events.append({"event": "position_closed", **closed})
             elif tr_pct is not None and tr_pct > 0:
                 # Ratchet trailing stop causally for subsequent bars
-                if side == "long" and candle.high > anchor:
-                    new_anchor = candle.high
+                if side == "long" and eval_high > anchor:
+                    new_anchor = eval_high
                     new_sl = new_anchor * (1.0 - tr_pct / 100.0)
                     if sl is None or new_sl > sl:
                         self.conn.execute(
                             "UPDATE positions SET stop_loss = ?, trailing_anchor = ? WHERE symbol = ?",
                             (round(new_sl, 6), round(new_anchor, 6), sym),
                         )
-                elif side == "short" and candle.low < anchor:
-                    new_anchor = candle.low
+                elif side == "short" and eval_low < anchor:
+                    new_anchor = eval_low
                     new_sl = new_anchor * (1.0 + tr_pct / 100.0)
                     if sl is None or new_sl < sl:
                         self.conn.execute(
