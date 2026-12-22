@@ -674,7 +674,7 @@ def orderflow_snapshot(
     source: str = "auto",
 ) -> dict[str, Any]:
     candles, resolved_source = _load_candles(symbol, interval, limit, source)
-    set_active_candles(candles)
+    set_active_candles(candles, symbol=symbol)
     clear_active_orderflow()
     series = compute_orderflow_series(candles)
     series["orderbook"] = estimate_orderbook_walls_from_candles(candles, len(candles) - 1)
