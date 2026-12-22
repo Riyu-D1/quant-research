@@ -69,6 +69,7 @@ risk_guard = GlobalRiskGuard(get_db_path())
 alert_engine = AlertEngine(get_data_dir() / "alerts.db")
 pro_broker = ProPaperBroker(get_data_dir() / "pro_broker.db")
 autopilot_desk = AutopilotDesk(get_data_dir() / "autopilot.db")
+_last_autopilot_bar_close: dict[str, int] = {}
 skill_registry = SkillRegistry(get_data_dir() / "skills.db")
 replay_manager = ReplayManager()
 regime_learner = PatternRegimeLearner()
@@ -1008,15 +1009,21 @@ async def _build_live_agent_update(
         )
         # Paper-only Autopilot execution: when an active unpaused promotion matches this symbol,
         # route high-conviction consensus decisions into ProPaperBroker with causal regime tagging.
-        if bar_claimed and not risk_guard.emergency_paused:
+        if expose_alerts and not risk_guard.emergency_paused:
             ap_st = autopilot_desk.status()
             promo = ap_st.get("active_promotion")
+            bar_close_ms = int(latest.open_time) + bar_dur
+            sym_u = symbol.strip().upper()
+            promo_iv = str(promo.get("interval") or "").strip() if promo else ""
             if (
                 promo
                 and promo.get("status") == "active"
                 and not ap_st.get("paused")
-                and str(promo.get("symbol") or "").upper() == symbol.strip().upper()
+                and str(promo.get("symbol") or "").upper() == sym_u
+                and (not promo_iv or not interval or promo_iv == interval)
+                and bar_close_ms > _last_autopilot_bar_close.get(sym_u, -1)
             ):
+                _last_autopilot_bar_close[sym_u] = bar_close_ms
                 raw_dir = str(consensus_dict.get("direction") or "").lower()
                 direction = {"bullish": "long", "long": "long", "bearish": "short", "short": "short"}.get(raw_dir, "")
                 conviction = float(consensus_dict.get("conviction_pct", 0.0) or 0.0)
