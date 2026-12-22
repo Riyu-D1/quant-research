@@ -148,6 +148,7 @@ class ProPaperBroker:
                 triggered INTEGER NOT NULL DEFAULT 0,
                 session TEXT NOT NULL DEFAULT 'Off-hours',
                 regime TEXT NOT NULL DEFAULT 'Low-Vol Range',
+                notes TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS closed_trades (
@@ -164,7 +165,8 @@ class ProPaperBroker:
                 opened_at INTEGER NOT NULL,
                 closed_at INTEGER NOT NULL,
                 session TEXT NOT NULL DEFAULT 'Off-hours',
-                regime TEXT NOT NULL DEFAULT 'Low-Vol Range'
+                regime TEXT NOT NULL DEFAULT 'Low-Vol Range',
+                notes TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS equity_curve (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -190,10 +192,16 @@ class ProPaperBroker:
             );
             """
         )
-        # Migrate older positions tables lacking entry_fee
+        # Migrate older tables lacking entry_fee / notes
         pos_cols = {row[1] for row in self.conn.execute("PRAGMA table_info(positions)").fetchall()}
         if "entry_fee" not in pos_cols:
             self.conn.execute("ALTER TABLE positions ADD COLUMN entry_fee REAL NOT NULL DEFAULT 0.0")
+        ord_cols = {row[1] for row in self.conn.execute("PRAGMA table_info(working_orders)").fetchall()}
+        if "notes" not in ord_cols:
+            self.conn.execute("ALTER TABLE working_orders ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+        trd_cols = {row[1] for row in self.conn.execute("PRAGMA table_info(closed_trades)").fetchall()}
+        if "notes" not in trd_cols:
+            self.conn.execute("ALTER TABLE closed_trades ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
         row = self.conn.execute("SELECT id FROM broker_state WHERE id = 1").fetchone()
         if row is None:
             now = time.time()
@@ -333,6 +341,7 @@ class ProPaperBroker:
         session: str = "Off-hours",
         regime: str = "Low-Vol Range",
         reduce_only: bool = False,
+        notes: str = "",
     ) -> dict[str, Any]:
         """Submit a Market, Limit, Stop-Limit, or Bracket paper order."""
         with self._lock:
@@ -352,6 +361,7 @@ class ProPaperBroker:
                 session=session,
                 regime=regime,
                 reduce_only=reduce_only,
+                notes=notes,
             )
 
     def _place_order_locked(
@@ -372,6 +382,7 @@ class ProPaperBroker:
         session: str = "Off-hours",
         regime: str = "Low-Vol Range",
         reduce_only: bool = False,
+        notes: str = "",
     ) -> dict[str, Any]:
         sym = symbol.strip().upper()
         norm_side = "long" if side.strip().lower() in {"buy", "long"} else "short"
@@ -404,6 +415,7 @@ class ProPaperBroker:
                 regime=regime,
                 reduce_only=reduce_only,
                 reason="market_fill",
+                notes=notes,
             )
             self._record_equity_point(now_ms)
             self.conn.commit()
@@ -422,8 +434,8 @@ class ProPaperBroker:
             """INSERT INTO working_orders(
                    id, symbol, side, order_type, qty, limit_price, stop_price,
                    take_profit, stop_loss, trailing_stop_pct, status, parent_id,
-                   reduce_only, triggered, session, regime, created_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, 0, ?, ?, ?)""",
+                   reduce_only, triggered, session, regime, notes, created_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, 0, ?, ?, ?, ?)""",
             (
                 oid,
                 sym,
@@ -438,6 +450,7 @@ class ProPaperBroker:
                 1 if reduce_only else 0,
                 session,
                 regime,
+                str(notes or ""),
                 now_ms,
             ),
         )
@@ -470,6 +483,7 @@ class ProPaperBroker:
         regime: str,
         reduce_only: bool,
         reason: str,
+        notes: str = "",
     ) -> dict[str, Any]:
         exec_res = estimate_execution_price(
             side,
@@ -544,7 +558,7 @@ class ProPaperBroker:
                     ts_ms,
                     session,
                     regime,
-                    reason,
+                    str(notes or reason),
                     fee_usd,
                 ),
             )
@@ -596,11 +610,12 @@ class ProPaperBroker:
             )
 
         tid = f"trd-{uuid.uuid4().hex[:8]}"
+        pos_notes = str(pos["notes"] or "")
         self.conn.execute(
             """INSERT INTO closed_trades(
                    id, symbol, side, qty, entry_price, exit_price, gross_pnl,
-                   fees, net_pnl, reason, opened_at, closed_at, session, regime
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   fees, net_pnl, reason, opened_at, closed_at, session, regime, notes
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 tid,
                 sym,
@@ -616,6 +631,7 @@ class ProPaperBroker:
                 int(ts_ms),
                 str(pos["session"]),
                 str(pos["regime"]),
+                pos_notes,
             ),
         )
         return {
@@ -847,6 +863,7 @@ class ProPaperBroker:
                     regime=str(o["regime"]),
                     reduce_only=is_reduce,
                     reason=f"{otype}_fill",
+                    notes=str(o["notes"] or ""),
                 )
                 if not is_reduce:
                     just_filled_in_bar = True

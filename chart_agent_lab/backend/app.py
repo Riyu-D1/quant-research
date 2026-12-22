@@ -1038,7 +1038,7 @@ async def _build_live_agent_update(
                         risk_notional = max(float(snap.get("equity", 10_000.0)) * 0.02, 10.0)
                         qty = round(risk_notional / latest.close, 6)
                         if qty > 0:
-                            reg = tag_bar_regime(history)
+                            reg = tag_bar_regime(history, len(history) - 1)
                             sl = latest.close * (0.985 if direction == "long" else 1.015)
                             tp = latest.close * (1.03 if direction == "long" else 0.97)
                             pro_broker.place_order(
@@ -1049,8 +1049,8 @@ async def _build_live_agent_update(
                                 price=latest.close,
                                 stop_loss=round(sl, 6),
                                 take_profit=round(tp, 6),
-                                session=reg.session,
-                                regime=reg.regime,
+                                session=str(reg.get("session") or "Off-hours"),
+                                regime=str(reg.get("regime") or "Low-Vol Range"),
                                 ts_ms=latest_time,
                                 notes=f"autopilot:{promo.get('id')}",
                             )
@@ -1755,12 +1755,14 @@ def _run_autopilot_drift_check(
 
     promo_sym = str(promo.get("symbol") or "").strip().upper()
     promo_ts_ms = int(float(promo.get("promoted_at") or 0.0) * 1000)
+    promo_tag = f"autopilot:{promo.get('id')}"
     all_closed = pro_broker.list_closed_trades(200)
     scoped_trades = [
         t
         for t in all_closed
         if str(t.get("symbol") or "").strip().upper() == promo_sym
         and int(t.get("closed_at", 0) or 0) >= promo_ts_ms
+        and str(t.get("notes") or "") == promo_tag
     ]
 
     if current_drawdown_pct is not None:
@@ -1768,7 +1770,7 @@ def _run_autopilot_drift_check(
     else:
         snap = pro_broker.snapshot()
         base_eq = max(float(snap.get("initial_equity", 10_000.0)), 1.0)
-        # Compute peak-to-trough drawdown strictly from this promotion's post-promotion trades + open position on promo_sym
+        # Compute peak-to-trough drawdown strictly from this promotion's own trades + open position
         running = base_eq
         peak = base_eq
         for tr in reversed(scoped_trades):
@@ -1779,6 +1781,7 @@ def _run_autopilot_drift_check(
             for p in snap.get("positions", [])
             if str(p.get("symbol") or "").strip().upper() == promo_sym
             and int(p.get("opened_at", 0) or 0) >= promo_ts_ms
+            and str(p.get("notes") or "") == promo_tag
         )
         cur_eq = running + open_unreal
         peak = max(peak, cur_eq)
