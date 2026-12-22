@@ -69,14 +69,14 @@ class BackgroundPricePoller:
             else:
                 self._active_feeds[sym] = cur - 1
 
-    def mark_bar_processed(self, symbol: str, open_time_ms: int) -> bool:
-        """Atomically mark `open_time_ms` as processed; return True only if it is strictly newer."""
+    def mark_bar_processed(self, symbol: str, open_time_ms: int, *, bar_duration_ms: int = 0) -> bool:
+        """Atomically mark a bar's close timestamp as processed; return True only if it advances coverage."""
         sym = symbol.strip().upper()
-        ts = int(open_time_ms)
+        end_ts = int(open_time_ms) + max(0, int(bar_duration_ms))
         with self._lock:
             prev = self._last_processed_ts.get(sym, -1)
-            if ts > prev:
-                self._last_processed_ts[sym] = ts
+            if end_ts > prev:
+                self._last_processed_ts[sym] = end_ts
                 return True
             return False
 
@@ -133,13 +133,14 @@ class BackgroundPricePoller:
 
                 for bar in bars:
                     bar_ts = int(bar.open_time)
+                    bar_end_ts = bar_ts + 60_000
                     with self._lock:
-                        # Skip if an active feed registered mid-poll or bar was already processed
+                        # Skip if an active feed registered mid-poll or bar close time was already covered
                         if self._active_feeds.get(sym, 0) > 0:
                             break
-                        if bar_ts <= self._last_processed_ts.get(sym, -1):
+                        if bar_end_ts <= self._last_processed_ts.get(sym, -1):
                             continue
-                        self._last_processed_ts[sym] = bar_ts
+                        self._last_processed_ts[sym] = bar_end_ts
 
                     if self.risk_guard is not None:
                         self.risk_guard.process_candle(
