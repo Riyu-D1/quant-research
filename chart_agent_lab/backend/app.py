@@ -1037,12 +1037,13 @@ async def _build_live_agent_update(
                         (p for p in pro_broker.list_positions() if str(p.get("symbol") or "").upper() == symbol.strip().upper()),
                         None,
                     )
+                    close_ts_ms = latest_time + (interval_milliseconds(interval) if interval else 60_000)
                     can_open = True
                     if existing_pos is not None and str(existing_pos.get("side")) != direction:
                         pro_broker.close_position(
                             symbol,
                             price=latest.close,
-                            ts_ms=latest_time,
+                            ts_ms=close_ts_ms,
                             reason="autopilot_flip",
                         )
                         existing_pos = None
@@ -1075,7 +1076,7 @@ async def _build_live_agent_update(
                                 take_profit=round(tp, 6),
                                 session=str(reg.get("session") or "Off-hours"),
                                 regime=str(reg.get("regime") or "Low-Vol Range"),
-                                ts_ms=latest_time,
+                                ts_ms=close_ts_ms,
                                 notes=f"autopilot:{promo.get('id')}",
                             )
     return {
