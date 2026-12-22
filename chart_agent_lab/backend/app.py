@@ -554,8 +554,13 @@ def risk_kill_switch(payload: dict[str, Any] | None = None, authorization: str |
         slippage_bps=slippage_bps,
         reason=reason,
     )
+    merged_marks = {**external_api.get_last_prices_by_symbol(), **pro_broker._mark_prices}
+    if body.get("market_price") is not None:
+        merged_marks[str(body.get("symbol") or active_sym).strip().upper()] = market_price
+    elif active_sym and candles:
+        merged_marks.setdefault(active_sym.strip().upper(), market_price)
     pro_flatten = pro_broker.flatten_all(
-        mark_prices={**external_api.get_last_prices_by_symbol(), active_sym: market_price},
+        mark_prices=merged_marks,
         reason=reason,
     )
     result["pro_broker_flattened"] = pro_flatten
@@ -1585,7 +1590,8 @@ def broker_flatten_all(authorization: str | None = Header(default=None)) -> dict
     require_token(authorization)
     from . import api as external_api
 
-    return pro_broker.flatten_all(mark_prices=external_api.get_last_prices_by_symbol(), reason="flatten_all")
+    merged_marks = {**external_api.get_last_prices_by_symbol(), **pro_broker._mark_prices}
+    return pro_broker.flatten_all(mark_prices=merged_marks, reason="flatten_all")
 
 
 # --- v8 Autonomous Paper-Trading Desk, System Diagnostics & Zero-Config Onboarding ---
