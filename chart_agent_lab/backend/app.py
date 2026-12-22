@@ -941,28 +941,33 @@ async def _build_live_agent_update(
             slippage_bps=server_slip,
         )
         bar_dur = interval_milliseconds(interval) if interval else 60_000
-        if expose_alerts and price_poller.mark_bar_processed(symbol, int(latest.open_time), bar_duration_ms=bar_dur):
-            for ev in pro_broker.process_bar(
-                symbol,
-                latest,
-                bar_duration_ms=bar_dur,
-                max_concurrent_positions=risk_guard.max_concurrent_positions,
-                emergency_paused=risk_guard.emergency_paused,
-            ):
-                if ev.get("event") == "position_closed":
-                    notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
-                    rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))
-                    pnl_pct = rt_pnl / notional
-                    regime_learner.record_session_regime_trade(
-                        "pro_broker",
-                        str(ev.get("session") or "Off-hours"),
-                        str(ev.get("regime") or "Low-Vol Range"),
-                        pnl_pct,
-                        pnl_pct / 0.01,
-                        persist_broker=pro_broker,
-                    )
-                if ev.get("event") == "position_closed":
-                    _run_autopilot_drift_check()
+        if expose_alerts:
+            should_process, partial_overlap = price_poller.consume_bar_coverage(
+                symbol, int(latest.open_time), bar_duration_ms=bar_dur
+            )
+            if should_process:
+                for ev in pro_broker.process_bar(
+                    symbol,
+                    latest,
+                    bar_duration_ms=bar_dur,
+                    max_concurrent_positions=risk_guard.max_concurrent_positions,
+                    emergency_paused=risk_guard.emergency_paused,
+                    close_only=partial_overlap,
+                ):
+                    if ev.get("event") == "position_closed":
+                        notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
+                        rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))
+                        pnl_pct = rt_pnl / notional
+                        regime_learner.record_session_regime_trade(
+                            "pro_broker",
+                            str(ev.get("session") or "Off-hours"),
+                            str(ev.get("regime") or "Low-Vol Range"),
+                            pnl_pct,
+                            pnl_pct / 0.01,
+                            persist_broker=pro_broker,
+                        )
+                    if ev.get("event") == "position_closed":
+                        _run_autopilot_drift_check()
     if use_swarm and active_runner.agents:
         replay = await active_runner.run_swarm_async(
             history,

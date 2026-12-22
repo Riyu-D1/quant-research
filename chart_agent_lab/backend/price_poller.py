@@ -69,16 +69,28 @@ class BackgroundPricePoller:
             else:
                 self._active_feeds[sym] = cur - 1
 
-    def mark_bar_processed(self, symbol: str, open_time_ms: int, *, bar_duration_ms: int = 60_000) -> bool:
-        """Atomically mark a bar's close timestamp as processed; return True only if it advances coverage."""
+    def consume_bar_coverage(
+        self, symbol: str, open_time_ms: int, *, bar_duration_ms: int = 60_000
+    ) -> tuple[bool, bool]:
+        """Atomically advance bar coverage by close time.
+
+        Returns `(should_process, partial_overlap)` where `partial_overlap` is True when
+        an earlier portion of `[open_time_ms, end_ts]` was already processed by a faster feed.
+        """
         sym = symbol.strip().upper()
-        end_ts = int(open_time_ms) + max(0, int(bar_duration_ms))
+        start_ts = int(open_time_ms)
+        end_ts = start_ts + max(0, int(bar_duration_ms))
         with self._lock:
             prev = self._last_processed_ts.get(sym, -1)
             if end_ts > prev:
                 self._last_processed_ts[sym] = end_ts
-                return True
-            return False
+                return True, (prev > start_ts)
+            return False, False
+
+    def mark_bar_processed(self, symbol: str, open_time_ms: int, *, bar_duration_ms: int = 60_000) -> bool:
+        """Atomically mark a bar's close timestamp as processed; return True only if it advances coverage."""
+        should_process, _ = self.consume_bar_coverage(symbol, open_time_ms, bar_duration_ms=bar_duration_ms)
+        return should_process
 
     def active_feed_symbols(self) -> list[str]:
         with self._lock:

@@ -760,6 +760,7 @@ class ProPaperBroker:
         bar_duration_ms: int = 0,
         max_concurrent_positions: int | None = None,
         emergency_paused: bool = False,
+        close_only: bool = False,
     ) -> list[dict[str, Any]]:
         """Causally advance working orders, bracket TP/SL, and trailing stops on a closed bar."""
         with self._lock:
@@ -770,6 +771,7 @@ class ProPaperBroker:
                 bar_duration_ms=bar_duration_ms,
                 max_concurrent_positions=max_concurrent_positions,
                 emergency_paused=emergency_paused,
+                close_only=close_only,
             )
 
     def _process_bar_locked(
@@ -781,6 +783,7 @@ class ProPaperBroker:
         bar_duration_ms: int = 0,
         max_concurrent_positions: int | None = None,
         emergency_paused: bool = False,
+        close_only: bool = False,
     ) -> list[dict[str, Any]]:
         sym = symbol.strip().upper()
         self._mark_prices[sym] = float(candle.close)
@@ -883,10 +886,10 @@ class ProPaperBroker:
             tr_pct = float(pos["trailing_stop_pct"]) if pos["trailing_stop_pct"] is not None else None
             anchor = float(pos["trailing_anchor"]) if pos["trailing_anchor"] is not None else float(pos["entry_price"])
 
-            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms) or a resting working order
-            # that just filled inside this bar, intrabar high/low may predate entry; evaluate
-            # stops/TPs strictly against post-entry candle.close at bar close.
-            mid_candle = (ts_ms < int(pos["opened_at"])) or just_filled_in_bar
+            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms), a resting working order
+            # that just filled inside this bar, or a bar overlapping earlier already-processed sub-bars,
+            # intrabar high/low may predate entry or stop ratchets; evaluate strictly against candle.close.
+            mid_candle = (ts_ms < int(pos["opened_at"])) or just_filled_in_bar or close_only
             eval_open = candle.close if mid_candle else candle.open
             eval_high = candle.close if mid_candle else candle.high
             eval_low = candle.close if mid_candle else candle.low
