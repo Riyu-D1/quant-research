@@ -849,7 +849,12 @@ def swarm_pause(payload: dict[str, Any], authorization: str | None = Header(defa
     return swarm_manager.set_swarm_paused(bool(payload.get("paused", False)))
 
 
-def _resolve_swarm_runner(preset_id: str | None, *, symbol: str | None = None) -> SwarmManager:
+def _resolve_swarm_runner(
+    preset_id: str | None,
+    *,
+    symbol: str | None = None,
+    interval: str | None = None,
+) -> SwarmManager:
     if preset_id and preset_id in SWARM_PRESETS:
         runner = SwarmManager(concurrency=swarm_manager.concurrency)
         runner.load_preset(preset_id)
@@ -862,6 +867,7 @@ def _resolve_swarm_runner(preset_id: str | None, *, symbol: str | None = None) -
             and promo.get("status") == "active"
             and not ap_st.get("paused")
             and str(promo.get("symbol") or "").upper() == symbol.strip().upper()
+            and (not interval or str(promo.get("interval") or "").strip() == str(interval).strip())
             and str(promo.get("preset_id") or "") in SWARM_PRESETS
         ):
             runner = SwarmManager(concurrency=swarm_manager.concurrency)
@@ -1006,8 +1012,8 @@ async def _build_live_agent_update(
             consensus=consensus_dict,
         )
         # Paper-only Autopilot execution: when an active unpaused promotion matches this symbol,
-        # route high-conviction consensus decisions into ProPaperBroker with causal regime tagging.
-        if expose_alerts and not risk_guard.emergency_paused:
+        # timeframe, and active swarm preset, route high-conviction consensus decisions into ProPaperBroker.
+        if expose_alerts and use_swarm and not risk_guard.emergency_paused:
             ap_st = autopilot_desk.status()
             promo = ap_st.get("active_promotion")
             if (
@@ -1015,6 +1021,8 @@ async def _build_live_agent_update(
                 and promo.get("status") == "active"
                 and not ap_st.get("paused")
                 and str(promo.get("symbol") or "").upper() == symbol.strip().upper()
+                and str(promo.get("interval") or "").strip() == str(interval or "").strip()
+                and str(getattr(active_runner, "preset_id", "") or "") == str(promo.get("preset_id") or "")
             ):
                 raw_dir = str(consensus_dict.get("direction") or "").lower()
                 direction = {"bullish": "long", "long": "long", "bearish": "short", "short": "short"}.get(raw_dir, "")
@@ -1124,7 +1132,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol, interval=interval), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
         ),
     })
 
@@ -1140,7 +1148,7 @@ async def live_socket(
                         if not history or bar.open_time > history[-1].open_time:
                             history.append(bar)
                             snapshot = await _build_live_agent_update(
-                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
+                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol, interval=interval), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
                             )
                             await websocket.send_json({
                                 "event": "closed_candle",
@@ -1220,7 +1228,7 @@ async def live_socket(
                         else:
                             history[-1] = candle
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol, interval=interval), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
@@ -1257,7 +1265,7 @@ async def live_socket(
                         last_closed_time = new_closed.open_time
                         history.append(new_closed)
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol, interval=interval), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
