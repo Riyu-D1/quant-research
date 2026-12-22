@@ -790,7 +790,7 @@ class ProPaperBroker:
                     self.conn.execute("UPDATE working_orders SET triggered = 1 WHERE id = ?", (o["id"],))
                 if triggered and ((side == "long" and candle.low <= lim) or (side == "short" and candle.high >= lim)):
                     filled_px = lim
-                    is_maker = False
+                    is_maker = True
 
             if filled_px is not None:
                 self.conn.execute("UPDATE working_orders SET status = 'filled' WHERE id = ?", (o["id"],))
