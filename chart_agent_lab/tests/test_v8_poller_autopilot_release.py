@@ -244,7 +244,7 @@ def test_v8_fastapi_endpoints():
     assert p.status_code == 200
     assert p.json()["promotion"]["status"] == "active"
     assert p.json()["promotion"]["manual_override"] is True
-    assert "PAPER-ONLY MANUAL OVERRIDE" in p.json()["promotion"]["warning_badge"]
+    assert "PAPER-ONLY MANUAL OVERRIDE" in p.json()["promotion"]["override_warning"]
 
     paused = client.post("/api/autopilot/pause", json={"reason": "test pause"})
     assert paused.status_code == 200
