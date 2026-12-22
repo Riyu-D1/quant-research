@@ -69,7 +69,7 @@ class BackgroundPricePoller:
             else:
                 self._active_feeds[sym] = cur - 1
 
-    def mark_bar_processed(self, symbol: str, open_time_ms: int, *, bar_duration_ms: int = 0) -> bool:
+    def mark_bar_processed(self, symbol: str, open_time_ms: int, *, bar_duration_ms: int = 60_000) -> bool:
         """Atomically mark a bar's close timestamp as processed; return True only if it advances coverage."""
         sym = symbol.strip().upper()
         end_ts = int(open_time_ms) + max(0, int(bar_duration_ms))
