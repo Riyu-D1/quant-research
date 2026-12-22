@@ -69,14 +69,15 @@ class BackgroundPricePoller:
             else:
                 self._active_feeds[sym] = cur - 1
 
-    def mark_bar_processed(self, symbol: str, open_time_ms: int) -> bool:
-        """Atomically claim `open_time_ms` for `symbol`; returns False if already processed."""
+    def mark_bar_processed(self, symbol: str, open_time_ms: int, bar_duration_ms: int = 60_000) -> bool:
+        """Atomically claim `open_time_ms + bar_duration_ms` for `symbol`; returns False if already processed."""
         sym = symbol.strip().upper()
+        bar_close_ms = int(open_time_ms) + max(0, int(bar_duration_ms))
         with self._lock:
             prev = self._last_processed_ts.get(sym, -1)
-            if int(open_time_ms) <= prev:
+            if bar_close_ms <= prev:
                 return False
-            self._last_processed_ts[sym] = int(open_time_ms)
+            self._last_processed_ts[sym] = bar_close_ms
             return True
 
     def active_feed_symbols(self) -> list[str]:
@@ -123,13 +124,14 @@ class BackgroundPricePoller:
                 if bar is None:
                     continue
                 bar_ts = int(bar.open_time)
+                bar_close_ts = bar_ts + 60_000
                 with self._lock:
                     # Skip if an active feed registered mid-poll or bar was already processed
                     if self._active_feeds.get(sym, 0) > 0:
                         continue
-                    if bar_ts <= self._last_processed_ts.get(sym, -1):
+                    if bar_close_ts <= self._last_processed_ts.get(sym, -1):
                         continue
-                    self._last_processed_ts[sym] = bar_ts
+                    self._last_processed_ts[sym] = bar_close_ts
 
                 if self.risk_guard is not None:
                     self.risk_guard.process_candle(

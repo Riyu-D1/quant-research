@@ -933,8 +933,9 @@ async def _build_live_agent_update(
             fee_bps=server_fee,
             slippage_bps=server_slip,
         )
-        if expose_alerts and price_poller.mark_bar_processed(symbol, int(latest.open_time)):
-            bar_dur = interval_milliseconds(interval) if interval else 60_000
+        bar_dur = interval_milliseconds(interval) if interval else 60_000
+        bar_claimed = bool(expose_alerts and price_poller.mark_bar_processed(symbol, int(latest.open_time), bar_duration_ms=bar_dur))
+        if bar_claimed:
             allow_new = not risk_guard.protections.check(symbol)["blocked"]
             for ev in pro_broker.process_bar(symbol, latest, bar_duration_ms=bar_dur, allow_new_entries=allow_new):
                 if ev.get("event") == "position_closed":
@@ -1007,7 +1008,7 @@ async def _build_live_agent_update(
         )
         # Paper-only Autopilot execution: when an active unpaused promotion matches this symbol,
         # route high-conviction consensus decisions into ProPaperBroker with causal regime tagging.
-        if expose_alerts and not risk_guard.emergency_paused:
+        if bar_claimed and not risk_guard.emergency_paused:
             ap_st = autopilot_desk.status()
             promo = ap_st.get("active_promotion")
             if (
