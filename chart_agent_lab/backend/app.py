@@ -1092,7 +1092,11 @@ async def live_socket(
     preset_id: str | None = None,
 ) -> None:
     await websocket.accept()
-    price_poller.register_active_feed(symbol)
+    ws_authed = _ws_alerts_authorized(websocket)
+    profile = get_market_profile(symbol)
+    claimed_feed = bool(ws_authed and profile.supports_live_ws)
+    if claimed_feed:
+        price_poller.register_active_feed(symbol)
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
     iv_ms = interval_milliseconds(interval)
     collector = LiveOrderflowCollector(symbol=symbol, interval_ms=iv_ms)
@@ -1113,7 +1117,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=False, interval=interval, expose_alerts=ws_authed
         ),
     })
 
@@ -1267,7 +1271,8 @@ async def live_socket(
     except WebSocketDisconnect:
         return
     finally:
-        price_poller.unregister_active_feed(symbol)
+        if claimed_feed:
+            price_poller.unregister_active_feed(symbol)
         clear_active_orderflow(collector)
 
 
