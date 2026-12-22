@@ -219,16 +219,22 @@ function App() {
     const ok = window.confirm('Flatten all open paper positions and cancel all working orders?')
     if (!ok) return
     try {
-      await fetch(`${API_BASE}/api/risk/flatten-all`, {
+      const res = await fetch(`${API_BASE}/api/risk/kill-switch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({ symbol, price: candles[candles.length - 1]?.close || 0 }),
+        body: JSON.stringify({ symbol, market_price: candles[candles.length - 1]?.close || 0 }),
       })
+      if (!res.ok) {
+        const msg = await res.text()
+        setDecisionErr(`Flatten All failed (${res.status}): ${msg}`)
+        return
+      }
       loadBroker()
-    } catch {
-      // ignore
+      loadMarketData()
+    } catch (e) {
+      setDecisionErr(e instanceof Error ? e.message : 'Flatten All request failed')
     }
-  }, [authHeaders, symbol, candles, loadBroker])
+  }, [authHeaders, symbol, candles, loadBroker, loadMarketData])
 
   const handleClosePosition = async (sym: string, markPrice: number) => {
     try {
