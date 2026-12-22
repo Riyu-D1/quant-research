@@ -138,7 +138,10 @@ class BackgroundPricePoller:
                         candle_open_ms=bar_ts,
                     )
 
-                events = self.broker.process_bar(sym, bar, bar_duration_ms=60_000)
+                allow_new = True
+                if self.risk_guard is not None and hasattr(self.risk_guard, "protections"):
+                    allow_new = not bool(self.risk_guard.protections.check(sym).get("blocked"))
+                events = self.broker.process_bar(sym, bar, bar_duration_ms=60_000, allow_new_entries=allow_new)
                 for ev in events:
                     ev_copy = {**ev, "poller": True, "ts": time.time()}
                     all_events.append(ev_copy)
@@ -162,6 +165,14 @@ class BackgroundPricePoller:
                             pnl_pct,
                             pnl_pct / 0.01,
                             persist_broker=self.broker,
+                        )
+                    if ev.get("event") == "position_closed" and self.risk_guard is not None and hasattr(self.risk_guard, "protections"):
+                        total_pnl = float(ev.get("total_position_pnl", ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0))))
+                        self.risk_guard.protections.record_trade_outcome(
+                            sym,
+                            net_pnl=total_pnl,
+                            reason=str(ev.get("reason") or "close"),
+                            ts_ms=int(ev.get("closed_at") or time.time() * 1000),
                         )
                     if ev.get("event") == "position_closed" and self._on_position_closed is not None:
                         self._on_position_closed()

@@ -201,9 +201,18 @@ class ProPaperBroker:
             ("scale_out_fraction", "REAL"),
             ("breakeven_done", "INTEGER NOT NULL DEFAULT 0"),
             ("scale_out_done", "INTEGER NOT NULL DEFAULT 0"),
+            ("realized_partial_pnl", "REAL NOT NULL DEFAULT 0.0"),
         ):
             if col_name not in pos_cols:
                 self.conn.execute(f"ALTER TABLE positions ADD COLUMN {col_name} {col_ddl}")
+        ord_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(working_orders)").fetchall()}
+        for col_name, col_ddl in (
+            ("breakeven_r", "REAL"),
+            ("scale_out_r", "REAL"),
+            ("scale_out_fraction", "REAL"),
+        ):
+            if col_name not in ord_cols:
+                self.conn.execute(f"ALTER TABLE working_orders ADD COLUMN {col_name} {col_ddl}")
         row = self.conn.execute("SELECT id FROM broker_state WHERE id = 1").fetchone()
         if row is None:
             now = time.time()
@@ -446,8 +455,9 @@ class ProPaperBroker:
             """INSERT INTO working_orders(
                    id, symbol, side, order_type, qty, limit_price, stop_price,
                    take_profit, stop_loss, trailing_stop_pct, status, parent_id,
-                   reduce_only, triggered, session, regime, created_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, 0, ?, ?, ?)""",
+                   reduce_only, triggered, session, regime, created_at,
+                   breakeven_r, scale_out_r, scale_out_fraction
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, 0, ?, ?, ?, ?, ?, ?)""",
             (
                 oid,
                 sym,
@@ -463,6 +473,9 @@ class ProPaperBroker:
                 session,
                 regime,
                 now_ms,
+                float(breakeven_r) if breakeven_r is not None else None,
+                float(scale_out_r) if scale_out_r is not None else None,
+                float(scale_out_fraction) if scale_out_fraction is not None else None,
             ),
         )
         self.conn.commit()
@@ -618,14 +631,15 @@ class ProPaperBroker:
         st = self._get_state_row()
         self._update_cash(st["cash"] + released_basis + net_pnl, st["realized_pnl"] + net_pnl)
 
+        prior_partial = float(pos["realized_partial_pnl"] or 0.0)
         rem_qty = total_qty - q
         if rem_qty <= 1e-9:
             self.conn.execute("DELETE FROM positions WHERE symbol = ?", (sym,))
         else:
             rem_entry_fee = max(0.0, pos_entry_fee - entry_fee_part)
             self.conn.execute(
-                "UPDATE positions SET qty = ?, entry_fee = ? WHERE symbol = ?",
-                (rem_qty, rem_entry_fee, sym),
+                "UPDATE positions SET qty = ?, entry_fee = ?, realized_partial_pnl = ? WHERE symbol = ?",
+                (rem_qty, rem_entry_fee, round(prior_partial + roundtrip_net_pnl, 6), sym),
             )
 
         tid = f"trd-{uuid.uuid4().hex[:8]}"
@@ -664,6 +678,7 @@ class ProPaperBroker:
             "entry_fee_usd": round(entry_fee_part, 4),
             "net_pnl": round(net_pnl, 4),
             "roundtrip_net_pnl": round(roundtrip_net_pnl, 4),
+            "total_position_pnl": round(prior_partial + roundtrip_net_pnl, 4),
             "reason": reason,
             "session": str(pos["session"]),
             "regime": str(pos["regime"]),
@@ -775,10 +790,17 @@ class ProPaperBroker:
         *,
         orderbook: dict[str, Any] | None = None,
         bar_duration_ms: int = 0,
+        allow_new_entries: bool = True,
     ) -> list[dict[str, Any]]:
         """Causally advance working orders, bracket TP/SL, and trailing stops on a closed bar."""
         with self._lock:
-            return self._process_bar_locked(symbol, candle, orderbook=orderbook, bar_duration_ms=bar_duration_ms)
+            return self._process_bar_locked(
+                symbol,
+                candle,
+                orderbook=orderbook,
+                bar_duration_ms=bar_duration_ms,
+                allow_new_entries=allow_new_entries,
+            )
 
     def _process_bar_locked(
         self,
@@ -787,6 +809,7 @@ class ProPaperBroker:
         *,
         orderbook: dict[str, Any] | None = None,
         bar_duration_ms: int = 0,
+        allow_new_entries: bool = True,
     ) -> list[dict[str, Any]]:
         sym = symbol.strip().upper()
         self._mark_prices[sym] = float(candle.close)
@@ -826,6 +849,10 @@ class ProPaperBroker:
                     is_maker = False
 
             if filled_px is not None:
+                if not allow_new_entries and not bool(o["reduce_only"]):
+                    cur_pos = self.conn.execute("SELECT side FROM positions WHERE symbol = ?", (sym,)).fetchone()
+                    if cur_pos is None or str(cur_pos["side"]) == side:
+                        continue
                 self.conn.execute("UPDATE working_orders SET status = 'filled' WHERE id = ?", (o["id"],))
                 fill = self._fill_entry_or_reduce(
                     symbol=sym,
@@ -842,6 +869,9 @@ class ProPaperBroker:
                     regime=str(o["regime"]),
                     reduce_only=bool(o["reduce_only"]),
                     reason=f"{otype}_fill",
+                    breakeven_r=o["breakeven_r"],
+                    scale_out_r=o["scale_out_r"],
+                    scale_out_fraction=o["scale_out_fraction"],
                 )
                 events.append({"event": "order_filled", "order_id": o["id"], **fill})
 
