@@ -1,6 +1,37 @@
-# Chart Agent Lab v6 (Multi-Market Feeds, Safe Strategy Sandbox, Edge Analytics & Alerts)
+# Chart Agent Lab v8 (Ship-Ready Mac App — Background Stop-Poller, Autopilot Paper Desk, Zero-Config Onboarding & Diagnostics)
 
-A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-asset charting (**Crypto + US Stocks/ETFs + FX/Metals**), **AST-validated custom indicator & strategy sandbox**, **edge analytics & real-time alerts**, **native local MCP**, **causal orderflow**, **Trade Autopsy debugging**, **global risk kill-switch**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/` (plus `.github/workflows/build-chart-lab-macos.yml`); it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-asset charting (**Crypto + US Stocks/ETFs + FX/Metals**), **deduplicated background stop-poller**, **Autonomous Paper-Trading Desk with Tournament-to-Paper honesty gates & Live Drift Monitor**, **zero-config onboarding & System Diagnostics**, **causal multi-timeframe confluence**, **bar-by-bar historical chart replay**, **SQLite-persisted Pro Paper Broker**, **session & volatility regime-aware online learning**, **AST-validated strategy sandbox**, **edge analytics & alerts**, **native local MCP**, **causal orderflow**, **Trade Autopsy**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/`; it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
+
+## What's new in v8
+
+- **Background Price & Stop Poller (`backend/price_poller.py`)**:
+  - Lightweight background monitor tracking every symbol with an open paper position or working limit / stop-limit / bracket / trailing-stop order even when no chart pane displays that symbol.
+  - Deduplicates against active live WebSocket chart feeds and per-bar timestamps so watched symbols are never double-polled and closed bars are processed at most once.
+- **Autonomous Paper-Trading Desk & Live Drift Monitor (`chart_agent_lab/autopilot.py`, `backend/autopilot.py`, `AutopilotPanel.tsx`)**:
+  - Runs purged walk-forward + 2x-cost + DSR tournaments, ranks strategies, and gates promotion behind strict honesty checks (`PASS` verdict, positive 2x-cost Sharpe, drawdown within limit; paper-only manual override displays an explicit warning badge).
+  - Continuously compares live paper performance against OOS expectations and auto-pauses + fires an alert if live drawdown or drift breaches the Global Risk Guard threshold. All state persists in SQLite (`autopilot.db`).
+- **Zero-Config Onboarding, System Diagnostics & Pro Keyboard Shortcuts (`OnboardingModal.tsx`, `DiagnosticsDrawer.tsx`, `main.tsx`)**:
+  - First-run onboarding auto-detects free public feeds (Binance/Coinbase, Yahoo Stocks/ETFs/FX) and local Ollama models — zero API keys required.
+  - System Diagnostics drawer reports live backend health, SQLite DBs, background stop-poller, live WS latency, orderbook depth, local MCP server, and Ollama models.
+  - Keyboard shortcuts: `Space` (replay play/pause), `→` (step +1 bar), `1`/`2`/`4` (chart grid layout), `Cmd/Ctrl+K` (quick symbol switcher), `Cmd/Ctrl+Shift+F` (Flatten All with confirmation).
+- **v8.0.0 Desktop Cold-Start Verification (`desktop/verify_bundle.py`, `RELEASE_CHECKLIST.md`)**:
+  - Hardened Electron shutdown prevents orphan backend processes; automated `verify_bundle.py` tests cold-start from an empty user-data directory through clean shutdown.
+
+## What's new in v7
+
+- **Causal Multi-Timeframe Confluence Engine (`chart_agent_lab/mtf.py`, `backend/mtf.py`, `ChartCanvas.tsx`)**:
+  - Causally aggregates or aligns higher-timeframe candles (`1h`, `4h`, `1d`) from execution bars (`1m`, `5m`, `15m`) using **ONLY closed HTF bars** at or before the current execution bar timestamp (zero lookahead).
+  - Computes HTF trend direction, swing support/resistance levels, HTF fair value gaps (FVGs), HTF order blocks, and a normalized MTF alignment score (`-1` to `+1`).
+  - Exposed as `get_higher_timeframe_context` for all chart agents and MCP clients, with a toggleable **HTF Zones** overlay and MTF alignment pill on `ChartCanvas.tsx`.
+- **Bar-by-Bar Chart Replay Mode (`chart_agent_lab/replay.py`, `backend/replay.py`)**:
+  - Load any supported symbol/timeframe and optional historical date range and step through bar-by-bar (**Play / Pause / Step +1 / Reset**, speeds **1x, 2x, 5x, 10x, 25x, 50x**) over REST & WebSocket (`/ws/replay/{session_id}`).
+  - Feeds ONLY bars up to `t` to agents/swarm with a live **Replay Summary Strip** (PnL, win rate, drawdown, trades taken vs Buy-and-Hold).
+- **Pro Paper Broker & SQLite Persistence (`chart_agent_lab/paper_broker.py`, `backend/paper_broker.py`, `PositionsOrdersPanel.tsx`)**:
+  - Supports **Market**, **Limit**, **Stop-Limit**, **Bracket (entry + TP + SL)**, **Trailing Stops**, and **Partial Scale-Outs** across multiple symbols simultaneously, with maker/taker fees and orderbook-depth slippage (or deterministic bps fallback in replay/offline mode).
+  - Persists open positions, working orders, closed trades, equity curve, and learner weights in local SQLite (`pro_broker.db`) under the app data directory, integrated with the Global Risk Guard & **Flatten All** kill-switch via the **Positions** dock tab.
+- **Session & Volatility Regime-Aware Online Learning (`chart_agent_lab/regimes.py`, `backend/regimes.py`, `backend/learner.py`)**:
+  - Causally tags every bar and trade with UTC Market Session (`Asia` / `London` / `New York` / `Off-hours`) and Volatility/Trend Regime (`Low-Vol Range`, `High-Vol Range`, `Trending Up`, `Trending Down`) using trailing ATR/ADX/returns only.
+  - Upgrades `PatternRegimeLearner` to adapt weights per `(session, regime)` bucket with decay & Bayesian shrinkage toward `1.0`, surfaced via a live chart header **Regime Badge** and **Session × Regime** breakdown table in Edge Analytics.
 
 ## What's new in v6
 

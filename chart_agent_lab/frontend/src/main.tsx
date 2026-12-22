@@ -11,6 +11,10 @@ import { SymbolSearchBar } from './SymbolSearchBar'
 import { StrategySandboxPanel } from './StrategySandboxPanel'
 import { EdgeAnalyticsPanel } from './EdgeAnalyticsPanel'
 import { AlertsPanel } from './AlertsPanel'
+import { PositionsOrdersPanel } from './PositionsOrdersPanel'
+import { AutopilotPanel } from './AutopilotPanel'
+import { DiagnosticsDrawer } from './DiagnosticsDrawer'
+import { OnboardingModal } from './OnboardingModal'
 import {
   AGENT_COLORS,
   AlertEvent,
@@ -22,8 +26,10 @@ import {
   LayoutMode,
   MarketProfile,
   MCPStatus,
+  MTFContext,
   OrderflowLayers,
   OverlayFilter,
+  RegimeTag,
   ReplayData,
   SandboxPlot,
   SwarmConsensus,
@@ -41,7 +47,7 @@ function wsBaseUrl(): string {
   return `${proto}//${window.location.host}`
 }
 
-type SideTab = 'swarm' | 'feed' | 'leaderboard' | 'memory' | 'tournament' | 'sandbox' | 'edge' | 'alerts' | 'api'
+type SideTab = 'swarm' | 'positions' | 'autopilot' | 'feed' | 'leaderboard' | 'memory' | 'tournament' | 'sandbox' | 'edge' | 'alerts' | 'api'
 
 function App() {
   const [runMode, setRunMode] = useState<'replay' | 'live'>('replay')
@@ -61,7 +67,10 @@ function App() {
 
   const [cursor, setCursor] = useState(120)
   const [playing, setPlaying] = useState(false)
-  const [speed, setSpeed] = useState<1 | 5 | 20>(5)
+  const [speed, setSpeed] = useState<1 | 2 | 5 | 10 | 25 | 50>(5)
+  const [showHtfZones, setShowHtfZones] = useState(true)
+  const [mtfContext, setMtfContext] = useState<MTFContext | null>(null)
+  const [regimeTag, setRegimeTag] = useState<RegimeTag | null>(null)
   const [tab, setTab] = useState<SideTab>('swarm')
   const [memAgent, setMemAgent] = useState('smc_alpha')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
@@ -76,6 +85,8 @@ function App() {
 
   // v4: Orderflow layers, Multi-Chart layout, Connection Health & Native Notifications
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('1x1')
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
+  const [onboardingOpen, setOnboardingOpen] = useState(() => localStorage.getItem('chart_lab_v8_onboarded') !== '1')
   const [syncCrosshair, setSyncCrosshair] = useState(true)
   const [syncedTime, setSyncedTime] = useState<number | null>(null)
   const [orderflowLayers, setOrderflowLayers] = useState<OrderflowLayers>({
@@ -514,10 +525,10 @@ function App() {
     }
   }, [runMode, symbol, interval, feeBps, slippageBps, enableCommittee, apiToken])
 
-  // Playback timer
+  // Playback timer (v7 speeds: 1x, 2x, 5x, 10x, 25x, 50x)
   useEffect(() => {
     if (!playing || runMode !== 'replay' || !replay) return
-    const ms = speed === 20 ? 60 : speed === 5 ? 180 : 600
+    const ms = Math.max(20, Math.round(1000 / speed))
     const id = window.setInterval(() => {
       setCursor(c => {
         if (c >= replay.candles.length - 1) {
@@ -529,6 +540,30 @@ function App() {
     }, ms)
     return () => window.clearInterval(id)
   }, [playing, speed, runMode, replay])
+
+  // v7: Fetch causal MTF context & live session/volatility regime badge
+  useEffect(() => {
+    const controller = new AbortController()
+    const t = window.setTimeout(() => {
+      const q = new URLSearchParams({ symbol, interval, bar_index: String(cursor) })
+      fetch(`${API}/api/mtf/context?${q.toString()}`, { signal: controller.signal })
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: MTFContext | null) => {
+          if (d) setMtfContext(d)
+        })
+        .catch(() => {})
+      fetch(`${API}/api/regimes/current?${q.toString()}`, { signal: controller.signal })
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: RegimeTag | null) => {
+          if (d) setRegimeTag(d)
+        })
+        .catch(() => {})
+    }, 180)
+    return () => {
+      window.clearTimeout(t)
+      controller.abort()
+    }
+  }, [symbol, interval, cursor])
 
   // Poll external headless agent state
   useEffect(() => {
@@ -552,6 +587,51 @@ function App() {
   const activeCandles = runMode === 'live' ? liveCandles : replay?.candles || []
   const maxCursor = Math.max(0, activeCandles.length - 1)
   const stepBar = () => setCursor(c => Math.min(c + 1, maxCursor))
+
+  // v8 Pro Keyboard Shortcuts: Space (play/pause), ArrowRight (step +1), 1/2/4 (grid layout),
+  // Cmd/Ctrl+K (quick symbol search focus), Cmd/Ctrl+Shift+F (Flatten All with confirmation).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const isEditable =
+        !!target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        const symInput = document.querySelector<HTMLInputElement>('input[placeholder*="symbol" i], input[aria-label*="symbol" i]')
+        if (symInput) {
+          symInput.focus()
+          symInput.select()
+        }
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        if (window.confirm('Flatten All paper positions & trigger Emergency Pause?')) {
+          triggerKillSwitch()
+        }
+        return
+      }
+      if (isEditable || e.metaKey || e.ctrlKey || e.altKey) return
+
+      if (e.code === 'Space' && runMode === 'replay') {
+        e.preventDefault()
+        setPlaying(p => !p)
+      } else if (e.key === 'ArrowRight' && runMode === 'replay') {
+        e.preventDefault()
+        setCursor(c => Math.min(c + 1, maxCursor))
+      } else if (e.key === '1') {
+        setLayoutMode('1x1')
+      } else if (e.key === '2') {
+        setLayoutMode('1x2')
+      } else if (e.key === '4') {
+        setLayoutMode('2x2')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [runMode, maxCursor])
   const resetReplay = () => {
     setPlaying(false)
     setCursor(Math.min(35, maxCursor))
@@ -619,7 +699,7 @@ function App() {
     <main>
       <header className="topbar">
         <div>
-          <span className="eyebrow">CHART AGENT LAB v6 · MULTI-MARKET · SANDBOX · EDGE · ALERTS · MCP · PAPER ONLY</span>
+          <span className="eyebrow">CHART AGENT LAB v7 · MTF · BAR REPLAY · PRO BROKER · REGIMES · PAPER ONLY</span>
           <h1>Multi-agent orderflow &amp; swarm arena</h1>
         </div>
         <div className="top-actions">
@@ -659,6 +739,9 @@ function App() {
               Live WS
             </button>
           </div>
+          <button onClick={() => setDiagnosticsOpen(true)} title="System Diagnostics (v8.0)">
+            Diagnostics
+          </button>
           <button onClick={() => setSettingsOpen(true)}>
             Settings
           </button>
@@ -680,6 +763,16 @@ function App() {
           setFeeBps(cfg.default_fee_bps)
           setSlippageBps(cfg.default_slippage_bps)
         }}
+      />
+
+      <DiagnosticsDrawer open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
+      <OnboardingModal
+        open={onboardingOpen}
+        onDismiss={() => {
+          localStorage.setItem('chart_lab_v8_onboarded', '1')
+          setOnboardingOpen(false)
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
@@ -788,7 +881,7 @@ function App() {
               Reset
             </button>
             <div className="segmented small">
-              {([1, 5, 20] as const).map(s => (
+              {([1, 2, 5, 10, 25, 50] as const).map(s => (
                 <button key={s} className={speed === s ? 'active' : ''} onClick={() => setSpeed(s)}>
                   {s}x
                 </button>
@@ -853,6 +946,10 @@ function App() {
           />
           <span>Walls/Imb</span>
         </label>
+        <label className="inline-check" title="Toggle causal Higher-Timeframe Zones (closed HTF S/R, FVGs, Order Blocks)">
+          <input type="checkbox" checked={showHtfZones} onChange={e => setShowHtfZones(e.target.checked)} />
+          <span>HTF Zones</span>
+        </label>
 
         {layoutMode !== '1x1' && (
           <label className="inline-check">
@@ -902,10 +999,45 @@ function App() {
             <b>
               {symbol} · {interval} {layoutMode === '1x1' ? 'Shared Multiplayer Chart' : `Multi-Chart Workspace (${layoutMode})`}
             </b>
-            <span>
-              {replay?.orderflow?.source || 'Estimated OHLCV Delta'} · Volume Profile · CVD · Footprint &amp; Walls · Live Cursors
+            <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              {regimeTag && (
+                <span className="pill" title={`ADX ${regimeTag.adx.toFixed(1)} · ATR ${regimeTag.atr_pct.toFixed(2)}%`}>
+                  {regimeTag.session} · {regimeTag.regime}
+                </span>
+              )}
+              {mtfContext && (
+                <span className="pill" title="Causal Multi-Timeframe Alignment Score (-1 to +1)">
+                  MTF {mtfContext.alignment_score >= 0 ? '+' : ''}
+                  {mtfContext.alignment_score.toFixed(2)} ({mtfContext.confluence_label})
+                </span>
+              )}
+              <span>
+                {replay?.orderflow?.source || 'Estimated OHLCV Delta'} · Volume Profile · CVD · Live Cursors
+              </span>
             </span>
           </div>
+          {runMode === 'replay' && replay && activeCandles.length > 1 && (() => {
+            const visEnd = Math.min(cursor, activeCandles.length - 1)
+            const firstPx = activeCandles[0]?.close || 1
+            const curPx = activeCandles[visEnd]?.close || firstPx
+            const bhPct = ((curPx - firstPx) / firstPx) * 100
+            const focusKey = replay.agents[memAgent] ? memAgent : Object.keys(replay.agents)[0] || 'agent'
+            const focus = replay.agents[focusKey]
+            const closedNow = (focus?.trades || []).filter(t => t.closed_index != null && t.closed_index <= visEnd)
+            const netPnl = closedNow.reduce((acc, t) => acc + (t.pnl ?? 0), 0)
+            const pnlPct = (netPnl / 10000) * 100
+            const wins = closedNow.filter(t => (t.pnl ?? 0) > 0).length
+            const wr = closedNow.length ? (wins / closedNow.length) * 100 : 0
+            return (
+              <div className="layer-strip" style={{ marginBottom: 6, padding: '4px 10px', fontSize: 12 }}>
+                <span><b>Replay Summary ({focusKey})</b></span>
+                <span>PnL: <b className={netPnl >= 0 ? 'pos' : 'neg'}>{netPnl >= 0 ? '+' : ''}${netPnl.toFixed(2)} ({pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(2)}%)</b></span>
+                <span>Win Rate: <b>{wr.toFixed(0)}%</b> ({closedNow.length} tr)</span>
+                <span>Buy &amp; Hold: <b className={bhPct >= 0 ? 'pos' : 'neg'}>{bhPct >= 0 ? '+' : ''}{bhPct.toFixed(2)}%</b></span>
+                <span>Alpha: <b className={pnlPct - bhPct >= 0 ? 'pos' : 'neg'}>{pnlPct - bhPct >= 0 ? '+' : ''}{(pnlPct - bhPct).toFixed(2)}%</b></span>
+              </div>
+            )
+          })()}
           <div className={`multi-grid layout-${layoutMode}`}>
             <div className="primary-chart-slot">
               <ChartCanvas
@@ -918,6 +1050,8 @@ function App() {
                 orderflow={replay?.orderflow}
                 orderflowLayers={orderflowLayers}
                 sandboxPlots={sandboxPlots}
+                htfZones={mtfContext?.zones || []}
+                showHtfZones={showHtfZones}
                 height={layoutMode === '2x2' ? 245 : layoutMode === '1x2' ? 360 : 440}
                 syncedTime={syncCrosshair ? syncedTime : null}
                 onCrosshairTime={t => {
@@ -1000,6 +1134,8 @@ function App() {
             {(
               [
                 ['swarm', `Swarm (${swarm?.agent_count ?? 0})`],
+                ['positions', 'Positions'],
+                ['autopilot', 'Autopilot'],
                 ['feed', 'Feed'],
                 ['leaderboard', 'Board'],
                 ['memory', 'Learning'],
@@ -1027,29 +1163,37 @@ function App() {
                 onPlotsChange={setSandboxPlots}
               />
             )}
-            {tab === 'edge' && (
-              <EdgeAnalyticsPanel
-                trades={Object.values(replay?.agents || {}).flatMap(a => a.trades || [])}
-                candles={activeCandles}
-                equityCurve={
-                  (() => {
-                    const first = Object.values(replay?.agents || {})[0]
-                    if (!first?.equity_curve?.length) return []
-                    return first.equity_curve.map((eq: number, i: number) => ({
-                      time: activeCandles[Math.min(i, activeCandles.length - 1)]?.open_time || i,
-                      equity: eq,
-                    }))
-                  })()
-                }
-                buyHoldCurve={
-                  replay?.agents?.buy_and_hold?.equity_curve?.map((eq: number, i: number) => ({
-                    time: activeCandles[Math.min(i, activeCandles.length - 1)]?.open_time || i,
+            {tab === 'edge' && (() => {
+              const visEnd = Math.min(cursor, Math.max(0, activeCandles.length - 1))
+              const visCandles = runMode === 'replay' ? activeCandles.slice(0, visEnd + 1) : activeCandles
+              const visTrades = Object.values(replay?.agents || {})
+                .flatMap(a => a.trades || [])
+                .filter(t => runMode !== 'replay' || (t.closed_index != null && t.closed_index <= visEnd))
+              const first = Object.values(replay?.agents || {})[0]
+              const rawEq = first?.equity_curve || []
+              const slicedEq = runMode === 'replay' ? rawEq.slice(0, visEnd + 1) : rawEq
+              const rawBh = replay?.agents?.buy_and_hold?.equity_curve || []
+              const slicedBh = runMode === 'replay' ? rawBh.slice(0, visEnd + 1) : rawBh
+              return (
+                <EdgeAnalyticsPanel
+                  trades={visTrades}
+                  candles={visCandles}
+                  equityCurve={slicedEq.map((eq: number, i: number) => ({
+                    time: visCandles[Math.min(i, Math.max(0, visCandles.length - 1))]?.open_time || i,
                     equity: eq,
-                  }))
-                }
-                apiToken={apiToken}
-              />
-            )}
+                  }))}
+                  buyHoldCurve={
+                    slicedBh.length
+                      ? slicedBh.map((eq: number, i: number) => ({
+                          time: visCandles[Math.min(i, Math.max(0, visCandles.length - 1))]?.open_time || i,
+                          equity: eq,
+                        }))
+                      : undefined
+                  }
+                  apiToken={apiToken}
+                />
+              )
+            })()}
             {tab === 'alerts' && (
               <AlertsPanel
                 symbol={symbol}
@@ -1057,6 +1201,14 @@ function App() {
                 apiToken={apiToken}
               />
             )}
+            {tab === 'positions' && (
+              <PositionsOrdersPanel
+                symbol={symbol}
+                currentPrice={activeCandles.length > 0 ? activeCandles[Math.min(cursor, activeCandles.length - 1)].close : 0}
+                apiToken={apiToken}
+              />
+            )}
+            {tab === 'autopilot' && <AutopilotPanel symbol={symbol} interval={interval} />}
             {tab === 'tournament' && (
               <TournamentPanel
                 symbol={symbol}

@@ -121,6 +121,27 @@ export function EdgeAnalyticsPanel({ trades, candles, equityCurve, buyHoldCurve,
           <div className="muted-tiny">No closed trades yet for attribution.</div>
         )}
       </div>
+
+      <h5>Session × Volatility Regime Breakdown (v7)</h5>
+      <div className="attr-list">
+        {(data.session_regime_breakdown || []).map(row => (
+          <div key={row.bucket_key} className="attr-row">
+            <span>
+              <b>{row.session}</b> · {row.regime}{' '}
+              <span className="muted-tiny">
+                ({row.trades}t · {(row.win_rate * 100).toFixed(0)}%W · PF {row.profit_factor.toFixed(2)})
+              </span>
+            </span>
+            <span className={row.total_pnl >= 0 ? 'pos' : 'neg'}>
+              {row.total_pnl >= 0 ? '+' : ''}
+              {row.total_pnl.toFixed(2)}
+            </span>
+          </div>
+        ))}
+        {(!data.session_regime_breakdown || data.session_regime_breakdown.length === 0) && (
+          <div className="muted-tiny">No session × regime trades recorded yet.</div>
+        )}
+      </div>
     </div>
   )
 }
