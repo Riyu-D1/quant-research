@@ -757,3 +757,329 @@ def export_winning_trajectories(
         "sft_rows": len(sft_rows),
         "dpo_rows": len(dpo_rows),
     }
+
+
+def _simulate_v9_skills_oos(
+    candles: list[Candle],
+    splits: list[PurgedSplit],
+    *,
+    interval: str = "5m",
+    fee_bps: float = 4.0,
+    slippage_bps: float = 3.0,
+    cost_mult: float = 1.0,
+    skill_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Strictly causal OOS simulation of the v9 Skills + Confluence + Sizing + Asymmetric Exits engine."""
+    from .mtf import get_higher_timeframe_context
+    from .orderflow import compute_orderflow_at
+    from .regimes import tag_bar_regime
+    from .sizing import compute_position_size, realized_bar_vol_pct
+    from .skills import evaluate_skill, load_skill_specs
+
+    specs = load_skill_specs()
+    active_specs = [specs[sid] for sid in (skill_ids or list(specs.keys())) if sid in specs]
+    eff_fee = fee_bps * cost_mult
+    eff_slip = slippage_bps * cost_mult
+    rt_cost_frac = (eff_fee + eff_slip) / 10_000.0
+
+    equity = 10_000.0
+    peak = equity
+    max_dd = 0.0
+    bar_returns: list[float] = []
+    trade_pnls: list[float] = []
+    per_skill_pnls: dict[str, list[float]] = {sp.id: [] for sp in active_specs}
+
+    # Online Bayesian per-skill tracking (strictly causal)
+    skill_stats: dict[str, list[int]] = {sp.id: [0, 0] for sp in active_specs}  # [trades, wins]
+
+    for sp in splits:
+        fold_candles = candles[: sp.test_end]
+        pos: dict[str, Any] | None = None
+        pending_entry: dict[str, Any] | None = None
+        cooldown_until_bar = -1
+        recent_stops: list[int] = []
+
+        for idx in range(sp.test_start, sp.test_end):
+            c = fold_candles[idx]
+            prev_eq = equity
+
+            # 0. Fill queued entry at this bar's open (matching v8 next-open execution)
+            if pos is None and pending_entry is not None:
+                open_px = max(float(c.open), 1e-9)
+                side = pending_entry["side"]
+                risk_dist = float(pending_entry["init_risk"])
+                reward_dist = float(pending_entry["init_reward"])
+                qty_frac = float(pending_entry["qty_frac"])
+                entry_cost_ret = -rt_cost_frac * qty_frac
+                equity *= 1.0 + entry_cost_ret
+                pos = {
+                    "skill_id": pending_entry["skill_id"],
+                    "side": side,
+                    "entry": open_px,
+                    "stop": open_px - risk_dist if side == "long" else open_px + risk_dist,
+                    "target": open_px + reward_dist if side == "long" else open_px - reward_dist,
+                    "init_risk": risk_dist,
+                    "qty_frac": qty_frac,
+                    "exit_template": pending_entry["exit_template"],
+                    "be_done": False,
+                    "scale_out_done": False,
+                    "realized_ret": entry_cost_ret,
+                }
+                pending_entry = None
+
+            # 1. Manage open position strictly causally on bar `idx`
+            if pos is not None:
+                side = pos["side"]
+                entry = pos["entry"]
+                sl = pos["stop"]
+                tp = pos["target"]
+                init_risk = pos["init_risk"]
+                qty_frac = pos["qty_frac"]  # fraction of equity allocated (notional / equity)
+                ex_tpl = pos["exit_template"]
+
+                hit_sl = (c.low <= sl) if side == "long" else (c.high >= sl)
+                hit_tp = (c.high >= tp) if side == "long" else (c.low <= tp)
+
+                if hit_sl:
+                    exit_px = sl * (1.0 - rt_cost_frac if side == "long" else 1.0 + rt_cost_frac)
+                    raw_ret = ((exit_px - entry) / entry) if side == "long" else ((entry - exit_px) / entry)
+                    net_ret = raw_ret * qty_frac
+                    equity *= 1.0 + net_ret
+                    total_trade_ret = float(pos.get("realized_ret", 0.0)) + net_ret
+                    trade_pnls.append(total_trade_ret)
+                    per_skill_pnls[pos["skill_id"]].append(total_trade_ret)
+                    st = skill_stats[pos["skill_id"]]
+                    st[0] += 1
+                    if total_trade_ret > 0:
+                        st[1] += 1
+                    else:
+                        recent_stops.append(idx)
+                    cooldown_until_bar = idx + 1
+                    pos = None
+                elif hit_tp:
+                    exit_px = tp * (1.0 - rt_cost_frac if side == "long" else 1.0 + rt_cost_frac)
+                    raw_ret = ((exit_px - entry) / entry) if side == "long" else ((entry - exit_px) / entry)
+                    net_ret = raw_ret * qty_frac
+                    equity *= 1.0 + net_ret
+                    total_trade_ret = float(pos.get("realized_ret", 0.0)) + net_ret
+                    trade_pnls.append(total_trade_ret)
+                    per_skill_pnls[pos["skill_id"]].append(total_trade_ret)
+                    st = skill_stats[pos["skill_id"]]
+                    st[0] += 1
+                    if total_trade_ret > 0:
+                        st[1] += 1
+                    cooldown_until_bar = idx + 1
+                    pos = None
+                else:
+                    # Partial scale-out at +scale_out_r
+                    so_r = float(ex_tpl.get("scale_out_r", 1.35))
+                    so_frac = float(ex_tpl.get("scale_out_fraction", 0.45))
+                    if not pos["scale_out_done"] and init_risk > 0 and so_r > 0:
+                        so_px = entry + so_r * init_risk if side == "long" else entry - so_r * init_risk
+                        if (side == "long" and c.high >= so_px) or (side == "short" and c.low <= so_px):
+                            part_frac = qty_frac * so_frac
+                            raw_ret = ((so_px - entry) / entry) if side == "long" else ((entry - so_px) / entry)
+                            net_ret = (raw_ret - rt_cost_frac) * part_frac
+                            equity *= 1.0 + net_ret
+                            pos["realized_ret"] = float(pos.get("realized_ret", 0.0)) + net_ret
+                            pos["qty_frac"] = qty_frac * (1.0 - so_frac)
+                            pos["scale_out_done"] = True
+                    # Move to breakeven at +breakeven_r
+                    be_r = float(ex_tpl.get("breakeven_r", 1.0))
+                    if not pos["be_done"] and init_risk > 0 and be_r > 0:
+                        be_px = entry + be_r * init_risk if side == "long" else entry - be_r * init_risk
+                        if (side == "long" and c.high >= be_px) or (side == "short" and c.low <= be_px):
+                            pos["stop"] = entry
+                            pos["be_done"] = True
+
+            # 2. If flat & not protected, evaluate enabled skills
+            recent_stops = [b for b in recent_stops if idx - b <= 12]
+            stoploss_locked = len(recent_stops) >= 3
+            if pos is None and idx > cooldown_until_bar and not stoploss_locked and idx >= 20:
+                reg = tag_bar_regime(fold_candles, idx)
+                htf = get_higher_timeframe_context(fold_candles, idx, exec_interval=interval)
+                of = compute_orderflow_at(fold_candles, idx)
+                best_sig = None
+                best_score = -1.0
+                for spec in active_specs:
+                    tr_cnt, win_cnt = skill_stats[spec.id]
+                    # Bayesian self-pruning in OOS loop
+                    if tr_cnt >= 8 and (win_cnt / tr_cnt) < 0.30 and sum(per_skill_pnls[spec.id]) < 0:
+                        continue
+                    sig = evaluate_skill(
+                        spec,
+                        fold_candles,
+                        idx,
+                        exec_interval=interval,
+                        htf_context=htf,
+                        regime_info=reg,
+                        orderflow_snap=of,
+                        fee_bps=eff_fee,
+                        slippage_bps=eff_slip,
+                    )
+                    if (
+                        sig.direction != "flat"
+                        and sig.confluence is not None
+                        and sig.confluence.passed
+                        and sig.confluence.score > best_score
+                    ):
+                        best_score = sig.confluence.score
+                        best_sig = sig
+
+                if best_sig is not None and best_sig.confluence is not None:
+                    tr_cnt, win_cnt = skill_stats[best_sig.skill_id]
+                    post_wr = (2.0 + win_cnt) / (4.0 + tr_cnt)
+                    rvol = realized_bar_vol_pct(fold_candles, idx, 20)
+                    sz = compute_position_size(
+                        equity=equity,
+                        entry_price=best_sig.entry,
+                        stop_price=best_sig.stop,
+                        realized_vol_pct=rvol,
+                        posterior_win_rate=post_wr,
+                        payoff_ratio=max(1.2, best_sig.confluence.net_rr),
+                        max_trade_risk_pct=2.0,
+                    )
+                    qty_frac = min(0.95, float(sz["notional"]) / max(equity, 1e-9))
+                    if qty_frac > 0.01 and idx + 1 < sp.test_end:
+                        pending_entry = {
+                            "skill_id": best_sig.skill_id,
+                            "side": best_sig.direction,
+                            "init_risk": abs(best_sig.entry - best_sig.stop),
+                            "init_reward": abs(best_sig.target - best_sig.entry),
+                            "qty_frac": qty_frac,
+                            "exit_template": best_sig.exit_template or {},
+                        }
+
+            bar_ret = (equity / max(prev_eq, 1e-9)) - 1.0
+            bar_returns.append(bar_ret)
+            peak = max(peak, equity)
+            max_dd = min(max_dd, equity / max(peak, 1e-9) - 1.0)
+
+        # Close any open position at fold end
+        if pos is not None:
+            last_c = fold_candles[sp.test_end - 1]
+            side = pos["side"]
+            entry = pos["entry"]
+            exit_px = last_c.close * (1.0 - rt_cost_frac if side == "long" else 1.0 + rt_cost_frac)
+            raw_ret = ((exit_px - entry) / entry) if side == "long" else ((entry - exit_px) / entry)
+            net_ret = raw_ret * pos["qty_frac"]
+            equity *= 1.0 + net_ret
+            total_trade_ret = float(pos.get("realized_ret", 0.0)) + net_ret
+            trade_pnls.append(total_trade_ret)
+            per_skill_pnls[pos["skill_id"]].append(total_trade_ret)
+            peak = max(peak, equity)
+            max_dd = min(max_dd, equity / max(peak, 1e-9) - 1.0)
+
+    mean_r = sum(bar_returns) / len(bar_returns) if bar_returns else 0.0
+    var_r = sum((r - mean_r) ** 2 for r in bar_returns) / max(1, len(bar_returns) - 1)
+    sharpe = (mean_r / math.sqrt(var_r) * math.sqrt(252.0)) if var_r > 1e-18 else 0.0
+    wins = [p for p in trade_pnls if p > 0]
+    losses = [abs(p) for p in trade_pnls if p < 0]
+    pf = (sum(wins) / sum(losses)) if losses and sum(losses) > 0 else (2.0 if wins else 0.0)
+    win_rate = (len(wins) / len(trade_pnls)) if trade_pnls else 0.0
+
+    return {
+        "oos_net_return": round(equity / 10_000.0 - 1.0, 6),
+        "sharpe": round(sharpe, 4),
+        "max_drawdown": round(max_dd, 6),
+        "win_rate": round(win_rate, 4),
+        "profit_factor": round(pf, 3),
+        "trade_count": len(trade_pnls),
+        "bar_returns": bar_returns,
+        "per_skill_pnls": per_skill_pnls,
+    }
+
+
+def run_v9_vs_v8_benchmark(
+    candles: list[Candle],
+    *,
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    source: str = "binance",
+    fee_bps: float = 4.0,
+    slippage_bps: float = 3.0,
+    n_folds: int = 3,
+    purge_bars: int = 5,
+) -> dict[str, Any]:
+    """Run honest purged walk-forward + 2x-cost + DSR comparison: v9 vs v8 vs Buy-and-Hold."""
+    splits = build_purged_splits(len(candles), n_splits=n_folds, purge_bars=purge_bars)
+
+    # 1. v9 Skills + Confluence + Sizing Swarm (1x and 2x costs)
+    v9_1x = _simulate_v9_skills_oos(
+        candles, splits, interval=interval, fee_bps=fee_bps, slippage_bps=slippage_bps, cost_mult=1.0
+    )
+    v9_2x = _simulate_v9_skills_oos(
+        candles, splits, interval=interval, fee_bps=fee_bps, slippage_bps=slippage_bps, cost_mult=2.0
+    )
+    v9_dsr = compute_deflated_sharpe(v9_1x["sharpe"], v9_1x["bar_returns"], n_trials=3)
+    v9_badge, v9_reason = assign_honesty_badge(
+        v9_1x["sharpe"], v9_2x["sharpe"], v9_1x["oos_net_return"], v9_dsr, v9_1x["trade_count"]
+    )
+    v9_row = {
+        "id": "v9_skills_swarm",
+        "name": "v9 Skills + Confluence + Sizing Swarm",
+        "kind": "v9_skills",
+        "oos_net_return": v9_1x["oos_net_return"],
+        "net_sharpe_1x": v9_1x["sharpe"],
+        "stress_sharpe_2x": v9_2x["sharpe"],
+        "max_drawdown": v9_1x["max_drawdown"],
+        "win_rate": v9_1x["win_rate"],
+        "profit_factor": v9_1x["profit_factor"],
+        "trade_count": v9_1x["trade_count"],
+        "deflated_sharpe": v9_dsr,
+        "badge": v9_badge,
+        "badge_reason": v9_reason,
+    }
+
+    # 2. v8 Baseline Swarm + Buy-and-Hold on exact same splits
+    base_tourney = run_walk_forward_tournament(
+        candles,
+        symbol=symbol,
+        interval=interval,
+        source=source,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        n_splits=n_folds,
+        purge_bars=purge_bars,
+        preset_ids=["smc_orderflow_5"],
+    )
+    lb = base_tourney["leaderboard"]
+    v8_row = next(
+        (r for r in lb if r.get("kind") == "swarm_preset" and r.get("preset_id") == "smc_orderflow_5"),
+        None,
+    )
+    bh_row = next((r for r in lb if r.get("id") == "buy_and_hold"), None)
+
+    comparison = [v9_row]
+    if v8_row:
+        comparison.append({**v8_row, "name": "v8 Baseline Swarm (smc_orderflow_5)"})
+    if bh_row:
+        comparison.append(bh_row)
+
+    # Per-skill OOS summary from v9 2x run
+    per_skill_oos: dict[str, dict[str, Any]] = {}
+    for sid, pnls in v9_2x["per_skill_pnls"].items():
+        n = len(pnls)
+        wr = (sum(1 for x in pnls if x > 0) / n) if n else 0.0
+        exp = (sum(pnls) / n) if n else 0.0
+        mean_p = exp
+        var_p = sum((x - mean_p) ** 2 for x in pnls) / max(1, n - 1) if n > 1 else 0.0
+        s2x = (mean_p / math.sqrt(var_p) * math.sqrt(n)) if var_p > 1e-18 else 0.0
+        per_skill_oos[sid] = {
+            "trades": n,
+            "win_rate": round(wr, 4),
+            "expectancy_pct": round(exp * 100.0, 4),
+            "sharpe_2x": round(s2x, 3),
+        }
+
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "source": source,
+        "total_bars": len(candles),
+        "fee_bps": fee_bps,
+        "slippage_bps": slippage_bps,
+        "splits": base_tourney["splits"],
+        "comparison": comparison,
+        "per_skill_oos": per_skill_oos,
+    }

@@ -19,6 +19,214 @@ from .orderflow import (
 from .patterns import analyze_bar
 
 
+class TradeProtections:
+    """Freqtrade-style automated trading protections backed by SQLite.
+
+    Enforces:
+      - Stoploss Guard: global pause after `stoploss_limit` stops within `stoploss_window_min`
+      - Max Drawdown Lock: global pause if rolling drawdown exceeds `max_drawdown_lock_pct`
+      - Post-Exit Cooldown: per-symbol cooldown for `cooldown_min` after any exit
+      - Losing-Symbol Lock: lock a symbol after `losing_streak_limit` consecutive losses
+    """
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        stoploss_limit: int = 3,
+        stoploss_window_min: int = 60,
+        stoploss_lock_min: int = 30,
+        max_drawdown_lock_pct: float = 8.0,
+        drawdown_lock_min: int = 60,
+        cooldown_min: int = 5,
+        losing_streak_limit: int = 2,
+        losing_symbol_lock_min: int = 60,
+    ) -> None:
+        self.conn = conn
+        self.stoploss_limit = int(stoploss_limit)
+        self.stoploss_window_min = int(stoploss_window_min)
+        self.stoploss_lock_min = int(stoploss_lock_min)
+        self.max_drawdown_lock_pct = float(max_drawdown_lock_pct)
+        self.drawdown_lock_min = int(drawdown_lock_min)
+        self.cooldown_min = int(cooldown_min)
+        self.losing_streak_limit = int(losing_streak_limit)
+        self.losing_symbol_lock_min = int(losing_symbol_lock_min)
+        self.conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS protection_outcomes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL,
+                net_pnl REAL NOT NULL,
+                reason TEXT NOT NULL,
+                ts_ms INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS protection_locks (
+                scope TEXT PRIMARY KEY,
+                lock_type TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                until_ms INTEGER NOT NULL
+            );
+            """
+        )
+        self.conn.commit()
+
+    def _set_lock(self, scope: str, lock_type: str, reason: str, until_ms: int) -> None:
+        self.conn.execute(
+            """INSERT INTO protection_locks(scope, lock_type, reason, until_ms)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(scope) DO UPDATE SET
+                   lock_type=excluded.lock_type,
+                   reason=excluded.reason,
+                   until_ms=MAX(protection_locks.until_ms, excluded.until_ms)""",
+            (scope, lock_type, reason, int(until_ms)),
+        )
+        self.conn.commit()
+
+    def record_trade_outcome(
+        self,
+        symbol: str,
+        *,
+        net_pnl: float,
+        reason: str = "",
+        ts_ms: int | None = None,
+        initial_equity: float = 10_000.0,
+    ) -> list[dict[str, Any]]:
+        """Record a closed trade outcome and trigger any applicable protections."""
+        sym = symbol.strip().upper()
+        now_ms = int(ts_ms if ts_ms is not None else time.time() * 1000)
+        self.conn.execute(
+            "INSERT INTO protection_outcomes(symbol, net_pnl, reason, ts_ms) VALUES (?, ?, ?, ?)",
+            (sym, float(net_pnl), str(reason), now_ms),
+        )
+        self.conn.commit()
+        triggered: list[dict[str, Any]] = []
+
+        # 1. Post-Exit Cooldown per symbol
+        if self.cooldown_min > 0:
+            until = now_ms + self.cooldown_min * 60_000
+            msg = f"Post-exit cooldown on {sym} ({self.cooldown_min}m)"
+            self._set_lock(f"symbol:{sym}:cooldown", "cooldown", msg, until)
+            triggered.append({"lock_type": "cooldown", "scope": sym, "reason": msg, "until_ms": until})
+
+        # 2. Stoploss Guard (global)
+        if "stop" in reason.lower():
+            win_start = now_ms - self.stoploss_window_min * 60_000
+            row = self.conn.execute(
+                """SELECT COUNT(*) FROM protection_outcomes
+                   WHERE ts_ms >= ? AND LOWER(reason) LIKE '%stop%' AND net_pnl < 0""",
+                (win_start,),
+            ).fetchone()
+            sl_count = int(row[0]) if row else 0
+            if sl_count >= self.stoploss_limit:
+                until = now_ms + self.stoploss_lock_min * 60_000
+                msg = (
+                    f"Stoploss Guard: {sl_count} stop-outs in {self.stoploss_window_min}m "
+                    f"(paused {self.stoploss_lock_min}m)"
+                )
+                self._set_lock("global:stoploss_guard", "stoploss_guard", msg, until)
+                triggered.append({"lock_type": "stoploss_guard", "scope": "global", "reason": msg, "until_ms": until})
+
+        # 3. Losing-Symbol Lock (consecutive losses on same symbol)
+        sym_rows = self.conn.execute(
+            "SELECT net_pnl FROM protection_outcomes WHERE symbol = ? ORDER BY id DESC LIMIT ?",
+            (sym, self.losing_streak_limit),
+        ).fetchall()
+        if len(sym_rows) >= self.losing_streak_limit and all(float(r[0]) < 0 for r in sym_rows):
+            until = now_ms + self.losing_symbol_lock_min * 60_000
+            msg = (
+                f"Losing-Symbol Lock: {sym} had {self.losing_streak_limit} consecutive losses "
+                f"(locked {self.losing_symbol_lock_min}m)"
+            )
+            self._set_lock(f"symbol:{sym}:losing", "losing_symbol", msg, until)
+            triggered.append({"lock_type": "losing_symbol", "scope": sym, "reason": msg, "until_ms": until})
+
+        # 4. Max Drawdown Lock (rolling equity curve peak-to-trough)
+        if initial_equity > 0:
+            all_rows = self.conn.execute(
+                "SELECT net_pnl FROM protection_outcomes ORDER BY id ASC"
+            ).fetchall()
+            eq = float(initial_equity)
+            peak = eq
+            max_dd_pct = 0.0
+            for r in all_rows:
+                eq += float(r[0])
+                peak = max(peak, eq)
+                dd = ((peak - eq) / max(peak, 1e-9)) * 100.0
+                max_dd_pct = max(max_dd_pct, dd)
+            if max_dd_pct >= self.max_drawdown_lock_pct:
+                until = now_ms + self.drawdown_lock_min * 60_000
+                msg = (
+                    f"Max Drawdown Lock: rolling drawdown {max_dd_pct:.1f}% >= "
+                    f"{self.max_drawdown_lock_pct:.1f}% (paused {self.drawdown_lock_min}m)"
+                )
+                self._set_lock("global:max_drawdown", "max_drawdown", msg, until)
+                triggered.append({"lock_type": "max_drawdown", "scope": "global", "reason": msg, "until_ms": until})
+
+        return triggered
+
+    def check(self, symbol: str | None = None, *, now_ms: int | None = None) -> dict[str, Any]:
+        """Return whether trading is blocked globally or for `symbol` at `now_ms`."""
+        cur_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+        rows = self.conn.execute(
+            "SELECT scope, lock_type, reason, until_ms FROM protection_locks WHERE until_ms > ?",
+            (cur_ms,),
+        ).fetchall()
+        sym = symbol.strip().upper() if symbol else None
+        active: list[dict[str, Any]] = []
+        for scope, lock_type, reason, until_ms in rows:
+            if scope.startswith("global:") or (sym and scope.startswith(f"symbol:{sym}:")):
+                active.append(
+                    {
+                        "scope": scope,
+                        "lock_type": lock_type,
+                        "reason": reason,
+                        "until_ms": int(until_ms),
+                        "remaining_sec": max(0, int((int(until_ms) - cur_ms) / 1000)),
+                    }
+                )
+        return {
+            "blocked": len(active) > 0,
+            "reason": active[0]["reason"] if active else "",
+            "active_locks": active,
+        }
+
+    def status(self, *, now_ms: int | None = None) -> dict[str, Any]:
+        cur_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+        rows = self.conn.execute(
+            "SELECT scope, lock_type, reason, until_ms FROM protection_locks WHERE until_ms > ? ORDER BY until_ms DESC",
+            (cur_ms,),
+        ).fetchall()
+        active = [
+            {
+                "scope": r[0],
+                "lock_type": r[1],
+                "reason": r[2],
+                "until_ms": int(r[3]),
+                "remaining_sec": max(0, int((int(r[3]) - cur_ms) / 1000)),
+            }
+            for r in rows
+        ]
+        return {
+            "blocked": any(a["scope"].startswith("global:") for a in active),
+            "active_locks": active,
+            "config": {
+                "stoploss_limit": self.stoploss_limit,
+                "stoploss_window_min": self.stoploss_window_min,
+                "stoploss_lock_min": self.stoploss_lock_min,
+                "max_drawdown_lock_pct": self.max_drawdown_lock_pct,
+                "drawdown_lock_min": self.drawdown_lock_min,
+                "cooldown_min": self.cooldown_min,
+                "losing_streak_limit": self.losing_streak_limit,
+                "losing_symbol_lock_min": self.losing_symbol_lock_min,
+            },
+        }
+
+    def reset_locks(self) -> dict[str, Any]:
+        self.conn.execute("DELETE FROM protection_locks")
+        self.conn.commit()
+        return self.status()
+
+
 class GlobalRiskGuard:
     """Enforces portfolio-wide paper risk limits, Flatten-All kill-switch, and SQLite audit logging."""
 
@@ -55,6 +263,7 @@ class GlobalRiskGuard:
         self._pnl_day = datetime.now(UTC).date().isoformat()
         self.open_positions: dict[str, dict[str, Any]] = {}
         self.closed_positions: list[dict[str, Any]] = []
+        self.protections = TradeProtections(self.conn)
 
     def _maybe_reset_daily_pnl(self, *, today: str | None = None) -> None:
         current_day = today or datetime.now(UTC).date().isoformat()
@@ -400,6 +609,7 @@ class GlobalRiskGuard:
             "daily_realized_pnl": round(self.daily_realized_pnl, 4),
             "daily_drawdown_pct": round(self.daily_drawdown_pct, 4),
             "initial_equity": self.initial_equity,
+            "protections": self.protections.status(),
             "recent_events": self.recent_events(12),
         }
 

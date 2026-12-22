@@ -1,8 +1,8 @@
 {
   "name": "chart-agent-lab-desktop",
   "productName": "ChartAgentLab",
-  "version": "8.0.0",
-  "description": "Standalone macOS desktop app for Chart Agent Lab v8 — background stop-poller, autonomous paper-trading desk with drift monitor, zero-config onboarding, diagnostics, MTF confluence, bar-by-bar replay, SQLite pro paper broker, and native MCP server.",
+  "version": "9.0.0",
+  "description": "Standalone macOS desktop app for Chart Agent Lab v9 — TradingView/Hyperliquid-grade chart-first UI, pluggable Agent Trading Skill Packs, 5-factor confluence & fractional Kelly sizing, asymmetric exits, Freqtrade-style protections, Bayesian self-pruning, and native MCP server.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

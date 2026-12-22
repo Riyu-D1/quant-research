@@ -41,6 +41,7 @@ from .price_poller import BackgroundPricePoller
 from .regimes import tag_bar_regime
 from .replay import ReplayManager, speed_to_delay_sec
 from .risk_guard import GlobalRiskGuard, build_trade_autopsy_snapshot
+from .skills import SkillRegistry
 from .strategy_sandbox import (
     BUILTIN_TEMPLATES,
     SandboxRuntimeError,
@@ -52,10 +53,11 @@ from .swarm import SWARM_PRESETS, SwarmManager
 from .tournament import (
     export_winning_trajectories,
     fetch_historical_candles,
+    run_v9_vs_v8_benchmark,
     run_walk_forward_tournament,
 )
 
-app = FastAPI(title="Chart Agent Lab", version="8.0.0")
+app = FastAPI(title="Chart Agent Lab", version="9.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(agent_router)
 config_store = ConfigStore()
@@ -67,6 +69,8 @@ risk_guard = GlobalRiskGuard(get_db_path())
 alert_engine = AlertEngine(get_data_dir() / "alerts.db")
 pro_broker = ProPaperBroker(get_data_dir() / "pro_broker.db")
 autopilot_desk = AutopilotDesk(get_data_dir() / "autopilot.db")
+_last_autopilot_bar_close: dict[str, int] = {}
+skill_registry = SkillRegistry(get_data_dir() / "skills.db")
 replay_manager = ReplayManager()
 regime_learner = PatternRegimeLearner()
 regime_learner.load_from_broker(pro_broker)
@@ -91,6 +95,7 @@ mcp_server = MCPChartServer(
     get_risk_guard=lambda: risk_guard,
     get_memory=lambda: memory,
     get_swarm_state=lambda: swarm_manager.state(),
+    get_skill_registry=lambda: skill_registry,
     get_fees=lambda: (
         float(config_store.load_raw().get("default_fee_bps", 10.0)),
         float(config_store.load_raw().get("default_slippage_bps", 5.0)),
@@ -315,7 +320,7 @@ def dataset_format(payload: dict[str, Any]) -> str:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "version": "8.0.0",
+        "version": "9.0.0",
         "paper_only": True,
         "data_dir": str(get_data_dir()),
         "swarm_agents": len(swarm_manager.agents),
@@ -670,7 +675,7 @@ def orderflow_snapshot(
     source: str = "auto",
 ) -> dict[str, Any]:
     candles, resolved_source = _load_candles(symbol, interval, limit, source)
-    set_active_candles(candles)
+    set_active_candles(candles, symbol=symbol)
     clear_active_orderflow()
     series = compute_orderflow_series(candles)
     series["orderbook"] = estimate_orderbook_walls_from_candles(candles, len(candles) - 1)
@@ -929,13 +934,15 @@ async def _build_live_agent_update(
             fee_bps=server_fee,
             slippage_bps=server_slip,
         )
-        if expose_alerts:
-            price_poller.mark_bar_processed(symbol, int(latest.open_time))
-            bar_dur = interval_milliseconds(interval) if interval else 60_000
-            for ev in pro_broker.process_bar(symbol, latest, bar_duration_ms=bar_dur):
+        bar_dur = interval_milliseconds(interval) if interval else 60_000
+        bar_claimed = bool(expose_alerts and price_poller.mark_bar_processed(symbol, int(latest.open_time), bar_duration_ms=bar_dur))
+        if bar_claimed:
+            allow_new = not risk_guard.protections.check(symbol)["blocked"]
+            for ev in pro_broker.process_bar(symbol, latest, bar_duration_ms=bar_dur, allow_new_entries=allow_new):
                 if ev.get("event") == "position_closed":
                     notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
                     rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))
+                    total_pnl = float(ev.get("total_position_pnl", rt_pnl))
                     pnl_pct = rt_pnl / notional
                     regime_learner.record_session_regime_trade(
                         "pro_broker",
@@ -945,7 +952,12 @@ async def _build_live_agent_update(
                         pnl_pct / 0.01,
                         persist_broker=pro_broker,
                     )
-                if ev.get("event") == "position_closed":
+                    risk_guard.protections.record_trade_outcome(
+                        symbol,
+                        net_pnl=total_pnl,
+                        reason=str(ev.get("reason") or "close"),
+                        ts_ms=int(ev.get("closed_at") or time.time() * 1000),
+                    )
                     _run_autopilot_drift_check()
     if use_swarm and active_runner.agents:
         replay = await active_runner.run_swarm_async(
@@ -1000,12 +1012,18 @@ async def _build_live_agent_update(
         if expose_alerts and not risk_guard.emergency_paused:
             ap_st = autopilot_desk.status()
             promo = ap_st.get("active_promotion")
+            bar_close_ms = int(latest.open_time) + bar_dur
+            sym_u = symbol.strip().upper()
+            promo_iv = str(promo.get("interval") or "").strip() if promo else ""
             if (
                 promo
                 and promo.get("status") == "active"
                 and not ap_st.get("paused")
-                and str(promo.get("symbol") or "").upper() == symbol.strip().upper()
+                and str(promo.get("symbol") or "").upper() == sym_u
+                and (not promo_iv or not interval or promo_iv == interval)
+                and bar_close_ms > _last_autopilot_bar_close.get(sym_u, -1)
             ):
+                _last_autopilot_bar_close[sym_u] = bar_close_ms
                 raw_dir = str(consensus_dict.get("direction") or "").lower()
                 direction = {"bullish": "long", "long": "long", "bearish": "short", "short": "short"}.get(raw_dir, "")
                 conviction = float(consensus_dict.get("conviction_pct", 0.0) or 0.0)
@@ -1023,12 +1041,12 @@ async def _build_live_agent_update(
                         )
                         existing_pos = None
                         _run_autopilot_drift_check()
-                    if existing_pos is None:
+                    if existing_pos is None and not risk_guard.protections.check(symbol)["blocked"]:
                         snap = pro_broker.snapshot()
                         risk_notional = max(float(snap.get("equity", 10_000.0)) * 0.02, 10.0)
                         qty = round(risk_notional / latest.close, 6)
                         if qty > 0:
-                            reg = tag_bar_regime(history)
+                            reg = tag_bar_regime(history, len(history) - 1)
                             sl = latest.close * (0.985 if direction == "long" else 1.015)
                             tp = latest.close * (1.03 if direction == "long" else 0.97)
                             pro_broker.place_order(
@@ -1039,9 +1057,12 @@ async def _build_live_agent_update(
                                 price=latest.close,
                                 stop_loss=round(sl, 6),
                                 take_profit=round(tp, 6),
-                                session=reg.session,
-                                regime=reg.regime,
+                                session=str(reg.get("session") or "Off-hours"),
+                                regime=str(reg.get("regime") or "Low-Vol Range"),
                                 ts_ms=latest_time,
+                                breakeven_r=1.0,
+                                scale_out_r=1.35,
+                                scale_out_fraction=0.45,
                                 notes=f"autopilot:{promo.get('id')}",
                             )
     return {
@@ -1080,7 +1101,11 @@ async def live_socket(
     preset_id: str | None = None,
 ) -> None:
     await websocket.accept()
-    price_poller.register_active_feed(symbol)
+    ws_authed = _ws_alerts_authorized(websocket)
+    profile = classify_symbol(symbol)
+    claimed_feed = bool(ws_authed and profile.supports_live_ws)
+    if claimed_feed:
+        price_poller.register_active_feed(symbol)
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
     iv_ms = interval_milliseconds(interval)
     collector = LiveOrderflowCollector(symbol=symbol, interval_ms=iv_ms)
@@ -1101,7 +1126,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=ws_authed
         ),
     })
 
@@ -1255,7 +1280,8 @@ async def live_socket(
     except WebSocketDisconnect:
         return
     finally:
-        price_poller.unregister_active_feed(symbol)
+        if claimed_feed:
+            price_poller.unregister_active_feed(symbol)
         clear_active_orderflow(collector)
 
 
@@ -1456,6 +1482,11 @@ def broker_place_order(payload: dict[str, Any], authorization: str | None = Head
     from . import api as external_api
 
     symbol = str(payload.get("symbol") or external_api.get_active_symbol() or "BTCUSDT").strip().upper()
+    reduce_only = bool(payload.get("reduce_only", False))
+    if not reduce_only:
+        prot = risk_guard.protections.check(symbol)
+        if prot["blocked"]:
+            raise HTTPException(status_code=409, detail=str(prot["reason"]))
     side = str(payload.get("side") or "long")
     order_type = str(payload.get("order_type") or "market")
     qty = float(payload.get("qty") or 0.0)
@@ -1483,7 +1514,22 @@ def broker_place_order(payload: dict[str, Any], authorization: str | None = Head
             ),
             session=reg_tag["session"],
             regime=reg_tag["regime"],
-            reduce_only=bool(payload.get("reduce_only", False)),
+            reduce_only=reduce_only,
+            breakeven_r=(
+                float(payload["breakeven_r"])
+                if payload.get("breakeven_r") is not None
+                else (1.0 if order_type == "bracket" and payload.get("stop_loss") is not None else None)
+            ),
+            scale_out_r=(
+                float(payload["scale_out_r"])
+                if payload.get("scale_out_r") is not None
+                else (1.35 if order_type == "bracket" and payload.get("stop_loss") is not None else None)
+            ),
+            scale_out_fraction=(
+                float(payload["scale_out_fraction"])
+                if payload.get("scale_out_fraction") is not None
+                else (0.45 if order_type == "bracket" and payload.get("stop_loss") is not None else None)
+            ),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1546,6 +1592,14 @@ def broker_close_position(
         r_mult,
         persist_broker=pro_broker,
     )
+    if float(res.get("remaining_qty", 0.0)) <= 1e-9:
+        total_pnl = float(res.get("total_position_pnl", rt_pnl))
+        risk_guard.protections.record_trade_outcome(
+            sym,
+            net_pnl=total_pnl,
+            reason=str(res.get("reason") or "manual_close"),
+            ts_ms=int(res.get("closed_at") or time.time() * 1000),
+        )
     return {"closed": res, "snapshot": pro_broker.snapshot()}
 
 
@@ -1771,7 +1825,7 @@ def system_diagnostics_endpoint(authorization: str | None = Header(default=None)
     of_collector = getattr(external_api, "_active_orderflow", None)
     ollama_models = config_store.discover_ollama_models()
     return {
-        "version": "8.0.0",
+        "version": "9.0.0",
         "paper_only": True,
         "backend": {
             "status": "ok",
@@ -1818,7 +1872,7 @@ def onboarding_status_endpoint() -> dict[str, Any]:
     ollama_info = config_store.discover_ollama_models()
     has_byok = bool(raw_cfg.get("llm_api_key") or os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENROUTER_API_KEY"))
     return {
-        "version": "8.0.0",
+        "version": "9.0.0",
         "zero_config_ready": True,
         "paper_only": True,
         "free_feeds": [
@@ -1833,6 +1887,141 @@ def onboarding_status_endpoint() -> dict[str, Any]:
         "has_byok_key": has_byok,
         "algo_swarm_ready": True,
     }
+
+
+# ---------------------------------------------------------------------------
+# v9 Agent Trading Skill Packs, Protections, Decision Card & v9 Benchmark
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/skills")
+def list_skills_endpoint() -> dict[str, Any]:
+    """Return all 5 pluggable Agent Trading Skill Packs with live/OOS stats and pruning status."""
+    return {
+        "skills": skill_registry.list_skills(),
+        "pruned_agents": regime_learner.list_pruned_agents(),
+        "paper_only": True,
+    }
+
+
+@app.post("/api/skills/{skill_id}/toggle")
+def toggle_skill_endpoint(
+    skill_id: str,
+    payload: dict[str, Any] | None = None,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    body = payload or {}
+    enabled = body.get("enabled") if "enabled" in body else None
+    try:
+        updated = skill_registry.toggle_skill(skill_id, enabled=enabled)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"skill": updated, "skills": skill_registry.list_skills()}
+
+
+@app.get("/api/protections")
+def protections_status_endpoint() -> dict[str, Any]:
+    """Return current Freqtrade-style automated trading protections & active locks."""
+    return risk_guard.protections.status()
+
+
+@app.post("/api/protections/reset")
+def protections_reset_endpoint(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    require_token(authorization)
+    return risk_guard.protections.reset_locks()
+
+
+@app.get("/api/candles")
+def candles_endpoint(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    limit: int = 200,
+) -> dict[str, Any]:
+    """Return latest OHLCV candles for `(symbol, interval)` for the chart canvas."""
+    candles, source, _ = load_market_candles(symbol=symbol, interval=interval, limit=max(40, min(limit, 500)))
+    if not candles:
+        candles = synthetic_candles(200)
+        source = "synthetic"
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "source": source,
+        "candles": [c.__dict__ for c in candles],
+    }
+
+
+@app.get("/api/decision")
+def decision_card_endpoint(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    limit: int = 200,
+) -> dict[str, Any]:
+    """Build the strictly causal Plain-English Decision Card for `(symbol, interval)`."""
+    candles, source, _ = load_market_candles(symbol=symbol, interval=interval, limit=max(60, min(limit, 500)))
+    if not candles:
+        candles = synthetic_candles(200)
+        source = "synthetic"
+    snap = pro_broker.snapshot()
+    cfg = config_store.load_raw()
+    fee_bps = float(cfg.get("default_fee_bps", 4.0))
+    slip_bps = float(cfg.get("default_slippage_bps", 3.0))
+    prot = risk_guard.protections.check(symbol)
+    card = skill_registry.build_decision_card(
+        candles,
+        len(candles) - 1,
+        exec_interval=interval,
+        equity=float(snap.get("equity", 10_000.0)),
+        max_trade_risk_pct=float(risk_guard.max_trade_risk_pct),
+        fee_bps=fee_bps,
+        slippage_bps=slip_bps,
+        protections_status=prot,
+    )
+    return {
+        "symbol": symbol.upper(),
+        "interval": interval,
+        "source": source,
+        "paper_only": True,
+        "decision": card,
+    }
+
+
+@app.post("/api/tournament/v9-benchmark")
+def tournament_v9_benchmark_endpoint(
+    payload: dict[str, Any] | None = None,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Run honest purged walk-forward + 2x-cost + DSR comparison: v9 vs v8 vs Buy-and-Hold."""
+    require_token(authorization)
+    body = payload or {}
+    symbol = str(body.get("symbol") or "BTCUSDT").strip().upper()
+    interval = str(body.get("interval") or "5m").strip()
+    limit = max(160, min(int(body.get("limit") or 360), 1000))
+    fee_bps = float(body.get("fee_bps", 4.0))
+    slippage_bps = float(body.get("slippage_bps", 3.0))
+    n_folds = max(2, min(int(body.get("n_folds") or 3), 5))
+    candles, source, _ = load_market_candles(symbol=symbol, interval=interval, limit=limit)
+    if len(candles) < 120:
+        candles = synthetic_candles(max(limit, 300))
+        source = "synthetic"
+    res = run_v9_vs_v8_benchmark(
+        candles,
+        symbol=symbol,
+        interval=interval,
+        source=source,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        n_folds=n_folds,
+    )
+    for sid, st in res.get("per_skill_oos", {}).items():
+        skill_registry.update_oos_stats(
+            sid,
+            expectancy_pct=st["expectancy_pct"],
+            sharpe_2x=st["sharpe_2x"],
+            win_rate=st["win_rate"],
+            trades=st["trades"],
+        )
+    return res
 
 
 # Serve built frontend dist on the same port when present

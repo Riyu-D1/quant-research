@@ -27,7 +27,7 @@ from .patterns import analyze_bar, detect_htf_context
 from .risk_guard import GlobalRiskGuard
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "chart-agent-lab-mcp", "version": "8.0.0"}
+SERVER_INFO = {"name": "chart-agent-lab-mcp", "version": "9.0.0"}
 
 
 def _tool_spec(name: str, description: str, properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -257,6 +257,20 @@ MCP_TOOLS: list[dict[str, Any]] = [
         },
         required=["code"],
     ),
+    _tool_spec(
+        "list_trading_skills",
+        "List all pluggable Agent Trading Skill Packs with allowed regimes, exit templates, live/OOS expectancy, and Bayesian pruning status.",
+        {},
+    ),
+    _tool_spec(
+        "toggle_trading_skill",
+        "Enable or disable a pluggable Agent Trading Skill Pack by id.",
+        {
+            "skill_id": {"type": "string", "description": "Skill pack id (e.g. liquidity_sweep_smc, vwap_mean_reversion)."},
+            "enabled": {"type": "boolean", "description": "Optional explicit enabled flag; omit to toggle."},
+        },
+        required=["skill_id"],
+    ),
 ]
 
 
@@ -270,11 +284,13 @@ class MCPChartServer:
         get_memory: Callable[[], TradeMemory],
         get_swarm_state: Callable[[], dict[str, Any]],
         get_fees: Callable[[], tuple[float, float]] | None = None,
+        get_skill_registry: Callable[[], Any] | None = None,
     ) -> None:
         self._get_risk_guard = get_risk_guard
         self._get_memory = get_memory
         self._get_swarm_state = get_swarm_state
         self._get_fees = get_fees or (lambda: (10.0, 5.0))
+        self._get_skill_registry = get_skill_registry
         self.sessions: dict[str, dict[str, Any]] = {}
         self.queues: dict[str, asyncio.Queue[str]] = {}
         self.recent_calls: list[dict[str, Any]] = []
@@ -491,6 +507,16 @@ class MCPChartServer:
                 slippage_bps=slippage_bps,
                 n_splits=max(1, min(5, int(args.get("n_splits", 3)))),
             )
+        elif name == "list_trading_skills":
+            reg = self._get_skill_registry() if self._get_skill_registry else None
+            result = {"skills": reg.list_skills() if reg else [], "paper_only": True}
+        elif name == "toggle_trading_skill":
+            reg = self._get_skill_registry() if self._get_skill_registry else None
+            if reg is None:
+                raise ValueError("Skill registry is not configured")
+            sid = str(args.get("skill_id", "")).strip()
+            en = args.get("enabled") if "enabled" in args else None
+            result = {"skill": reg.toggle_skill(sid, enabled=en), "paper_only": True}
         else:
             raise KeyError(f"Unknown MCP tool: {name}")
 

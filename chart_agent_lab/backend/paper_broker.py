@@ -194,6 +194,25 @@ class ProPaperBroker:
         pos_cols = {row[1] for row in self.conn.execute("PRAGMA table_info(positions)").fetchall()}
         if "entry_fee" not in pos_cols:
             self.conn.execute("ALTER TABLE positions ADD COLUMN entry_fee REAL NOT NULL DEFAULT 0.0")
+        for col_name, col_ddl in (
+            ("initial_risk", "REAL"),
+            ("breakeven_r", "REAL"),
+            ("scale_out_r", "REAL"),
+            ("scale_out_fraction", "REAL"),
+            ("breakeven_done", "INTEGER NOT NULL DEFAULT 0"),
+            ("scale_out_done", "INTEGER NOT NULL DEFAULT 0"),
+            ("realized_partial_pnl", "REAL NOT NULL DEFAULT 0.0"),
+        ):
+            if col_name not in pos_cols:
+                self.conn.execute(f"ALTER TABLE positions ADD COLUMN {col_name} {col_ddl}")
+        ord_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(working_orders)").fetchall()}
+        for col_name, col_ddl in (
+            ("breakeven_r", "REAL"),
+            ("scale_out_r", "REAL"),
+            ("scale_out_fraction", "REAL"),
+        ):
+            if col_name not in ord_cols:
+                self.conn.execute(f"ALTER TABLE working_orders ADD COLUMN {col_name} {col_ddl}")
         row = self.conn.execute("SELECT id FROM broker_state WHERE id = 1").fetchone()
         if row is None:
             now = time.time()
@@ -333,8 +352,13 @@ class ProPaperBroker:
         session: str = "Off-hours",
         regime: str = "Low-Vol Range",
         reduce_only: bool = False,
+        breakeven_r: float | None = None,
+        scale_out_r: float | None = None,
+        scale_out_fraction: float | None = None,
+        notes: str = "",
     ) -> dict[str, Any]:
         """Submit a Market, Limit, Stop-Limit, or Bracket paper order."""
+        _ = notes
         with self._lock:
             return self._place_order_locked(
                 symbol=symbol,
@@ -352,6 +376,9 @@ class ProPaperBroker:
                 session=session,
                 regime=regime,
                 reduce_only=reduce_only,
+                breakeven_r=breakeven_r,
+                scale_out_r=scale_out_r,
+                scale_out_fraction=scale_out_fraction,
             )
 
     def _place_order_locked(
@@ -372,6 +399,9 @@ class ProPaperBroker:
         session: str = "Off-hours",
         regime: str = "Low-Vol Range",
         reduce_only: bool = False,
+        breakeven_r: float | None = None,
+        scale_out_r: float | None = None,
+        scale_out_fraction: float | None = None,
     ) -> dict[str, Any]:
         sym = symbol.strip().upper()
         norm_side = "long" if side.strip().lower() in {"buy", "long"} else "short"
@@ -404,6 +434,9 @@ class ProPaperBroker:
                 regime=regime,
                 reduce_only=reduce_only,
                 reason="market_fill",
+                breakeven_r=breakeven_r,
+                scale_out_r=scale_out_r,
+                scale_out_fraction=scale_out_fraction,
             )
             self._record_equity_point(now_ms)
             self.conn.commit()
@@ -422,8 +455,9 @@ class ProPaperBroker:
             """INSERT INTO working_orders(
                    id, symbol, side, order_type, qty, limit_price, stop_price,
                    take_profit, stop_loss, trailing_stop_pct, status, parent_id,
-                   reduce_only, triggered, session, regime, created_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, 0, ?, ?, ?)""",
+                   reduce_only, triggered, session, regime, created_at,
+                   breakeven_r, scale_out_r, scale_out_fraction
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, 0, ?, ?, ?, ?, ?, ?)""",
             (
                 oid,
                 sym,
@@ -439,6 +473,9 @@ class ProPaperBroker:
                 session,
                 regime,
                 now_ms,
+                float(breakeven_r) if breakeven_r is not None else None,
+                float(scale_out_r) if scale_out_r is not None else None,
+                float(scale_out_fraction) if scale_out_fraction is not None else None,
             ),
         )
         self.conn.commit()
@@ -470,6 +507,9 @@ class ProPaperBroker:
         regime: str,
         reduce_only: bool,
         reason: str,
+        breakeven_r: float | None = None,
+        scale_out_r: float | None = None,
+        scale_out_fraction: float | None = None,
     ) -> dict[str, Any]:
         exec_res = estimate_execution_price(
             side,
@@ -527,11 +567,13 @@ class ProPaperBroker:
                     if side == "long"
                     else fill_px * (1.0 + trailing_stop_pct / 100.0)
                 )
+            init_risk = abs(fill_px - float(eff_sl)) if eff_sl is not None else None
             self.conn.execute(
                 """INSERT INTO positions(
                        symbol, side, qty, entry_price, stop_loss, take_profit,
-                       trailing_stop_pct, trailing_anchor, opened_at, session, regime, notes, entry_fee
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       trailing_stop_pct, trailing_anchor, opened_at, session, regime, notes, entry_fee,
+                       initial_risk, breakeven_r, scale_out_r, scale_out_fraction, breakeven_done, scale_out_done
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)""",
                 (
                     symbol,
                     side,
@@ -546,6 +588,10 @@ class ProPaperBroker:
                     regime,
                     reason,
                     fee_usd,
+                    init_risk,
+                    float(breakeven_r) if breakeven_r is not None else None,
+                    float(scale_out_r) if scale_out_r is not None else None,
+                    float(scale_out_fraction) if scale_out_fraction is not None else None,
                 ),
             )
         self._update_cash(st["cash"] - notional - fee_usd, st["realized_pnl"] - fee_usd)
@@ -585,14 +631,15 @@ class ProPaperBroker:
         st = self._get_state_row()
         self._update_cash(st["cash"] + released_basis + net_pnl, st["realized_pnl"] + net_pnl)
 
+        prior_partial = float(pos["realized_partial_pnl"] or 0.0)
         rem_qty = total_qty - q
         if rem_qty <= 1e-9:
             self.conn.execute("DELETE FROM positions WHERE symbol = ?", (sym,))
         else:
             rem_entry_fee = max(0.0, pos_entry_fee - entry_fee_part)
             self.conn.execute(
-                "UPDATE positions SET qty = ?, entry_fee = ? WHERE symbol = ?",
-                (rem_qty, rem_entry_fee, sym),
+                "UPDATE positions SET qty = ?, entry_fee = ?, realized_partial_pnl = ? WHERE symbol = ?",
+                (rem_qty, rem_entry_fee, round(prior_partial + roundtrip_net_pnl, 6), sym),
             )
 
         tid = f"trd-{uuid.uuid4().hex[:8]}"
@@ -631,6 +678,7 @@ class ProPaperBroker:
             "entry_fee_usd": round(entry_fee_part, 4),
             "net_pnl": round(net_pnl, 4),
             "roundtrip_net_pnl": round(roundtrip_net_pnl, 4),
+            "total_position_pnl": round(prior_partial + roundtrip_net_pnl, 4),
             "reason": reason,
             "session": str(pos["session"]),
             "regime": str(pos["regime"]),
@@ -742,10 +790,17 @@ class ProPaperBroker:
         *,
         orderbook: dict[str, Any] | None = None,
         bar_duration_ms: int = 0,
+        allow_new_entries: bool = True,
     ) -> list[dict[str, Any]]:
         """Causally advance working orders, bracket TP/SL, and trailing stops on a closed bar."""
         with self._lock:
-            return self._process_bar_locked(symbol, candle, orderbook=orderbook, bar_duration_ms=bar_duration_ms)
+            return self._process_bar_locked(
+                symbol,
+                candle,
+                orderbook=orderbook,
+                bar_duration_ms=bar_duration_ms,
+                allow_new_entries=allow_new_entries,
+            )
 
     def _process_bar_locked(
         self,
@@ -754,11 +809,13 @@ class ProPaperBroker:
         *,
         orderbook: dict[str, Any] | None = None,
         bar_duration_ms: int = 0,
+        allow_new_entries: bool = True,
     ) -> list[dict[str, Any]]:
         sym = symbol.strip().upper()
         self._mark_prices[sym] = float(candle.close)
         events: list[dict[str, Any]] = []
         ts_ms = int(candle.open_time)
+        filled_on_this_bar = False
 
         # 1. Evaluate working orders for this symbol
         orders = self.conn.execute(
@@ -793,6 +850,10 @@ class ProPaperBroker:
                     is_maker = False
 
             if filled_px is not None:
+                if not allow_new_entries and not bool(o["reduce_only"]):
+                    cur_pos = self.conn.execute("SELECT side FROM positions WHERE symbol = ?", (sym,)).fetchone()
+                    if cur_pos is None or str(cur_pos["side"]) == side:
+                        continue
                 self.conn.execute("UPDATE working_orders SET status = 'filled' WHERE id = ?", (o["id"],))
                 fill = self._fill_entry_or_reduce(
                     symbol=sym,
@@ -809,8 +870,12 @@ class ProPaperBroker:
                     regime=str(o["regime"]),
                     reduce_only=bool(o["reduce_only"]),
                     reason=f"{otype}_fill",
+                    breakeven_r=o["breakeven_r"],
+                    scale_out_r=o["scale_out_r"],
+                    scale_out_fraction=o["scale_out_fraction"],
                 )
                 events.append({"event": "order_filled", "order_id": o["id"], **fill})
+                filled_on_this_bar = True
 
         # 2. Evaluate open position trailing stop + bracket SL/TP (conservative: SL checked before TP)
         pos = self.conn.execute("SELECT * FROM positions WHERE symbol = ?", (sym,)).fetchone()
@@ -826,9 +891,9 @@ class ProPaperBroker:
             tr_pct = float(pos["trailing_stop_pct"]) if pos["trailing_stop_pct"] is not None else None
             anchor = float(pos["trailing_anchor"]) if pos["trailing_anchor"] is not None else float(pos["entry_price"])
 
-            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms), intrabar high/low may
-            # predate entry; evaluate stops/TPs strictly against post-entry candle.close at bar close.
-            mid_candle = ts_ms < int(pos["opened_at"])
+            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms) or an order filled intrabar
+            # on this bar, intrabar high/low may predate entry; evaluate strictly against candle.close.
+            mid_candle = (ts_ms < int(pos["opened_at"])) or filled_on_this_bar
             eval_open = candle.close if mid_candle else candle.open
             eval_high = candle.close if mid_candle else candle.high
             eval_low = candle.close if mid_candle else candle.low
@@ -877,24 +942,68 @@ class ProPaperBroker:
                     reason=hit_reason,
                 )
                 events.append({"event": "position_closed", **closed})
-            elif tr_pct is not None and tr_pct > 0:
-                # Ratchet trailing stop causally for subsequent bars
-                if side == "long" and eval_high > anchor:
-                    new_anchor = eval_high
-                    new_sl = new_anchor * (1.0 - tr_pct / 100.0)
-                    if sl is None or new_sl > sl:
+            else:
+                # Asymmetric exit management (strictly causal on post-entry bar):
+                # 1. Partial scale-out at +scale_out_r * initial_risk
+                init_risk = float(pos["initial_risk"]) if pos["initial_risk"] is not None else 0.0
+                entry_px = float(pos["entry_price"])
+                be_r = float(pos["breakeven_r"]) if pos["breakeven_r"] is not None else None
+                so_r = float(pos["scale_out_r"]) if pos["scale_out_r"] is not None else None
+                so_frac = float(pos["scale_out_fraction"]) if pos["scale_out_fraction"] is not None else None
+                be_done = int(pos["breakeven_done"] or 0)
+                so_done = int(pos["scale_out_done"] or 0)
+
+                if init_risk > 0 and so_r is not None and so_r > 0 and not so_done and so_frac and 0.05 <= so_frac <= 0.9:
+                    so_px = entry_px + so_r * init_risk if side == "long" else entry_px - so_r * init_risk
+                    hit_so = (eval_high >= so_px) if side == "long" else (eval_low <= so_px)
+                    if hit_so:
+                        close_qty = round(float(pos["qty"]) * so_frac, 6)
+                        if close_qty > 0 and close_qty < float(pos["qty"]):
+                            fee_usd = (close_qty * so_px) * (self.maker_fee_bps / 10_000.0)
+                            partial = self._reduce_position_row(
+                                pos,
+                                close_qty=close_qty,
+                                exit_price=so_px,
+                                fee_usd=fee_usd,
+                                ts_ms=exit_ts_ms,
+                                reason="partial_scale_out",
+                            )
+                            self.conn.execute("UPDATE positions SET scale_out_done = 1 WHERE symbol = ?", (sym,))
+                            events.append({"event": "partial_scale_out", **partial})
+
+                # 2. Automatic move-to-breakeven at +breakeven_r * initial_risk
+                if init_risk > 0 and be_r is not None and be_r > 0 and not be_done:
+                    be_trigger = entry_px + be_r * init_risk if side == "long" else entry_px - be_r * init_risk
+                    hit_be = (eval_high >= be_trigger) if side == "long" else (eval_low <= be_trigger)
+                    if hit_be and (
+                        (side == "long" and (sl is None or entry_px > sl))
+                        or (side == "short" and (sl is None or entry_px < sl))
+                    ):
+                        sl = entry_px
                         self.conn.execute(
-                            "UPDATE positions SET stop_loss = ?, trailing_anchor = ? WHERE symbol = ?",
-                            (round(new_sl, 6), round(new_anchor, 6), sym),
+                            "UPDATE positions SET stop_loss = ?, breakeven_done = 1 WHERE symbol = ?",
+                            (round(entry_px, 6), sym),
                         )
-                elif side == "short" and eval_low < anchor:
-                    new_anchor = eval_low
-                    new_sl = new_anchor * (1.0 + tr_pct / 100.0)
-                    if sl is None or new_sl < sl:
-                        self.conn.execute(
-                            "UPDATE positions SET stop_loss = ?, trailing_anchor = ? WHERE symbol = ?",
-                            (round(new_sl, 6), round(new_anchor, 6), sym),
-                        )
+                        events.append({"event": "moved_to_breakeven", "symbol": sym, "stop_loss": round(entry_px, 6)})
+
+                # 3. Ratchet trailing stop causally for subsequent bars
+                if tr_pct is not None and tr_pct > 0:
+                    if side == "long" and eval_high > anchor:
+                        new_anchor = eval_high
+                        new_sl = new_anchor * (1.0 - tr_pct / 100.0)
+                        if sl is None or new_sl > sl:
+                            self.conn.execute(
+                                "UPDATE positions SET stop_loss = ?, trailing_anchor = ? WHERE symbol = ?",
+                                (round(new_sl, 6), round(new_anchor, 6), sym),
+                            )
+                    elif side == "short" and eval_low < anchor:
+                        new_anchor = eval_low
+                        new_sl = new_anchor * (1.0 + tr_pct / 100.0)
+                        if sl is None or new_sl < sl:
+                            self.conn.execute(
+                                "UPDATE positions SET stop_loss = ?, trailing_anchor = ? WHERE symbol = ?",
+                                (round(new_sl, 6), round(new_anchor, 6), sym),
+                            )
 
         self._record_equity_point(ts_ms)
         self.conn.commit()

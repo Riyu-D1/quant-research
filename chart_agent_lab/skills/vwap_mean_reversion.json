@@ -1,0 +1,22 @@
+{
+  "id": "vwap_mean_reversion",
+  "name": "VWAP Mean Reversion",
+  "category": "mean_reversion",
+  "description": "Fades stretched 1.8+ standard-deviation moves away from rolling VWAP back toward fair value. Strictly restricted to Range regimes.",
+  "allowed_regimes": [
+    "Low-Vol Range",
+    "High-Vol Range"
+  ],
+  "min_confluence": 58.0,
+  "min_net_rr": 1.5,
+  "stop_atr_mult": 1.1,
+  "target_atr_mult": 2.1,
+  "exit_template": {
+    "breakeven_r": 1.0,
+    "scale_out_r": 1.25,
+    "scale_out_fraction": 0.5,
+    "trailing_atr_mult": 1.0,
+    "exit_style": "range_mean"
+  },
+  "default_enabled": true
+}

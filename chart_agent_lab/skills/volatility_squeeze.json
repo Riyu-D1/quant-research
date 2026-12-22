@@ -1,0 +1,23 @@
+{
+  "id": "volatility_squeeze",
+  "name": "Volatility Squeeze",
+  "category": "trend",
+  "description": "Bollinger-inside-Keltner compression release firing in the direction of higher-timeframe trend. Blocked in Low-Vol Range.",
+  "allowed_regimes": [
+    "Trending Up",
+    "Trending Down",
+    "High-Vol Range"
+  ],
+  "min_confluence": 62.0,
+  "min_net_rr": 1.7,
+  "stop_atr_mult": 1.2,
+  "target_atr_mult": 2.8,
+  "exit_template": {
+    "breakeven_r": 1.0,
+    "scale_out_r": 1.5,
+    "scale_out_fraction": 0.4,
+    "trailing_atr_mult": 1.45,
+    "exit_style": "trend_runner"
+  },
+  "default_enabled": true
+}

@@ -69,13 +69,16 @@ class BackgroundPricePoller:
             else:
                 self._active_feeds[sym] = cur - 1
 
-    def mark_bar_processed(self, symbol: str, open_time_ms: int) -> None:
-        """Record that an active chart feed already processed `open_time_ms` for `symbol`."""
+    def mark_bar_processed(self, symbol: str, open_time_ms: int, bar_duration_ms: int = 60_000) -> bool:
+        """Atomically claim `open_time_ms + bar_duration_ms` for `symbol`; returns False if already processed."""
         sym = symbol.strip().upper()
+        bar_close_ms = int(open_time_ms) + max(0, int(bar_duration_ms))
         with self._lock:
             prev = self._last_processed_ts.get(sym, -1)
-            if open_time_ms > prev:
-                self._last_processed_ts[sym] = int(open_time_ms)
+            if bar_close_ms <= prev:
+                return False
+            self._last_processed_ts[sym] = bar_close_ms
+            return True
 
     def active_feed_symbols(self) -> list[str]:
         with self._lock:
@@ -121,13 +124,14 @@ class BackgroundPricePoller:
                 if bar is None:
                     continue
                 bar_ts = int(bar.open_time)
+                bar_close_ts = bar_ts + 60_000
                 with self._lock:
                     # Skip if an active feed registered mid-poll or bar was already processed
                     if self._active_feeds.get(sym, 0) > 0:
                         continue
-                    if bar_ts <= self._last_processed_ts.get(sym, -1):
+                    if bar_close_ts <= self._last_processed_ts.get(sym, -1):
                         continue
-                    self._last_processed_ts[sym] = bar_ts
+                    self._last_processed_ts[sym] = bar_close_ts
 
                 if self.risk_guard is not None:
                     self.risk_guard.process_candle(
@@ -138,7 +142,10 @@ class BackgroundPricePoller:
                         candle_open_ms=bar_ts,
                     )
 
-                events = self.broker.process_bar(sym, bar, bar_duration_ms=60_000)
+                allow_new = True
+                if self.risk_guard is not None and hasattr(self.risk_guard, "protections"):
+                    allow_new = not bool(self.risk_guard.protections.check(sym).get("blocked"))
+                events = self.broker.process_bar(sym, bar, bar_duration_ms=60_000, allow_new_entries=allow_new)
                 for ev in events:
                     ev_copy = {**ev, "poller": True, "ts": time.time()}
                     all_events.append(ev_copy)
@@ -162,6 +169,14 @@ class BackgroundPricePoller:
                             pnl_pct,
                             pnl_pct / 0.01,
                             persist_broker=self.broker,
+                        )
+                    if ev.get("event") == "position_closed" and self.risk_guard is not None and hasattr(self.risk_guard, "protections"):
+                        total_pnl = float(ev.get("total_position_pnl", ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0))))
+                        self.risk_guard.protections.record_trade_outcome(
+                            sym,
+                            net_pnl=total_pnl,
+                            reason=str(ev.get("reason") or "close"),
+                            ts_ms=int(ev.get("closed_at") or time.time() * 1000),
                         )
                     if ev.get("event") == "position_closed" and self._on_position_closed is not None:
                         self._on_position_closed()

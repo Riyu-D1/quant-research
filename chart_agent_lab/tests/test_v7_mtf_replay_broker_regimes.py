@@ -342,7 +342,7 @@ def test_v7_fastapi_endpoints_and_mcp_mtf_tool():
 
     h = client.get("/api/health")
     assert h.status_code == 200
-    assert h.json()["version"] == "8.0.0"
+    assert h.json()["version"] == "9.0.0"
 
     mtf = client.get("/api/mtf/context", params={"symbol": "BTCUSDT", "interval": "5m", "source": "synthetic"})
     assert mtf.status_code == 200

@@ -9,10 +9,13 @@ SPEC_DIR = Path(SPECPATH).resolve()
 LAB_DIR = SPEC_DIR.parent
 REPO_ROOT = LAB_DIR.parent
 FRONTEND_DIST = LAB_DIR / "frontend" / "dist"
+SKILLS_DIR = LAB_DIR / "skills"
 
 datas = []
 if FRONTEND_DIST.exists():
     datas.append((str(FRONTEND_DIST), "frontend_dist"))
+if SKILLS_DIR.exists():
+    datas.append((str(SKILLS_DIR), "skills"))
 
 hiddenimports = [
     "uvicorn.logging",
@@ -42,6 +45,7 @@ hiddenimports = [
     "chart_agent_lab.backend.api",
     "chart_agent_lab.backend.autopilot",
     "chart_agent_lab.backend.config_store",
+    "chart_agent_lab.backend.confluence",
     "chart_agent_lab.backend.engine",
     "chart_agent_lab.backend.export_dataset",
     "chart_agent_lab.backend.learner",
@@ -57,6 +61,8 @@ hiddenimports = [
     "chart_agent_lab.backend.regimes",
     "chart_agent_lab.backend.replay",
     "chart_agent_lab.backend.risk_guard",
+    "chart_agent_lab.backend.sizing",
+    "chart_agent_lab.backend.skills",
     "chart_agent_lab.backend.strategy_sandbox",
     "chart_agent_lab.backend.swarm",
     "chart_agent_lab.backend.tournament",

@@ -36,13 +36,20 @@ type Props = {
   syncedTime?: number | null
   onCrosshairTime?: (timeSec: number | null) => void
   compact?: boolean
+  showAgentOverlays?: boolean
+  decisionSetup?: {
+    action: string
+    entry: number | null
+    stop: number | null
+    target: number | null
+  } | null
 }
 
 const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]
 const DEFAULT_LAYERS: OrderflowLayers = {
-  volumeProfile: true,
-  cvdPane: true,
-  footprintWalls: true,
+  volumeProfile: false,
+  cvdPane: false,
+  footprintWalls: false,
 }
 
 export function ChartCanvas({
@@ -56,10 +63,12 @@ export function ChartCanvas({
   sandboxPlots = [],
   htfZones = [],
   showHtfZones = true,
-  height = 460,
+  height = 0,
   syncedTime = null,
   onCrosshairTime,
   compact = false,
+  showAgentOverlays = false,
+  decisionSetup = null,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -67,36 +76,39 @@ export function ChartCanvas({
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const overlaySeriesRef = useRef<ISeriesApi<'Line'>[]>([])
   const htfPriceLinesRef = useRef<IPriceLine[]>([])
+  const setupLinesRef = useRef<IPriceLine[]>([])
   const onCrosshairRef = useRef(onCrosshairTime)
   onCrosshairRef.current = onCrosshairTime
   const [renderTick, setRenderTick] = useState(0)
-  const [dims, setDims] = useState({ width: 800, height })
+  const [dims, setDims] = useState({ width: 800, height: height || 540 })
   const colorOf = (name: string, fallback = '#68d5bc') => replay?.agents[name]?.color || AGENT_COLORS[name] || fallback
 
   // Initialize lightweight-charts once
   useEffect(() => {
     if (!containerRef.current) return
+    const initH = height > 0 ? height : (wrapRef.current?.clientHeight || 540)
     const chart = createChart(containerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: '#0c121d' },
-        textColor: '#98a2b3',
-        fontFamily: "'DM Mono', monospace",
+        background: { type: ColorType.Solid, color: '#0b0e14' },
+        textColor: '#a4b0c2',
+        fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
+        fontSize: 11,
       },
       grid: {
-        vertLines: { color: '#172233' },
-        horzLines: { color: '#172233' },
+        vertLines: { color: 'rgba(255, 255, 255, 0.045)' },
+        horzLines: { color: 'rgba(255, 255, 255, 0.045)' },
       },
       crosshair: { mode: 0 },
-      rightPriceScale: { borderColor: '#1d2c40' },
-      timeScale: { borderColor: '#1d2c40', timeVisible: true, secondsVisible: false },
-      height,
+      rightPriceScale: { borderColor: 'rgba(255, 255, 255, 0.08)' },
+      timeScale: { borderColor: 'rgba(255, 255, 255, 0.08)', timeVisible: true, secondsVisible: false },
+      height: initH,
     })
     const series = chart.addCandlestickSeries({
-      upColor: '#43d19e',
-      downColor: '#ef6b73',
+      upColor: '#22c55e',
+      downColor: '#ef4444',
       borderVisible: false,
-      wickUpColor: '#43d19e',
-      wickDownColor: '#ef6b73',
+      wickUpColor: '#22c55e',
+      wickDownColor: '#ef4444',
     })
     chartRef.current = chart
     seriesRef.current = series
@@ -112,13 +124,15 @@ export function ChartCanvas({
 
     const onResize = () => {
       if (!containerRef.current) return
-      const w = containerRef.current.clientWidth || 800
-      chart.applyOptions({ width: w, height })
-      setDims({ width: w, height })
+      const w = wrapRef.current?.clientWidth || containerRef.current.clientWidth || 800
+      const h = height > 0 ? height : Math.max(320, wrapRef.current?.clientHeight || 540)
+      chart.applyOptions({ width: w, height: h })
+      setDims({ width: w, height: h })
       bump()
     }
     onResize()
     const ro = new ResizeObserver(onResize)
+    if (wrapRef.current) ro.observe(wrapRef.current)
     ro.observe(containerRef.current)
     window.addEventListener('resize', onResize)
 
@@ -130,6 +144,57 @@ export function ChartCanvas({
       seriesRef.current = null
     }
   }, [height])
+
+  // Render clean consensus Decision Setup lines (Entry / Stop / Target)
+  useEffect(() => {
+    const series = seriesRef.current
+    if (!series) return
+    for (const ln of setupLinesRef.current) {
+      try {
+        series.removePriceLine(ln)
+      } catch {
+        // ignore
+      }
+    }
+    setupLinesRef.current = []
+    if (!decisionSetup || decisionSetup.action === 'NO TRADE') return
+    if (decisionSetup.entry) {
+      setupLinesRef.current.push(
+        series.createPriceLine({
+          price: decisionSetup.entry,
+          color: '#4c8dff',
+          lineWidth: 1,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: `Entry (${decisionSetup.action})`,
+        })
+      )
+    }
+    if (decisionSetup.stop) {
+      setupLinesRef.current.push(
+        series.createPriceLine({
+          price: decisionSetup.stop,
+          color: '#ef4444',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'Stop',
+        })
+      )
+    }
+    if (decisionSetup.target) {
+      setupLinesRef.current.push(
+        series.createPriceLine({
+          price: decisionSetup.target,
+          color: '#22c55e',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'Target',
+        })
+      )
+    }
+  }, [decisionSetup])
 
   // Push visible candles & native trade markers into lightweight-charts
   useEffect(() => {
@@ -330,9 +395,21 @@ export function ChartCanvas({
   const plotRight = Math.max(100, dims.width - 68)
 
   return (
-    <div ref={wrapRef} className="chart-wrap" data-render-tick={renderTick}>
-      <div ref={containerRef} className="chart" />
-      <svg className="chart-overlay" width={dims.width} height={dims.height} viewBox={`0 0 ${dims.width} ${dims.height}`}>
+    <div
+      ref={wrapRef}
+      className="chart-wrap"
+      style={{ position: 'relative', width: '100%', height: height > 0 ? `${height}px` : '100%' }}
+      data-render-tick={renderTick}
+    >
+      <div ref={containerRef} className="chart" style={{ width: '100%', height: '100%' }} />
+      {showAgentOverlays && (
+      <svg
+        className="chart-overlay"
+        style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+        width={dims.width}
+        height={dims.height}
+        viewBox={`0 0 ${dims.width} ${dims.height}`}
+      >
         {/* 1. Shaded Zones (FVG, Order Blocks, Demand/Supply) */}
         {visibleDrawings
           .filter(d => d.kind === 'zone')
@@ -705,6 +782,7 @@ export function ChartCanvas({
           return <line x1={sx} y1={0} x2={sx} y2={dims.height} stroke="#94a3b8" strokeOpacity={0.55} strokeDasharray="3 3" strokeWidth={1} />
         })()}
       </svg>
+      )}
 
       {/* Synchronized CVD & Bar Delta Sub-Pane */}
       {orderflowLayers.cvdPane && orderflow && orderflow.bars.length > 0 && (() => {
