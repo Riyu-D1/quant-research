@@ -795,12 +795,37 @@ def _simulate_v9_skills_oos(
     for sp in splits:
         fold_candles = candles[: sp.test_end]
         pos: dict[str, Any] | None = None
+        pending_entry: dict[str, Any] | None = None
         cooldown_until_bar = -1
         recent_stops: list[int] = []
 
         for idx in range(sp.test_start, sp.test_end):
             c = fold_candles[idx]
             prev_eq = equity
+
+            # 0. Fill queued entry at this bar's open (matching v8 next-open execution)
+            if pos is None and pending_entry is not None:
+                open_px = max(float(c.open), 1e-9)
+                side = pending_entry["side"]
+                risk_dist = float(pending_entry["init_risk"])
+                reward_dist = float(pending_entry["init_reward"])
+                qty_frac = float(pending_entry["qty_frac"])
+                entry_cost_ret = -rt_cost_frac * qty_frac
+                equity *= 1.0 + entry_cost_ret
+                pos = {
+                    "skill_id": pending_entry["skill_id"],
+                    "side": side,
+                    "entry": open_px,
+                    "stop": open_px - risk_dist if side == "long" else open_px + risk_dist,
+                    "target": open_px + reward_dist if side == "long" else open_px - reward_dist,
+                    "init_risk": risk_dist,
+                    "qty_frac": qty_frac,
+                    "exit_template": pending_entry["exit_template"],
+                    "be_done": False,
+                    "scale_out_done": False,
+                    "realized_ret": entry_cost_ret,
+                }
+                pending_entry = None
 
             # 1. Manage open position strictly causally on bar `idx`
             if pos is not None:
@@ -820,11 +845,12 @@ def _simulate_v9_skills_oos(
                     raw_ret = ((exit_px - entry) / entry) if side == "long" else ((entry - exit_px) / entry)
                     net_ret = raw_ret * qty_frac
                     equity *= 1.0 + net_ret
-                    trade_pnls.append(net_ret)
-                    per_skill_pnls[pos["skill_id"]].append(net_ret)
+                    total_trade_ret = float(pos.get("realized_ret", 0.0)) + net_ret
+                    trade_pnls.append(total_trade_ret)
+                    per_skill_pnls[pos["skill_id"]].append(total_trade_ret)
                     st = skill_stats[pos["skill_id"]]
                     st[0] += 1
-                    if net_ret > 0:
+                    if total_trade_ret > 0:
                         st[1] += 1
                     else:
                         recent_stops.append(idx)
@@ -835,11 +861,12 @@ def _simulate_v9_skills_oos(
                     raw_ret = ((exit_px - entry) / entry) if side == "long" else ((entry - exit_px) / entry)
                     net_ret = raw_ret * qty_frac
                     equity *= 1.0 + net_ret
-                    trade_pnls.append(net_ret)
-                    per_skill_pnls[pos["skill_id"]].append(net_ret)
+                    total_trade_ret = float(pos.get("realized_ret", 0.0)) + net_ret
+                    trade_pnls.append(total_trade_ret)
+                    per_skill_pnls[pos["skill_id"]].append(total_trade_ret)
                     st = skill_stats[pos["skill_id"]]
                     st[0] += 1
-                    if net_ret > 0:
+                    if total_trade_ret > 0:
                         st[1] += 1
                     cooldown_until_bar = idx + 1
                     pos = None
@@ -854,6 +881,7 @@ def _simulate_v9_skills_oos(
                             raw_ret = ((so_px - entry) / entry) if side == "long" else ((entry - so_px) / entry)
                             net_ret = (raw_ret - rt_cost_frac) * part_frac
                             equity *= 1.0 + net_ret
+                            pos["realized_ret"] = float(pos.get("realized_ret", 0.0)) + net_ret
                             pos["qty_frac"] = qty_frac * (1.0 - so_frac)
                             pos["scale_out_done"] = True
                     # Move to breakeven at +breakeven_r
@@ -912,20 +940,14 @@ def _simulate_v9_skills_oos(
                         max_trade_risk_pct=2.0,
                     )
                     qty_frac = min(0.95, float(sz["notional"]) / max(equity, 1e-9))
-                    if qty_frac > 0.01:
-                        # Deduct entry cost
-                        equity *= 1.0 - rt_cost_frac * qty_frac
-                        pos = {
+                    if qty_frac > 0.01 and idx + 1 < sp.test_end:
+                        pending_entry = {
                             "skill_id": best_sig.skill_id,
                             "side": best_sig.direction,
-                            "entry": best_sig.entry,
-                            "stop": best_sig.stop,
-                            "target": best_sig.target,
                             "init_risk": abs(best_sig.entry - best_sig.stop),
+                            "init_reward": abs(best_sig.target - best_sig.entry),
                             "qty_frac": qty_frac,
                             "exit_template": best_sig.exit_template or {},
-                            "be_done": False,
-                            "scale_out_done": False,
                         }
 
             bar_ret = (equity / max(prev_eq, 1e-9)) - 1.0
@@ -942,8 +964,9 @@ def _simulate_v9_skills_oos(
             raw_ret = ((exit_px - entry) / entry) if side == "long" else ((entry - exit_px) / entry)
             net_ret = raw_ret * pos["qty_frac"]
             equity *= 1.0 + net_ret
-            trade_pnls.append(net_ret)
-            per_skill_pnls[pos["skill_id"]].append(net_ret)
+            total_trade_ret = float(pos.get("realized_ret", 0.0)) + net_ret
+            trade_pnls.append(total_trade_ret)
+            per_skill_pnls[pos["skill_id"]].append(total_trade_ret)
             peak = max(peak, equity)
             max_dd = min(max_dd, equity / max(peak, 1e-9) - 1.0)
 
