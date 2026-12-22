@@ -931,7 +931,13 @@ async def _build_live_agent_update(
         )
         if expose_alerts and price_poller.mark_bar_processed(symbol, int(latest.open_time)):
             bar_dur = interval_milliseconds(interval) if interval else 60_000
-            for ev in pro_broker.process_bar(symbol, latest, bar_duration_ms=bar_dur):
+            for ev in pro_broker.process_bar(
+                symbol,
+                latest,
+                bar_duration_ms=bar_dur,
+                max_concurrent_positions=risk_guard.max_concurrent_positions,
+                emergency_paused=risk_guard.emergency_paused,
+            ):
                 if ev.get("event") == "position_closed":
                     notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
                     rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))
@@ -1022,7 +1028,7 @@ async def _build_live_agent_update(
                         )
                         existing_pos = None
                         _run_autopilot_drift_check()
-                    if existing_pos is None:
+                    if existing_pos is None and len(pro_broker.list_positions()) < risk_guard.max_concurrent_positions:
                         snap = pro_broker.snapshot()
                         risk_notional = max(float(snap.get("equity", 10_000.0)) * 0.02, 10.0)
                         qty = round(risk_notional / latest.close, 6)
@@ -1461,7 +1467,8 @@ def broker_state(authorization: str | None = Header(default=None)) -> dict[str, 
 @app.post("/api/broker/orders")
 def broker_place_order(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
     require_token(authorization)
-    if risk_guard.emergency_paused and not bool(payload.get("reduce_only", False)):
+    reduce_only = bool(payload.get("reduce_only", False))
+    if risk_guard.emergency_paused and not reduce_only:
         raise HTTPException(
             status_code=409,
             detail="Global Risk Guard emergency pause is active. Resume before placing new paper orders.",
@@ -1469,6 +1476,17 @@ def broker_place_order(payload: dict[str, Any], authorization: str | None = Head
     from . import api as external_api
 
     symbol = str(payload.get("symbol") or external_api.get_active_symbol() or "BTCUSDT").strip().upper()
+    if not reduce_only:
+        open_positions = pro_broker.list_positions()
+        has_sym_pos = any(str(p.get("symbol") or "").strip().upper() == symbol for p in open_positions)
+        if not has_sym_pos and len(open_positions) >= risk_guard.max_concurrent_positions:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Global Risk Guard max concurrent positions reached "
+                    f"({len(open_positions)}/{risk_guard.max_concurrent_positions})."
+                ),
+            )
     side = str(payload.get("side") or "long")
     order_type = str(payload.get("order_type") or "market")
     qty = float(payload.get("qty") or 0.0)

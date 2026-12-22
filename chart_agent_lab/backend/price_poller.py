@@ -150,7 +150,19 @@ class BackgroundPricePoller:
                             candle_open_ms=bar_ts,
                         )
 
-                    events = self.broker.process_bar(sym, bar, bar_duration_ms=60_000)
+                    max_pos = (
+                        int(self.risk_guard.max_concurrent_positions)
+                        if self.risk_guard is not None and hasattr(self.risk_guard, "max_concurrent_positions")
+                        else None
+                    )
+                    paused = bool(getattr(self.risk_guard, "emergency_paused", False)) if self.risk_guard is not None else False
+                    events = self.broker.process_bar(
+                        sym,
+                        bar,
+                        bar_duration_ms=60_000,
+                        max_concurrent_positions=max_pos,
+                        emergency_paused=paused,
+                    )
                     for ev in events:
                         ev_copy = {**ev, "poller": True, "ts": time.time()}
                         all_events.append(ev_copy)

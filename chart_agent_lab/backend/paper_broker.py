@@ -742,10 +742,19 @@ class ProPaperBroker:
         *,
         orderbook: dict[str, Any] | None = None,
         bar_duration_ms: int = 0,
+        max_concurrent_positions: int | None = None,
+        emergency_paused: bool = False,
     ) -> list[dict[str, Any]]:
         """Causally advance working orders, bracket TP/SL, and trailing stops on a closed bar."""
         with self._lock:
-            return self._process_bar_locked(symbol, candle, orderbook=orderbook, bar_duration_ms=bar_duration_ms)
+            return self._process_bar_locked(
+                symbol,
+                candle,
+                orderbook=orderbook,
+                bar_duration_ms=bar_duration_ms,
+                max_concurrent_positions=max_concurrent_positions,
+                emergency_paused=emergency_paused,
+            )
 
     def _process_bar_locked(
         self,
@@ -754,6 +763,8 @@ class ProPaperBroker:
         *,
         orderbook: dict[str, Any] | None = None,
         bar_duration_ms: int = 0,
+        max_concurrent_positions: int | None = None,
+        emergency_paused: bool = False,
     ) -> list[dict[str, Any]]:
         sym = symbol.strip().upper()
         self._mark_prices[sym] = float(candle.close)
@@ -794,6 +805,32 @@ class ProPaperBroker:
                     is_maker = True
 
             if filled_px is not None:
+                is_reduce = bool(o["reduce_only"])
+                if not is_reduce:
+                    existing_sym_pos = self.conn.execute(
+                        "SELECT symbol FROM positions WHERE symbol = ?",
+                        (sym,),
+                    ).fetchone()
+                    if emergency_paused:
+                        self.conn.execute("UPDATE working_orders SET status = 'rejected' WHERE id = ?", (o["id"],))
+                        events.append({
+                            "event": "order_rejected",
+                            "order_id": o["id"],
+                            "symbol": sym,
+                            "reason": "emergency_paused",
+                        })
+                        continue
+                    if existing_sym_pos is None and max_concurrent_positions is not None:
+                        open_count = int(self.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0])
+                        if open_count >= int(max_concurrent_positions):
+                            self.conn.execute("UPDATE working_orders SET status = 'rejected' WHERE id = ?", (o["id"],))
+                            events.append({
+                                "event": "order_rejected",
+                                "order_id": o["id"],
+                                "symbol": sym,
+                                "reason": "max_concurrent_positions",
+                            })
+                            continue
                 self.conn.execute("UPDATE working_orders SET status = 'filled' WHERE id = ?", (o["id"],))
                 fill = self._fill_entry_or_reduce(
                     symbol=sym,
@@ -808,10 +845,10 @@ class ProPaperBroker:
                     trailing_stop_pct=o["trailing_stop_pct"],
                     session=str(o["session"]),
                     regime=str(o["regime"]),
-                    reduce_only=bool(o["reduce_only"]),
+                    reduce_only=is_reduce,
                     reason=f"{otype}_fill",
                 )
-                if not bool(o["reduce_only"]):
+                if not is_reduce:
                     just_filled_in_bar = True
                 events.append({"event": "order_filled", "order_id": o["id"], **fill})
 
