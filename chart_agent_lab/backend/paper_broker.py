@@ -148,6 +148,7 @@ class ProPaperBroker:
                 triggered INTEGER NOT NULL DEFAULT 0,
                 session TEXT NOT NULL DEFAULT 'Off-hours',
                 regime TEXT NOT NULL DEFAULT 'Low-Vol Range',
+                notes TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS closed_trades (
@@ -164,7 +165,8 @@ class ProPaperBroker:
                 opened_at INTEGER NOT NULL,
                 closed_at INTEGER NOT NULL,
                 session TEXT NOT NULL DEFAULT 'Off-hours',
-                regime TEXT NOT NULL DEFAULT 'Low-Vol Range'
+                regime TEXT NOT NULL DEFAULT 'Low-Vol Range',
+                notes TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS equity_curve (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -190,10 +192,16 @@ class ProPaperBroker:
             );
             """
         )
-        # Migrate older positions tables lacking entry_fee
+        # Migrate older tables lacking entry_fee / notes
         pos_cols = {row[1] for row in self.conn.execute("PRAGMA table_info(positions)").fetchall()}
         if "entry_fee" not in pos_cols:
             self.conn.execute("ALTER TABLE positions ADD COLUMN entry_fee REAL NOT NULL DEFAULT 0.0")
+        ord_cols = {row[1] for row in self.conn.execute("PRAGMA table_info(working_orders)").fetchall()}
+        if "notes" not in ord_cols:
+            self.conn.execute("ALTER TABLE working_orders ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+        trd_cols = {row[1] for row in self.conn.execute("PRAGMA table_info(closed_trades)").fetchall()}
+        if "notes" not in trd_cols:
+            self.conn.execute("ALTER TABLE closed_trades ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
         row = self.conn.execute("SELECT id FROM broker_state WHERE id = 1").fetchone()
         if row is None:
             now = time.time()
@@ -282,7 +290,7 @@ class ProPaperBroker:
 
     def list_closed_trades(self, limit: int = 100) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT * FROM closed_trades ORDER BY closed_at DESC LIMIT ?",
+            "SELECT * FROM closed_trades ORDER BY closed_at DESC, rowid DESC LIMIT ?",
             (max(1, min(limit, 500)),),
         ).fetchall()
         return [dict(r) for r in rows]
@@ -333,6 +341,7 @@ class ProPaperBroker:
         session: str = "Off-hours",
         regime: str = "Low-Vol Range",
         reduce_only: bool = False,
+        notes: str = "",
     ) -> dict[str, Any]:
         """Submit a Market, Limit, Stop-Limit, or Bracket paper order."""
         with self._lock:
@@ -352,6 +361,7 @@ class ProPaperBroker:
                 session=session,
                 regime=regime,
                 reduce_only=reduce_only,
+                notes=notes,
             )
 
     def _place_order_locked(
@@ -372,6 +382,7 @@ class ProPaperBroker:
         session: str = "Off-hours",
         regime: str = "Low-Vol Range",
         reduce_only: bool = False,
+        notes: str = "",
     ) -> dict[str, Any]:
         sym = symbol.strip().upper()
         norm_side = "long" if side.strip().lower() in {"buy", "long"} else "short"
@@ -404,6 +415,7 @@ class ProPaperBroker:
                 regime=regime,
                 reduce_only=reduce_only,
                 reason="market_fill",
+                notes=notes,
             )
             self._record_equity_point(now_ms)
             self.conn.commit()
@@ -422,8 +434,8 @@ class ProPaperBroker:
             """INSERT INTO working_orders(
                    id, symbol, side, order_type, qty, limit_price, stop_price,
                    take_profit, stop_loss, trailing_stop_pct, status, parent_id,
-                   reduce_only, triggered, session, regime, created_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, 0, ?, ?, ?)""",
+                   reduce_only, triggered, session, regime, notes, created_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, 0, ?, ?, ?, ?)""",
             (
                 oid,
                 sym,
@@ -438,6 +450,7 @@ class ProPaperBroker:
                 1 if reduce_only else 0,
                 session,
                 regime,
+                str(notes or ""),
                 now_ms,
             ),
         )
@@ -470,6 +483,7 @@ class ProPaperBroker:
         regime: str,
         reduce_only: bool,
         reason: str,
+        notes: str = "",
     ) -> dict[str, Any]:
         exec_res = estimate_execution_price(
             side,
@@ -544,7 +558,7 @@ class ProPaperBroker:
                     ts_ms,
                     session,
                     regime,
-                    reason,
+                    str(notes or reason),
                     fee_usd,
                 ),
             )
@@ -596,11 +610,12 @@ class ProPaperBroker:
             )
 
         tid = f"trd-{uuid.uuid4().hex[:8]}"
+        pos_notes = str(pos["notes"] or "")
         self.conn.execute(
             """INSERT INTO closed_trades(
                    id, symbol, side, qty, entry_price, exit_price, gross_pnl,
-                   fees, net_pnl, reason, opened_at, closed_at, session, regime
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   fees, net_pnl, reason, opened_at, closed_at, session, regime, notes
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 tid,
                 sym,
@@ -616,6 +631,7 @@ class ProPaperBroker:
                 int(ts_ms),
                 str(pos["session"]),
                 str(pos["regime"]),
+                pos_notes,
             ),
         )
         return {
@@ -742,10 +758,21 @@ class ProPaperBroker:
         *,
         orderbook: dict[str, Any] | None = None,
         bar_duration_ms: int = 0,
+        max_concurrent_positions: int | None = None,
+        emergency_paused: bool = False,
+        close_only: bool = False,
     ) -> list[dict[str, Any]]:
         """Causally advance working orders, bracket TP/SL, and trailing stops on a closed bar."""
         with self._lock:
-            return self._process_bar_locked(symbol, candle, orderbook=orderbook, bar_duration_ms=bar_duration_ms)
+            return self._process_bar_locked(
+                symbol,
+                candle,
+                orderbook=orderbook,
+                bar_duration_ms=bar_duration_ms,
+                max_concurrent_positions=max_concurrent_positions,
+                emergency_paused=emergency_paused,
+                close_only=close_only,
+            )
 
     def _process_bar_locked(
         self,
@@ -754,6 +781,9 @@ class ProPaperBroker:
         *,
         orderbook: dict[str, Any] | None = None,
         bar_duration_ms: int = 0,
+        max_concurrent_positions: int | None = None,
+        emergency_paused: bool = False,
+        close_only: bool = False,
     ) -> list[dict[str, Any]]:
         sym = symbol.strip().upper()
         self._mark_prices[sym] = float(candle.close)
@@ -761,6 +791,7 @@ class ProPaperBroker:
         ts_ms = int(candle.open_time)
 
         # 1. Evaluate working orders for this symbol
+        just_filled_in_bar = False
         orders = self.conn.execute(
             "SELECT * FROM working_orders WHERE symbol = ? AND status = 'open' ORDER BY created_at ASC",
             (sym,),
@@ -790,9 +821,35 @@ class ProPaperBroker:
                     self.conn.execute("UPDATE working_orders SET triggered = 1 WHERE id = ?", (o["id"],))
                 if triggered and ((side == "long" and candle.low <= lim) or (side == "short" and candle.high >= lim)):
                     filled_px = lim
-                    is_maker = False
+                    is_maker = True
 
             if filled_px is not None:
+                is_reduce = bool(o["reduce_only"])
+                if not is_reduce:
+                    existing_sym_pos = self.conn.execute(
+                        "SELECT symbol FROM positions WHERE symbol = ?",
+                        (sym,),
+                    ).fetchone()
+                    if emergency_paused:
+                        self.conn.execute("UPDATE working_orders SET status = 'rejected' WHERE id = ?", (o["id"],))
+                        events.append({
+                            "event": "order_rejected",
+                            "order_id": o["id"],
+                            "symbol": sym,
+                            "reason": "emergency_paused",
+                        })
+                        continue
+                    if existing_sym_pos is None and max_concurrent_positions is not None:
+                        open_count = int(self.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0])
+                        if open_count >= int(max_concurrent_positions):
+                            self.conn.execute("UPDATE working_orders SET status = 'rejected' WHERE id = ?", (o["id"],))
+                            events.append({
+                                "event": "order_rejected",
+                                "order_id": o["id"],
+                                "symbol": sym,
+                                "reason": "max_concurrent_positions",
+                            })
+                            continue
                 self.conn.execute("UPDATE working_orders SET status = 'filled' WHERE id = ?", (o["id"],))
                 fill = self._fill_entry_or_reduce(
                     symbol=sym,
@@ -807,9 +864,12 @@ class ProPaperBroker:
                     trailing_stop_pct=o["trailing_stop_pct"],
                     session=str(o["session"]),
                     regime=str(o["regime"]),
-                    reduce_only=bool(o["reduce_only"]),
+                    reduce_only=is_reduce,
                     reason=f"{otype}_fill",
+                    notes=str(o["notes"] or ""),
                 )
+                if not is_reduce:
+                    just_filled_in_bar = True
                 events.append({"event": "order_filled", "order_id": o["id"], **fill})
 
         # 2. Evaluate open position trailing stop + bracket SL/TP (conservative: SL checked before TP)
@@ -826,9 +886,10 @@ class ProPaperBroker:
             tr_pct = float(pos["trailing_stop_pct"]) if pos["trailing_stop_pct"] is not None else None
             anchor = float(pos["trailing_anchor"]) if pos["trailing_anchor"] is not None else float(pos["entry_price"])
 
-            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms), intrabar high/low may
-            # predate entry; evaluate stops/TPs strictly against post-entry candle.close at bar close.
-            mid_candle = ts_ms < int(pos["opened_at"])
+            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms), a resting working order
+            # that just filled inside this bar, or a bar overlapping earlier already-processed sub-bars,
+            # intrabar high/low may predate entry or stop ratchets; evaluate strictly against candle.close.
+            mid_candle = (ts_ms < int(pos["opened_at"])) or just_filled_in_bar or close_only
             eval_open = candle.close if mid_candle else candle.open
             eval_high = candle.close if mid_candle else candle.high
             eval_low = candle.close if mid_candle else candle.low

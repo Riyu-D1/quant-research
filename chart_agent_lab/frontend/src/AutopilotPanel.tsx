@@ -83,6 +83,7 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
   const [status, setStatus] = useState<AutopilotStatus | null>(null)
   const [candidates, setCandidates] = useState<RankedCandidate[]>([])
   const [testedTarget, setTestedTarget] = useState<{ symbol: string; interval: string } | null>(null)
+  const [tournamentId, setTournamentId] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
   const [checkingDrift, setCheckingDrift] = useState(false)
   const [allowOverride, setAllowOverride] = useState(false)
@@ -109,6 +110,7 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
     if (testedTarget && (testedTarget.symbol !== symbol || testedTarget.interval !== interval)) {
       setCandidates([])
       setTestedTarget(null)
+      setTournamentId(null)
     }
   }, [symbol, interval, testedTarget])
 
@@ -130,6 +132,7 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
       const targetInt = String(data.interval || reqInterval)
       setCandidates(data.ranked_candidates || [])
       setTestedTarget({ symbol: targetSym, interval: targetInt })
+      setTournamentId(data.tournament_id ? String(data.tournament_id) : null)
       setNotice(`Ranked ${(data.ranked_candidates || []).length} candidates on ${targetSym} ${targetInt} (${data.source}).`)
     } catch (e: any) {
       setError(e?.message || 'Tournament run failed')
@@ -147,7 +150,14 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
       const res = await fetch(`${API_BASE}/api/autopilot/promote`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ candidate: cand, symbol: targetSym, interval: targetInt, manual_override: override }),
+        body: JSON.stringify({
+          tournament_id: tournamentId,
+          preset_id: cand.preset_id,
+          candidate: cand,
+          symbol: targetSym,
+          interval: targetInt,
+          manual_override: override,
+        }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`)

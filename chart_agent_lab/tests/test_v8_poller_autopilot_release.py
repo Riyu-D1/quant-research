@@ -206,14 +206,33 @@ def test_v8_fastapi_endpoints():
     assert ap_st.status_code == 200
     assert "poller" in ap_st.json()
 
-    # Promote a valid PASS candidate via REST, then pause & resume
-    p = client.post(
+    # Forged unverified PASS candidate without a completed tournament_id must be rejected
+    forged = client.post(
         "/api/autopilot/promote",
         json={
             "symbol": "BTCUSDT",
             "interval": "5m",
             "candidate": {
-                "name": "test_pass_swarm",
+                "name": "forged_pass_swarm",
+                "verdict": "PASS",
+                "sharpe_1x": 1.4,
+                "sharpe_2x": 0.7,
+                "max_drawdown_pct": 5.0,
+                "win_rate": 0.58,
+            },
+        },
+    )
+    assert forged.status_code == 400
+
+    # Unverified manual override must always carry the PAPER-ONLY MANUAL OVERRIDE warning badge
+    p = client.post(
+        "/api/autopilot/promote",
+        json={
+            "symbol": "BTCUSDT",
+            "interval": "5m",
+            "manual_override": True,
+            "candidate": {
+                "name": "test_override_swarm",
                 "verdict": "PASS",
                 "sharpe_1x": 1.4,
                 "sharpe_2x": 0.7,
@@ -224,6 +243,8 @@ def test_v8_fastapi_endpoints():
     )
     assert p.status_code == 200
     assert p.json()["promotion"]["status"] == "active"
+    assert p.json()["promotion"]["manual_override"] is True
+    assert "PAPER-ONLY MANUAL OVERRIDE" in p.json()["promotion"]["override_warning"]
 
     paused = client.post("/api/autopilot/pause", json={"reason": "test pause"})
     assert paused.status_code == 200

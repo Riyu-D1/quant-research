@@ -554,8 +554,13 @@ def risk_kill_switch(payload: dict[str, Any] | None = None, authorization: str |
         slippage_bps=slippage_bps,
         reason=reason,
     )
+    merged_marks = {**external_api.get_last_prices_by_symbol(), **pro_broker._mark_prices}
+    if body.get("market_price") is not None:
+        merged_marks[str(body.get("symbol") or active_sym).strip().upper()] = market_price
+    elif active_sym and candles:
+        merged_marks.setdefault(active_sym.strip().upper(), market_price)
     pro_flatten = pro_broker.flatten_all(
-        mark_prices={**external_api.get_last_prices_by_symbol(), active_sym: market_price},
+        mark_prices=merged_marks,
         reason=reason,
     )
     result["pro_broker_flattened"] = pro_flatten
@@ -844,7 +849,12 @@ def swarm_pause(payload: dict[str, Any], authorization: str | None = Header(defa
     return swarm_manager.set_swarm_paused(bool(payload.get("paused", False)))
 
 
-def _resolve_swarm_runner(preset_id: str | None, *, symbol: str | None = None) -> SwarmManager:
+def _resolve_swarm_runner(
+    preset_id: str | None,
+    *,
+    symbol: str | None = None,
+    interval: str | None = None,
+) -> SwarmManager:
     if preset_id and preset_id in SWARM_PRESETS:
         runner = SwarmManager(concurrency=swarm_manager.concurrency)
         runner.load_preset(preset_id)
@@ -857,6 +867,7 @@ def _resolve_swarm_runner(preset_id: str | None, *, symbol: str | None = None) -
             and promo.get("status") == "active"
             and not ap_st.get("paused")
             and str(promo.get("symbol") or "").upper() == symbol.strip().upper()
+            and (not interval or str(promo.get("interval") or "").strip() == str(interval).strip())
             and str(promo.get("preset_id") or "") in SWARM_PRESETS
         ):
             runner = SwarmManager(concurrency=swarm_manager.concurrency)
@@ -929,24 +940,34 @@ async def _build_live_agent_update(
             fee_bps=server_fee,
             slippage_bps=server_slip,
         )
+        bar_dur = interval_milliseconds(interval) if interval else 60_000
         if expose_alerts:
-            price_poller.mark_bar_processed(symbol, int(latest.open_time))
-            bar_dur = interval_milliseconds(interval) if interval else 60_000
-            for ev in pro_broker.process_bar(symbol, latest, bar_duration_ms=bar_dur):
-                if ev.get("event") == "position_closed":
-                    notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
-                    rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))
-                    pnl_pct = rt_pnl / notional
-                    regime_learner.record_session_regime_trade(
-                        "pro_broker",
-                        str(ev.get("session") or "Off-hours"),
-                        str(ev.get("regime") or "Low-Vol Range"),
-                        pnl_pct,
-                        pnl_pct / 0.01,
-                        persist_broker=pro_broker,
-                    )
-                if ev.get("event") == "position_closed":
-                    _run_autopilot_drift_check()
+            should_process, partial_overlap = price_poller.consume_bar_coverage(
+                symbol, int(latest.open_time), bar_duration_ms=bar_dur
+            )
+            if should_process:
+                for ev in pro_broker.process_bar(
+                    symbol,
+                    latest,
+                    bar_duration_ms=bar_dur,
+                    max_concurrent_positions=risk_guard.max_concurrent_positions,
+                    emergency_paused=risk_guard.emergency_paused,
+                    close_only=partial_overlap,
+                ):
+                    if ev.get("event") == "position_closed":
+                        notional = max(float(ev.get("entry_price", 0.0)) * float(ev.get("closed_qty", 0.0)), 1e-9)
+                        rt_pnl = float(ev.get("roundtrip_net_pnl", ev.get("net_pnl", 0.0)))
+                        pnl_pct = rt_pnl / notional
+                        regime_learner.record_session_regime_trade(
+                            "pro_broker",
+                            str(ev.get("session") or "Off-hours"),
+                            str(ev.get("regime") or "Low-Vol Range"),
+                            pnl_pct,
+                            pnl_pct / 0.01,
+                            persist_broker=pro_broker,
+                        )
+                    if ev.get("event") == "position_closed":
+                        _run_autopilot_drift_check()
     if use_swarm and active_runner.agents:
         replay = await active_runner.run_swarm_async(
             history,
@@ -996,8 +1017,8 @@ async def _build_live_agent_update(
             consensus=consensus_dict,
         )
         # Paper-only Autopilot execution: when an active unpaused promotion matches this symbol,
-        # route high-conviction consensus decisions into ProPaperBroker with causal regime tagging.
-        if expose_alerts and not risk_guard.emergency_paused:
+        # timeframe, and active swarm preset, route high-conviction consensus decisions into ProPaperBroker.
+        if expose_alerts and use_swarm and not risk_guard.emergency_paused:
             ap_st = autopilot_desk.status()
             promo = ap_st.get("active_promotion")
             if (
@@ -1005,6 +1026,8 @@ async def _build_live_agent_update(
                 and promo.get("status") == "active"
                 and not ap_st.get("paused")
                 and str(promo.get("symbol") or "").upper() == symbol.strip().upper()
+                and str(promo.get("interval") or "").strip() == str(interval or "").strip()
+                and str(getattr(active_runner, "preset_id", "") or "") == str(promo.get("preset_id") or "")
             ):
                 raw_dir = str(consensus_dict.get("direction") or "").lower()
                 direction = {"bullish": "long", "long": "long", "bearish": "short", "short": "short"}.get(raw_dir, "")
@@ -1014,21 +1037,33 @@ async def _build_live_agent_update(
                         (p for p in pro_broker.list_positions() if str(p.get("symbol") or "").upper() == symbol.strip().upper()),
                         None,
                     )
+                    close_ts_ms = latest_time + max(1, interval_milliseconds(interval) if interval else 60_000) - 1
+                    can_open = True
                     if existing_pos is not None and str(existing_pos.get("side")) != direction:
                         pro_broker.close_position(
                             symbol,
-                            latest.close,
-                            ts_ms=latest_time,
+                            price=latest.close,
+                            ts_ms=close_ts_ms,
                             reason="autopilot_flip",
                         )
                         existing_pos = None
-                        _run_autopilot_drift_check()
-                    if existing_pos is None:
+                        drift_res = _run_autopilot_drift_check()
+                        if (
+                            drift_res.get("auto_paused")
+                            or autopilot_desk.status().get("paused")
+                            or risk_guard.emergency_paused
+                        ):
+                            can_open = False
+                    if (
+                        can_open
+                        and existing_pos is None
+                        and len(pro_broker.list_positions()) < risk_guard.max_concurrent_positions
+                    ):
                         snap = pro_broker.snapshot()
                         risk_notional = max(float(snap.get("equity", 10_000.0)) * 0.02, 10.0)
                         qty = round(risk_notional / latest.close, 6)
                         if qty > 0:
-                            reg = tag_bar_regime(history)
+                            reg = tag_bar_regime(history, len(history) - 1)
                             sl = latest.close * (0.985 if direction == "long" else 1.015)
                             tp = latest.close * (1.03 if direction == "long" else 0.97)
                             pro_broker.place_order(
@@ -1039,9 +1074,9 @@ async def _build_live_agent_update(
                                 price=latest.close,
                                 stop_loss=round(sl, 6),
                                 take_profit=round(tp, 6),
-                                session=reg.session,
-                                regime=reg.regime,
-                                ts_ms=latest_time,
+                                session=str(reg.get("session") or "Off-hours"),
+                                regime=str(reg.get("regime") or "Low-Vol Range"),
+                                ts_ms=close_ts_ms,
                                 notes=f"autopilot:{promo.get('id')}",
                             )
     return {
@@ -1080,7 +1115,20 @@ async def live_socket(
     preset_id: str | None = None,
 ) -> None:
     await websocket.accept()
-    price_poller.register_active_feed(symbol)
+    feed_registered = False
+
+    def _sync_ws_auth() -> bool:
+        nonlocal feed_registered
+        authed = _ws_alerts_authorized(websocket)
+        if authed and not feed_registered:
+            price_poller.register_active_feed(symbol)
+            feed_registered = True
+        elif not authed and feed_registered:
+            price_poller.unregister_active_feed(symbol)
+            feed_registered = False
+        return authed
+
+    _sync_ws_auth()
     history, seed_source = await asyncio.to_thread(_load_candles, symbol, interval, 180, "auto")
     iv_ms = interval_milliseconds(interval)
     collector = LiveOrderflowCollector(symbol=symbol, interval_ms=iv_ms)
@@ -1101,7 +1149,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol, interval=interval), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
         ),
     })
 
@@ -1117,7 +1165,7 @@ async def live_socket(
                         if not history or bar.open_time > history[-1].open_time:
                             history.append(bar)
                             snapshot = await _build_live_agent_update(
-                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+                                history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol, interval=interval), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
                             )
                             await websocket.send_json({
                                 "event": "closed_candle",
@@ -1197,7 +1245,7 @@ async def live_socket(
                         else:
                             history[-1] = candle
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol, interval=interval), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
@@ -1234,7 +1282,7 @@ async def live_socket(
                         last_closed_time = new_closed.open_time
                         history.append(new_closed)
                         snapshot = await _build_live_agent_update(
-                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+                            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol, interval=interval), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_sync_ws_auth()
                         )
                         await websocket.send_json({
                             "event": "closed_candle",
@@ -1255,7 +1303,8 @@ async def live_socket(
     except WebSocketDisconnect:
         return
     finally:
-        price_poller.unregister_active_feed(symbol)
+        if feed_registered:
+            price_poller.unregister_active_feed(symbol)
         clear_active_orderflow(collector)
 
 
@@ -1448,7 +1497,8 @@ def broker_state(authorization: str | None = Header(default=None)) -> dict[str, 
 @app.post("/api/broker/orders")
 def broker_place_order(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
     require_token(authorization)
-    if risk_guard.emergency_paused and not bool(payload.get("reduce_only", False)):
+    reduce_only = bool(payload.get("reduce_only", False))
+    if risk_guard.emergency_paused and not reduce_only:
         raise HTTPException(
             status_code=409,
             detail="Global Risk Guard emergency pause is active. Resume before placing new paper orders.",
@@ -1456,6 +1506,17 @@ def broker_place_order(payload: dict[str, Any], authorization: str | None = Head
     from . import api as external_api
 
     symbol = str(payload.get("symbol") or external_api.get_active_symbol() or "BTCUSDT").strip().upper()
+    if not reduce_only:
+        open_positions = pro_broker.list_positions()
+        has_sym_pos = any(str(p.get("symbol") or "").strip().upper() == symbol for p in open_positions)
+        if not has_sym_pos and len(open_positions) >= risk_guard.max_concurrent_positions:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Global Risk Guard max concurrent positions reached "
+                    f"({len(open_positions)}/{risk_guard.max_concurrent_positions})."
+                ),
+            )
     side = str(payload.get("side") or "long")
     order_type = str(payload.get("order_type") or "market")
     qty = float(payload.get("qty") or 0.0)
@@ -1554,7 +1615,8 @@ def broker_flatten_all(authorization: str | None = Header(default=None)) -> dict
     require_token(authorization)
     from . import api as external_api
 
-    return pro_broker.flatten_all(mark_prices=external_api.get_last_prices_by_symbol(), reason="flatten_all")
+    merged_marks = {**external_api.get_last_prices_by_symbol(), **pro_broker._mark_prices}
+    return pro_broker.flatten_all(mark_prices=merged_marks, reason="flatten_all")
 
 
 # --- v8 Autonomous Paper-Trading Desk, System Diagnostics & Zero-Config Onboarding ---
@@ -1568,6 +1630,9 @@ def autopilot_status_endpoint(authorization: str | None = Header(default=None)) 
         "poller": price_poller.status(),
         "emergency_paused": risk_guard.emergency_paused,
     }
+
+
+_autopilot_tournament_runs: dict[str, dict[str, Any]] = {}
 
 
 @app.post("/api/autopilot/run-tournament")
@@ -1631,12 +1696,20 @@ def autopilot_run_tournament_endpoint(
         cand["gate"] = gate.to_dict()
         ranked.append(cand)
     ranked.sort(key=lambda c: (1 if c["gate"]["eligible"] else 0, c["sharpe_2x"], c["sharpe_1x"]), reverse=True)
+    run_id = str(result.get("run_id") or f"ap-{int(time.time() * 1000)}")
+    _autopilot_tournament_runs[run_id] = {
+        "symbol": symbol,
+        "interval": interval,
+        "candidates": {str(c.get("preset_id") or c.get("name")): dict(c) for c in ranked},
+    }
+    while len(_autopilot_tournament_runs) > 30:
+        _autopilot_tournament_runs.pop(next(iter(_autopilot_tournament_runs)))
     return {
         "symbol": symbol,
         "interval": interval,
         "source": used_source,
         "ranked_candidates": ranked,
-        "tournament_id": result.get("run_id"),
+        "tournament_id": run_id,
     }
 
 
@@ -1646,11 +1719,41 @@ def autopilot_promote_endpoint(
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     require_token(authorization)
-    candidate = payload.get("candidate") if isinstance(payload.get("candidate"), dict) else payload
-    symbol = str(payload.get("symbol") or candidate.get("symbol") or "BTCUSDT").strip().upper()
-    interval = str(payload.get("interval") or candidate.get("interval") or "5m").strip()
+    raw_candidate = payload.get("candidate") if isinstance(payload.get("candidate"), dict) else payload
+    tournament_id = str(payload.get("tournament_id") or raw_candidate.get("tournament_id") or "").strip()
+    preset_key = str(
+        payload.get("preset_id")
+        or raw_candidate.get("preset_id")
+        or raw_candidate.get("name")
+        or ""
+    ).strip()
     manual_override = bool(payload.get("manual_override", False))
     dd_limit = float(payload.get("max_drawdown_limit_pct", autopilot_desk.max_drawdown_limit_pct))
+
+    cached_run = _autopilot_tournament_runs.get(tournament_id) if tournament_id else None
+    verified_cand = cached_run["candidates"].get(preset_key) if cached_run and preset_key else None
+    if verified_cand is not None:
+        candidate = dict(verified_cand)
+        symbol = str(cached_run["symbol"]).strip().upper()
+        interval = str(cached_run["interval"]).strip()
+    else:
+        if not manual_override:
+            raise HTTPException(
+                status_code=400,
+                detail="Verified promotion requires a valid tournament_id and candidate from a completed Autopilot tournament run.",
+            )
+        symbol = str(payload.get("symbol") or raw_candidate.get("symbol") or "BTCUSDT").strip().upper()
+        interval = str(payload.get("interval") or raw_candidate.get("interval") or "5m").strip()
+        candidate = {
+            "name": str(raw_candidate.get("name") or preset_key or "unverified_swarm"),
+            "preset_id": preset_key or str(raw_candidate.get("name") or "unverified_swarm"),
+            "verdict": "UNVERIFIED",
+            "sharpe_1x": 0.0,
+            "sharpe_2x": 0.0,
+            "max_drawdown_pct": 0.0,
+            "win_rate": 0.0,
+            "oos_expected_slippage_bps": float(raw_candidate.get("oos_expected_slippage_bps", 5.0) or 5.0),
+        }
     try:
         promo = autopilot_desk.promote(
             candidate,
@@ -1677,12 +1780,14 @@ def _run_autopilot_drift_check(
 
     promo_sym = str(promo.get("symbol") or "").strip().upper()
     promo_ts_ms = int(float(promo.get("promoted_at") or 0.0) * 1000)
+    promo_tag = f"autopilot:{promo.get('id')}"
     all_closed = pro_broker.list_closed_trades(200)
     scoped_trades = [
         t
         for t in all_closed
         if str(t.get("symbol") or "").strip().upper() == promo_sym
         and int(t.get("closed_at", 0) or 0) >= promo_ts_ms
+        and str(t.get("notes") or "") == promo_tag
     ]
 
     if current_drawdown_pct is not None:
@@ -1690,7 +1795,7 @@ def _run_autopilot_drift_check(
     else:
         snap = pro_broker.snapshot()
         base_eq = max(float(snap.get("initial_equity", 10_000.0)), 1.0)
-        # Compute peak-to-trough drawdown strictly from this promotion's post-promotion trades + open position on promo_sym
+        # Compute peak-to-trough drawdown strictly from this promotion's own trades + open position
         running = base_eq
         peak = base_eq
         for tr in reversed(scoped_trades):
@@ -1701,6 +1806,7 @@ def _run_autopilot_drift_check(
             for p in snap.get("positions", [])
             if str(p.get("symbol") or "").strip().upper() == promo_sym
             and int(p.get("opened_at", 0) or 0) >= promo_ts_ms
+            and str(p.get("notes") or "") == promo_tag
         )
         cur_eq = running + open_unreal
         peak = max(peak, cur_eq)
