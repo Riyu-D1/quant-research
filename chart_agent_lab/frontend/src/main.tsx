@@ -192,6 +192,68 @@ function App() {
     loadMarketData()
   }, [loadMarketData])
 
+  // Subscribe to /ws/live in Live Paper mode so chart, alerts, and promoted Autopilot stay live
+  useEffect(() => {
+    if (mode !== 'live') return
+    let ws: WebSocket | null = null
+    let closed = false
+    try {
+      const origin = API_BASE || window.location.origin
+      const wsBase = origin.replace(/^http/, 'ws')
+      ws = new WebSocket(
+        `${wsBase}/ws/live?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&swarm=true`
+      )
+      ws.onmessage = ev => {
+        if (closed) return
+        try {
+          const msg = JSON.parse(ev.data)
+          if (msg.event === 'connected' && Array.isArray(msg.candles) && msg.candles.length > 0) {
+            setCandles(msg.candles)
+            setFeedSource(msg.source || 'live')
+            setCursor(msg.candles.length - 1)
+          } else if (msg.event === 'candle' && msg.candle) {
+            const incoming: Candle = msg.candle
+            setCandles(prev => {
+              if (prev.length === 0) return [incoming]
+              const last = prev[prev.length - 1]
+              if (last.open_time === incoming.open_time) {
+                return [...prev.slice(0, -1), incoming]
+              }
+              if (incoming.open_time > last.open_time) {
+                return [...prev.slice(-199), incoming]
+              }
+              return prev
+            })
+          } else if (msg.event === 'closed_candle' && msg.candle) {
+            const incoming: Candle = msg.candle
+            setCandles(prev => {
+              const filtered = prev.filter(c => c.open_time !== incoming.open_time)
+              return [...filtered.slice(-199), incoming]
+            })
+            // Refresh causal Decision Card & broker snapshot on each closed bar
+            fetch(`${API_BASE}/api/decision?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=200`)
+              .then(r => (r.ok ? r.json() : null))
+              .then(dd => {
+                if (!closed && dd?.decision) setDecision(dd.decision)
+              })
+              .catch(() => {})
+            loadBroker()
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      }
+    } catch {
+      // fallback to initial REST snapshot
+    }
+    return () => {
+      closed = true
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        ws.close()
+      }
+    }
+  }, [mode, symbol, interval, loadBroker])
+
   useEffect(() => {
     loadBroker()
     const id = window.setInterval(loadBroker, 5000)
