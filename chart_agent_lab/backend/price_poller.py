@@ -69,13 +69,16 @@ class BackgroundPricePoller:
             else:
                 self._active_feeds[sym] = cur - 1
 
-    def mark_bar_processed(self, symbol: str, open_time_ms: int) -> None:
-        """Record that an active chart feed already processed `open_time_ms` for `symbol`."""
+    def mark_bar_processed(self, symbol: str, open_time_ms: int) -> bool:
+        """Atomically mark `open_time_ms` as processed; return True only if it is strictly newer."""
         sym = symbol.strip().upper()
+        ts = int(open_time_ms)
         with self._lock:
             prev = self._last_processed_ts.get(sym, -1)
-            if open_time_ms > prev:
-                self._last_processed_ts[sym] = int(open_time_ms)
+            if ts > prev:
+                self._last_processed_ts[sym] = ts
+                return True
+            return False
 
     def active_feed_symbols(self) -> list[str]:
         with self._lock:
