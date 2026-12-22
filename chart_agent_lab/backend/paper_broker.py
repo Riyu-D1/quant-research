@@ -290,7 +290,7 @@ class ProPaperBroker:
 
     def list_closed_trades(self, limit: int = 100) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT * FROM closed_trades ORDER BY closed_at DESC LIMIT ?",
+            "SELECT * FROM closed_trades ORDER BY closed_at DESC, rowid DESC LIMIT ?",
             (max(1, min(limit, 500)),),
         ).fetchall()
         return [dict(r) for r in rows]

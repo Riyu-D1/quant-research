@@ -1037,7 +1037,7 @@ async def _build_live_agent_update(
                         (p for p in pro_broker.list_positions() if str(p.get("symbol") or "").upper() == symbol.strip().upper()),
                         None,
                     )
-                    close_ts_ms = latest_time + (interval_milliseconds(interval) if interval else 60_000)
+                    close_ts_ms = latest_time + max(1, interval_milliseconds(interval) if interval else 60_000) - 1
                     can_open = True
                     if existing_pos is not None and str(existing_pos.get("side")) != direction:
                         pro_broker.close_position(
