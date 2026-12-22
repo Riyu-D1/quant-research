@@ -95,6 +95,7 @@ function App() {
   const [trayTab, setTrayTab] = useState<TrayTab>('positions')
   const [trayCollapsed, setTrayCollapsed] = useState(false)
   const [brokerSnap, setBrokerSnap] = useState<ProBrokerSnapshot | null>(null)
+  const [emergencyPaused, setEmergencyPaused] = useState(false)
 
   // Modals / Drawers
   const [symbolModalOpen, setSymbolModalOpen] = useState(false)
@@ -161,12 +162,19 @@ function App() {
     }
   }, [symbol, interval])
 
-  // Fetch Pro Paper Broker snapshot for Bottom Tray
+  // Fetch Pro Paper Broker & Risk Guard snapshot for Bottom Tray
   const loadBroker = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/broker/state`, { headers: authHeaders })
-      if (res.ok) {
-        setBrokerSnap(await res.json())
+      const [bRes, rRes] = await Promise.all([
+        fetch(`${API_BASE}/api/broker/state`, { headers: authHeaders }),
+        fetch(`${API_BASE}/api/risk/status`, { headers: authHeaders }),
+      ])
+      if (bRes.ok) {
+        setBrokerSnap(await bRes.json())
+      }
+      if (rRes.ok) {
+        const rd = await rRes.json()
+        setEmergencyPaused(Boolean(rd?.emergency_paused))
       }
     } catch {
       // ignore transient poll errors
@@ -276,8 +284,27 @@ function App() {
     return () => window.clearInterval(id)
   }, [mode, playing, speed, candles.length])
 
-  // Flatten All kill-switch
+  // Flatten All kill-switch / Resume Trading toggle
   const handleFlattenAll = useCallback(async () => {
+    if (emergencyPaused) {
+      try {
+        const res = await fetch(`${API_BASE}/api/risk/resume`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({}),
+        })
+        if (!res.ok) {
+          setDecisionErr(`Resume Trading failed (${res.status})`)
+          return
+        }
+        setEmergencyPaused(false)
+        loadBroker()
+        loadMarketData()
+      } catch (e) {
+        setDecisionErr(e instanceof Error ? e.message : 'Resume Trading request failed')
+      }
+      return
+    }
     const ok = window.confirm('Flatten all open paper positions and cancel all working orders?')
     if (!ok) return
     try {
@@ -291,12 +318,13 @@ function App() {
         setDecisionErr(`Flatten All failed (${res.status}): ${msg}`)
         return
       }
+      setEmergencyPaused(true)
       loadBroker()
       loadMarketData()
     } catch (e) {
       setDecisionErr(e instanceof Error ? e.message : 'Flatten All request failed')
     }
-  }, [authHeaders, symbol, candles, loadBroker, loadMarketData])
+  }, [emergencyPaused, authHeaders, symbol, candles, loadBroker, loadMarketData])
 
   const handleClosePosition = async (sym: string, markPrice: number) => {
     try {
@@ -499,12 +527,12 @@ function App() {
 
         <div className="topbar-right">
           <button
-            className="btn btn-sm btn-danger"
+            className={`btn btn-sm ${emergencyPaused ? 'btn-primary' : 'btn-danger'}`}
             onClick={handleFlattenAll}
-            aria-label="Flatten all paper positions"
+            aria-label={emergencyPaused ? 'Resume paper trading' : 'Flatten all paper positions'}
           >
             <IconShield size={14} />
-            <span>Flatten All</span>
+            <span>{emergencyPaused ? 'Resume Trading' : 'Flatten All'}</span>
           </button>
           <button
             className="btn btn-sm btn-icon"
