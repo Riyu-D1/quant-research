@@ -3,7 +3,9 @@ import {
   ColorType,
   createChart,
   IChartApi,
+  IPriceLine,
   ISeriesApi,
+  LineStyle,
   SeriesMarker,
   Time,
 } from 'lightweight-charts'
@@ -12,6 +14,7 @@ import {
   Candle,
   Drawing,
   ExternalAgentState,
+  HTFZone,
   OrderflowData,
   OrderflowLayers,
   ReplayData,
@@ -27,6 +30,8 @@ type Props = {
   orderflow?: OrderflowData | null
   orderflowLayers?: OrderflowLayers
   sandboxPlots?: SandboxPlot[]
+  htfZones?: HTFZone[]
+  showHtfZones?: boolean
   height?: number
   syncedTime?: number | null
   onCrosshairTime?: (timeSec: number | null) => void
@@ -49,6 +54,8 @@ export function ChartCanvas({
   orderflow,
   orderflowLayers = DEFAULT_LAYERS,
   sandboxPlots = [],
+  htfZones = [],
+  showHtfZones = true,
   height = 460,
   syncedTime = null,
   onCrosshairTime,
@@ -59,6 +66,7 @@ export function ChartCanvas({
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const overlaySeriesRef = useRef<ISeriesApi<'Line'>[]>([])
+  const htfPriceLinesRef = useRef<IPriceLine[]>([])
   const onCrosshairRef = useRef(onCrosshairTime)
   onCrosshairRef.current = onCrosshairTime
   const [renderTick, setRenderTick] = useState(0)
@@ -206,6 +214,32 @@ export function ChartCanvas({
       overlaySeriesRef.current.push(ls)
     }
   }, [candles, cursor, sandboxPlots])
+
+  // v7: Toggleable HTF Zones overlay (causal closed-HTF S/R, FVGs, Order Blocks)
+  useEffect(() => {
+    const series = seriesRef.current
+    if (!series) return
+    for (const pl of htfPriceLinesRef.current) {
+      try {
+        series.removePriceLine(pl)
+      } catch {
+        // ignore removed line
+      }
+    }
+    htfPriceLinesRef.current = []
+    if (!showHtfZones || !htfZones.length) return
+    for (const z of htfZones.slice(0, 10)) {
+      const pl = series.createPriceLine({
+        price: z.price,
+        color: z.color || '#38bdf8',
+        lineWidth: 1,
+        lineStyle: z.kind.includes('fvg') ? LineStyle.Dashed : LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: z.label,
+      })
+      htfPriceLinesRef.current.push(pl)
+    }
+  }, [htfZones, showHtfZones])
 
   // Coordinate helpers for SVG overlay
   const chart = chartRef.current

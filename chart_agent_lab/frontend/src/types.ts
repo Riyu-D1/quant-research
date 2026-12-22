@@ -559,6 +559,18 @@ export type EdgeBucket = {
   fees: number
 }
 
+export type SessionRegimeRow = {
+  session: string
+  regime: string
+  bucket_key: string
+  trades: number
+  wins: number
+  win_rate: number
+  total_pnl: number
+  expectancy: number
+  profit_factor: number
+}
+
 export type EdgeAnalytics = {
   overall: EdgeBucket
   max_drawdown_pct: number
@@ -566,6 +578,121 @@ export type EdgeAnalytics = {
   session_heatmap: EdgeBucket[]
   pattern_attribution: EdgeBucket[]
   regime_attribution: EdgeBucket[]
+  session_regime_breakdown?: SessionRegimeRow[]
+}
+
+export type HTFZone = {
+  kind: string
+  tf: string
+  label: string
+  price: number
+  low: number
+  high: number
+  bias: 'bullish' | 'bearish' | string
+  color: string
+  time: number
+}
+
+export type MTFContext = {
+  exec_interval: string
+  bar_index: number
+  bar_time: number
+  alignment_score: number
+  confluence_label: string
+  timeframes: Record<string, {
+    timeframe: string
+    closed_bars: number
+    trend: string
+    trend_score: number
+    last_close: number | null
+  }>
+  zones: HTFZone[]
+}
+
+export type RegimeTag = {
+  session: string
+  regime: string
+  bucket_key: string
+  adx: number
+  plus_di: number
+  minus_di: number
+  atr_pct: number
+  trailing_return_pct: number
+}
+
+export type BrokerPosition = {
+  symbol: string
+  side: 'long' | 'short'
+  qty: number
+  entry_price: number
+  mark_price: number
+  unrealized_pnl: number
+  unrealized_pnl_pct: number
+  stop_loss: number | null
+  take_profit: number | null
+  trailing_stop_pct: number | null
+  opened_at: number
+  session: string
+  regime: string
+}
+
+export type BrokerOrder = {
+  id: string
+  symbol: string
+  side: 'long' | 'short'
+  order_type: 'market' | 'limit' | 'stop_limit' | 'bracket'
+  qty: number
+  limit_price: number | null
+  stop_price: number | null
+  take_profit: number | null
+  stop_loss: number | null
+  trailing_stop_pct: number | null
+  status: string
+  created_at: number
+}
+
+export type BrokerClosedTrade = {
+  id: string
+  symbol: string
+  side: string
+  qty: number
+  entry_price: number
+  exit_price: number
+  gross_pnl: number
+  fees: number
+  net_pnl: number
+  reason: string
+  opened_at: number
+  closed_at: number
+  session: string
+  regime: string
+}
+
+export type ProBrokerSnapshot = {
+  paper_only: boolean
+  initial_equity: number
+  cash: number
+  equity: number
+  realized_pnl: number
+  unrealized_pnl: number
+  maker_fee_bps: number
+  taker_fee_bps: number
+  slippage_bps: number
+  positions: BrokerPosition[]
+  working_orders: BrokerOrder[]
+  closed_trades: BrokerClosedTrade[]
+}
+
+export type ReplaySummary = {
+  focus_agent: string
+  replay_pnl_usd: number
+  replay_pnl_pct: number
+  win_rate: number
+  max_drawdown_pct: number
+  trades_taken: number
+  buy_and_hold_pct: number
+  alpha_vs_bh_pct: number
+  bars_replayed: number
 }
 
 export type AlertRule = {
