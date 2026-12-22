@@ -1051,6 +1051,9 @@ async def _build_live_agent_update(
                                 session=str(reg.get("session") or "Off-hours"),
                                 regime=str(reg.get("regime") or "Low-Vol Range"),
                                 ts_ms=latest_time,
+                                breakeven_r=1.0,
+                                scale_out_r=1.35,
+                                scale_out_fraction=0.45,
                                 notes=f"autopilot:{promo.get('id')}",
                             )
     return {
@@ -1497,7 +1500,22 @@ def broker_place_order(payload: dict[str, Any], authorization: str | None = Head
             ),
             session=reg_tag["session"],
             regime=reg_tag["regime"],
-            reduce_only=bool(payload.get("reduce_only", False)),
+            reduce_only=reduce_only,
+            breakeven_r=(
+                float(payload["breakeven_r"])
+                if payload.get("breakeven_r") is not None
+                else (1.0 if order_type == "bracket" and payload.get("stop_loss") is not None else None)
+            ),
+            scale_out_r=(
+                float(payload["scale_out_r"])
+                if payload.get("scale_out_r") is not None
+                else (1.35 if order_type == "bracket" and payload.get("stop_loss") is not None else None)
+            ),
+            scale_out_fraction=(
+                float(payload["scale_out_fraction"])
+                if payload.get("scale_out_fraction") is not None
+                else (0.45 if order_type == "bracket" and payload.get("stop_loss") is not None else None)
+            ),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
