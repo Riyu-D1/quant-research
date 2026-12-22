@@ -815,6 +815,7 @@ class ProPaperBroker:
         self._mark_prices[sym] = float(candle.close)
         events: list[dict[str, Any]] = []
         ts_ms = int(candle.open_time)
+        filled_on_this_bar = False
 
         # 1. Evaluate working orders for this symbol
         orders = self.conn.execute(
@@ -874,6 +875,7 @@ class ProPaperBroker:
                     scale_out_fraction=o["scale_out_fraction"],
                 )
                 events.append({"event": "order_filled", "order_id": o["id"], **fill})
+                filled_on_this_bar = True
 
         # 2. Evaluate open position trailing stop + bracket SL/TP (conservative: SL checked before TP)
         pos = self.conn.execute("SELECT * FROM positions WHERE symbol = ?", (sym,)).fetchone()
@@ -889,9 +891,9 @@ class ProPaperBroker:
             tr_pct = float(pos["trailing_stop_pct"]) if pos["trailing_stop_pct"] is not None else None
             anchor = float(pos["trailing_anchor"]) if pos["trailing_anchor"] is not None else float(pos["entry_price"])
 
-            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms), intrabar high/low may
-            # predate entry; evaluate stops/TPs strictly against post-entry candle.close at bar close.
-            mid_candle = ts_ms < int(pos["opened_at"])
+            # For a mid-candle fill (ts_ms < opened_at < ts_ms + dur_ms) or an order filled intrabar
+            # on this bar, intrabar high/low may predate entry; evaluate strictly against candle.close.
+            mid_candle = (ts_ms < int(pos["opened_at"])) or filled_on_this_bar
             eval_open = candle.close if mid_candle else candle.open
             eval_high = candle.close if mid_candle else candle.high
             eval_low = candle.close if mid_candle else candle.low

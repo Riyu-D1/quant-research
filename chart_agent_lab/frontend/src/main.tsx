@@ -284,27 +284,8 @@ function App() {
     return () => window.clearInterval(id)
   }, [mode, playing, speed, candles.length])
 
-  // Flatten All kill-switch / Resume Trading toggle
+  // Flatten All kill-switch (never resumes trading; Cmd/Ctrl+Shift+F always flattens)
   const handleFlattenAll = useCallback(async () => {
-    if (emergencyPaused) {
-      try {
-        const res = await fetch(`${API_BASE}/api/risk/resume`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({}),
-        })
-        if (!res.ok) {
-          setDecisionErr(`Resume Trading failed (${res.status})`)
-          return
-        }
-        setEmergencyPaused(false)
-        loadBroker()
-        loadMarketData()
-      } catch (e) {
-        setDecisionErr(e instanceof Error ? e.message : 'Resume Trading request failed')
-      }
-      return
-    }
     const ok = window.confirm('Flatten all open paper positions and cancel all working orders?')
     if (!ok) return
     try {
@@ -324,7 +305,26 @@ function App() {
     } catch (e) {
       setDecisionErr(e instanceof Error ? e.message : 'Flatten All request failed')
     }
-  }, [emergencyPaused, authHeaders, symbol, candles, loadBroker, loadMarketData])
+  }, [authHeaders, symbol, candles, loadBroker, loadMarketData])
+
+  const handleResumeTrading = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/risk/resume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({}),
+      })
+      if (!res.ok) {
+        setDecisionErr(`Resume Trading failed (${res.status})`)
+        return
+      }
+      setEmergencyPaused(false)
+      loadBroker()
+      loadMarketData()
+    } catch (e) {
+      setDecisionErr(e instanceof Error ? e.message : 'Resume Trading request failed')
+    }
+  }, [authHeaders, loadBroker, loadMarketData])
 
   const handleClosePosition = async (sym: string, markPrice: number) => {
     try {
@@ -528,7 +528,7 @@ function App() {
         <div className="topbar-right">
           <button
             className={`btn btn-sm ${emergencyPaused ? 'btn-primary' : 'btn-danger'}`}
-            onClick={handleFlattenAll}
+            onClick={emergencyPaused ? handleResumeTrading : handleFlattenAll}
             aria-label={emergencyPaused ? 'Resume paper trading' : 'Flatten all paper positions'}
           >
             <IconShield size={14} />

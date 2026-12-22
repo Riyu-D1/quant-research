@@ -933,8 +933,7 @@ async def _build_live_agent_update(
             fee_bps=server_fee,
             slippage_bps=server_slip,
         )
-        if expose_alerts:
-            price_poller.mark_bar_processed(symbol, int(latest.open_time))
+        if expose_alerts and price_poller.mark_bar_processed(symbol, int(latest.open_time)):
             bar_dur = interval_milliseconds(interval) if interval else 60_000
             allow_new = not risk_guard.protections.check(symbol)["blocked"]
             for ev in pro_broker.process_bar(symbol, latest, bar_duration_ms=bar_dur, allow_new_entries=allow_new):
@@ -1119,7 +1118,7 @@ async def live_socket(
         "latency_ms": 0.0,
         "candles": [c.__dict__ for c in history],
         "snapshot": await _build_live_agent_update(
-            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=False, interval=interval, expose_alerts=ws_authed
+            history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=ws_authed
         ),
     })
 
