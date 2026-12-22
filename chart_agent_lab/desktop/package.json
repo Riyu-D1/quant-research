@@ -6,8 +6,10 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist:mac": "electron-builder --mac --arm64 --publish never",
-    "check": "node --check main.js"
+    "dist:mac": "npm run dist:mac:arm64",
+    "check": "node --check main.js",
+    "dist:mac:arm64": "electron-builder --mac dmg zip --arm64 --publish never",
+    "dist:mac:x64": "electron-builder --mac dmg zip --x64 --publish never"
   },
   "devDependencies": {
     "electron": "^33.2.1",
@@ -41,23 +43,13 @@
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64"
-          ]
-        }
+        "dmg",
+        "zip"
       ]
     },
     "dmg": {
       "title": "ChartAgentLab",
-      "artifactName": "ChartAgentLab-${version}-arm64.dmg"
+      "artifactName": "ChartAgentLab-${version}-${arch}.dmg"
     }
   }
 }
