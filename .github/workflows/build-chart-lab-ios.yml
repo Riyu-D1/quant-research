@@ -14,79 +14,85 @@ permissions:
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Build shared frontend
-        working-directory: chart_agent_lab/frontend
+      - name: Select newest Xcode 26
         run: |
-          npm ci
-          npm run build
-
-      - name: Install Capacitor & sync iOS project
-        working-directory: chart_agent_lab/mobile
-        run: |
-          npm install
-          if [ ! -d ios ]; then
-            npx cap add ios
+          set -euo pipefail
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$XCODE_APP" ]; then
+            echo "No Xcode 26 installation found on runner." >&2
+            exit 1
           fi
-          npx cap sync ios
+          echo "Selecting $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks
 
-      - name: Enable NSAllowsLocalNetworking in Info.plist
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate app icon if missing
         run: |
-          PLIST="chart_agent_lab/mobile/ios/App/App/Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST" || true
-          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST" || \
-            /usr/libexec/PlistBuddy -c "Set :NSAppTransportSecurity:NSAllowsLocalNetworking true" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'Chart Agent Lab connects to your local Mac paper-trading backend over Wi-Fi.'" "$PLIST" || true
+          ICON=chart_agent_lab/ios-native/Sources/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+          if [ ! -f "$ICON" ]; then
+            echo 'aW1wb3J0IG9zLCBzdHJ1Y3QsIHpsaWIKVyA9IEggPSAxMDI0CkJHID0gKDcsIDExLCAxOCkKRU0gPSAoMTYsIDE4NSwgMTI5KQpFTV9ESU0gPSAoNiwgNzgsIDU5KQpDWCA9IENZID0gNTExLjUKCmRlZiBweCh4LCB5KToKICAgIGR4LCBkeSA9IHggLSBDWCwgeSAtIENZCiAgICByID0gKGR4ICogZHggKyBkeSAqIGR5KSAqKiAwLjUKICAgIGlmIDMwMCA8PSByIDw9IDMzMDoKICAgICAgICByZXR1cm4gRU0KICAgIGZvciBjeCwgdG9wLCBib3QsIGhhbGYgaW4gKCgtMTUwLCAzODAsIDY0MCwgMzgpLCAoMCwgMzAwLCA1NjAsIDM4KSwgKDE1MCwgNDIwLCA3MDAsIDM4KSk6CiAgICAgICAgaWYgYWJzKGR4IC0gY3gpIDw9IDQgYW5kIHRvcCAtIDcwIDw9IGR5IDw9IGJvdCArIDcwOgogICAgICAgICAgICByZXR1cm4gRU0KICAgICAgICBpZiBhYnMoZHggLSBjeCkgPD0gaGFsZiBhbmQgdG9wIDw9IGR5IDw9IGJvdDoKICAgICAgICAgICAgcmV0dXJuIEVNCiAgICBpZiAyNzUgPCByIDwgMjkwOgogICAgICAgIHJldHVybiBFTV9ESU0KICAgIHJldHVybiBCRwoKcm93cyA9IGJ5dGVhcnJheSgpCmZvciB5IGluIHJhbmdlKEgpOgogICAgcm93cy5hcHBlbmQoMCkKICAgIGZvciB4IGluIHJhbmdlKFcpOgogICAgICAgIHJvd3MuZXh0ZW5kKHB4KHgsIHkpKQoKZGVmIGNodW5rKHQsIGQpOgogICAgcmV0dXJuIHN0cnVjdC5wYWNrKCI+SSIsIGxlbihkKSkgKyB0ICsgZCArIHN0cnVjdC5wYWNrKCI+SSIsIHpsaWIuY3JjMzIodCArIGQpICYgMHhGRkZGRkZGRikKCnBuZyA9IGIiXHg4OVBOR1xyXG5ceDFhXG4iICsgY2h1bmsoYiJJSERSIiwgc3RydWN0LnBhY2soIj5JSUJCQkJCIiwgVywgSCwgOCwgMiwgMCwgMCwgMCkpICsgY2h1bmsoYiJJREFUIiwgemxpYi5jb21wcmVzcyhieXRlcyhyb3dzKSwgOSkpICsgY2h1bmsoYiJJRU5EIiwgYiIiKQpwID0gImNoYXJ0X2FnZW50X2xhYi9pb3MtbmF0aXZlL1NvdXJjZXMvUmVzb3VyY2VzL0Fzc2V0cy54Y2Fzc2V0cy9BcHBJY29uLmFwcGljb25zZXQvQXBwSWNvbi0xMDI0LnBuZyIKb3MubWFrZWRpcnMob3MucGF0aC5kaXJuYW1lKHApLCBleGlzdF9vaz1UcnVlKQp3aXRoIG9wZW4ocCwgIndiIikgYXMgZjoKICAgIGYud3JpdGUocG5nKQpwcmludCgiZ2VuZXJhdGVkIiwgcCwgbGVuKHBuZyksICJieXRlcyIpCg==' | base64 --decode | python3
+          fi
+          file "$ICON"
 
-      - name: Verify iOS Simulator build
-        working-directory: chart_agent_lab/mobile/ios/App
+      - name: Generate Xcode project
+        working-directory: chart_agent_lab/ios-native
+        run: xcodegen generate
+
+      - name: Build for iOS Simulator (Swift 6 strict concurrency check)
+        working-directory: chart_agent_lab/ios-native
         run: |
           xcodebuild \
-            -project App.xcodeproj \
-            -scheme App \
+            -project ChartAgentLab.xcodeproj \
+            -scheme ChartAgentLab \
             -configuration Release \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Archive unsigned .ipa
-        working-directory: chart_agent_lab/mobile/ios/App
+      - name: Build unsigned device app & package IPA
+        working-directory: chart_agent_lab/ios-native
         run: |
+          set -euo pipefail
+          DERIVED_DIR="$RUNNER_TEMP/derived_device"
+          OUT_DIR="$PWD/build"
+          rm -rf "$DERIVED_DIR" "$OUT_DIR"
+          mkdir -p "$OUT_DIR/Payload"
           xcodebuild \
-            -project App.xcodeproj \
-            -scheme App \
+            -project ChartAgentLab.xcodeproj \
+            -scheme ChartAgentLab \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -archivePath "$PWD/build/ChartAgentLab.xcarchive" \
+            -derivedDataPath "$DERIVED_DIR" \
             CODE_SIGNING_ALLOWED=NO \
-            archive
-          mkdir -p "$PWD/build/Payload"
-          cp -R "$PWD/build/ChartAgentLab.xcarchive/Products/Applications/App.app" "$PWD/build/Payload/"
-          cd "$PWD/build"
-          zip -r ChartAgentLab-unsigned.ipa Payload
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          cp -R "$DERIVED_DIR/Build/Products/Release-iphoneos/ChartAgentLab.app" "$OUT_DIR/Payload/"
+          cd "$OUT_DIR"
+          zip -r "ChartAgentLab-10.0.0-unsigned.ipa" Payload
 
-      - name: Upload unsigned .ipa artifact
+      - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: ChartAgentLab-ios-unsigned
-          path: chart_agent_lab/mobile/ios/App/build/ChartAgentLab-unsigned.ipa
+          path: chart_agent_lab/ios-native/build/ChartAgentLab-10.0.0-unsigned.ipa
           if-no-files-found: error
 
   export_testflight:
     needs: build-ios
     if: inputs.upload_testflight == true
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
       APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
@@ -100,7 +106,7 @@ jobs:
         run: |
           if [ -z "$APPLE_CERT_P12" ] || [ -z "$APPLE_CERT_PASSWORD" ] || [ -z "$APPLE_PROVISIONING_PROFILE" ] || \
              [ -z "$ASC_API_KEY_ID" ] || [ -z "$ASC_API_ISSUER_ID" ] || [ -z "$ASC_API_KEY_P8" ]; then
-            echo "Apple Developer secrets are not configured — skipping TestFlight upload cleanly."
+            echo "Apple Developer secrets are missing; skipping signed TestFlight export."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -110,20 +116,37 @@ jobs:
         if: steps.check_secrets.outputs.ready == 'true'
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
-        if: steps.check_secrets.outputs.ready == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Build, sign & export IPA for TestFlight
+      - name: Select newest Xcode 26
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          echo "Signing and uploading Chart Agent Lab v10.0.0 to TestFlight..."
-          cd chart_agent_lab/frontend && npm ci && npm run build
-          cd ../mobile && npm install && ( [ -d ios ] || npx cap add ios ) && npx cap sync ios
-          cd "$GITHUB_WORKSPACE"
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XCODE_APP" ]; then
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Generate app icon if missing
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          ICON=chart_agent_lab/ios-native/Sources/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+          if [ ! -f "$ICON" ]; then
+            echo 'aW1wb3J0IG9zLCBzdHJ1Y3QsIHpsaWIKVyA9IEggPSAxMDI0CkJHID0gKDcsIDExLCAxOCkKRU0gPSAoMTYsIDE4NSwgMTI5KQpFTV9ESU0gPSAoNiwgNzgsIDU5KQpDWCA9IENZID0gNTExLjUKCmRlZiBweCh4LCB5KToKICAgIGR4LCBkeSA9IHggLSBDWCwgeSAtIENZCiAgICByID0gKGR4ICogZHggKyBkeSAqIGR5KSAqKiAwLjUKICAgIGlmIDMwMCA8PSByIDw9IDMzMDoKICAgICAgICByZXR1cm4gRU0KICAgIGZvciBjeCwgdG9wLCBib3QsIGhhbGYgaW4gKCgtMTUwLCAzODAsIDY0MCwgMzgpLCAoMCwgMzAwLCA1NjAsIDM4KSwgKDE1MCwgNDIwLCA3MDAsIDM4KSk6CiAgICAgICAgaWYgYWJzKGR4IC0gY3gpIDw9IDQgYW5kIHRvcCAtIDcwIDw9IGR5IDw9IGJvdCArIDcwOgogICAgICAgICAgICByZXR1cm4gRU0KICAgICAgICBpZiBhYnMoZHggLSBjeCkgPD0gaGFsZiBhbmQgdG9wIDw9IGR5IDw9IGJvdDoKICAgICAgICAgICAgcmV0dXJuIEVNCiAgICBpZiAyNzUgPCByIDwgMjkwOgogICAgICAgIHJldHVybiBFTV9ESU0KICAgIHJldHVybiBCRwoKcm93cyA9IGJ5dGVhcnJheSgpCmZvciB5IGluIHJhbmdlKEgpOgogICAgcm93cy5hcHBlbmQoMCkKICAgIGZvciB4IGluIHJhbmdlKFcpOgogICAgICAgIHJvd3MuZXh0ZW5kKHB4KHgsIHkpKQoKZGVmIGNodW5rKHQsIGQpOgogICAgcmV0dXJuIHN0cnVjdC5wYWNrKCI+SSIsIGxlbihkKSkgKyB0ICsgZCArIHN0cnVjdC5wYWNrKCI+SSIsIHpsaWIuY3JjMzIodCArIGQpICYgMHhGRkZGRkZGRikKCnBuZyA9IGIiXHg4OVBOR1xyXG5ceDFhXG4iICsgY2h1bmsoYiJJSERSIiwgc3RydWN0LnBhY2soIj5JSUJCQkJCIiwgVywgSCwgOCwgMiwgMCwgMCwgMCkpICsgY2h1bmsoYiJJREFUIiwgemxpYi5jb21wcmVzcyhieXRlcyhyb3dzKSwgOSkpICsgY2h1bmsoYiJJRU5EIiwgYiIiKQpwID0gImNoYXJ0X2FnZW50X2xhYi9pb3MtbmF0aXZlL1NvdXJjZXMvUmVzb3VyY2VzL0Fzc2V0cy54Y2Fzc2V0cy9BcHBJY29uLmFwcGljb25zZXQvQXBwSWNvbi0xMDI0LnBuZyIKb3MubWFrZWRpcnMob3MucGF0aC5kaXJuYW1lKHApLCBleGlzdF9vaz1UcnVlKQp3aXRoIG9wZW4ocCwgIndiIikgYXMgZjoKICAgIGYud3JpdGUocG5nKQpwcmludCgiZ2VuZXJhdGVkIiwgcCwgbGVuKHBuZyksICJieXRlcyIpCg==' | base64 --decode | python3
+          fi
+          file "$ICON"
+
+      - name: Install XcodeGen & generate project
+        if: steps.check_secrets.outputs.ready == 'true'
+        working-directory: chart_agent_lab/ios-native
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Archive, sign, export IPA & upload to TestFlight
+        if: steps.check_secrets.outputs.ready == 'true'
+        working-directory: chart_agent_lab/ios-native
+        run: |
+          set -euo pipefail
           KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
           security create-keychain -p "$APPLE_CERT_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -131,6 +154,7 @@ jobs:
           echo "$APPLE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
+
           PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
           mkdir -p "$PROFILE_DIR"
           PROFILE_PATH="$PROFILE_DIR/app.mobileprovision"
@@ -139,12 +163,14 @@ jobs:
           TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$RUNNER_TEMP/profile.plist")
           PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$RUNNER_TEMP/profile.plist")
           cp "$PROFILE_PATH" "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
+
           mkdir -p "$RUNNER_TEMP/private_keys"
           printf "%s" "$ASC_API_KEY_P8" > "$RUNNER_TEMP/private_keys/AuthKey_${ASC_API_KEY_ID}.p8"
+
           ARCHIVE_PATH="$RUNNER_TEMP/ChartAgentLab.xcarchive"
           xcodebuild \
-            -project chart_agent_lab/mobile/ios/App/App.xcodeproj \
-            -scheme App \
+            -project ChartAgentLab.xcodeproj \
+            -scheme ChartAgentLab \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -153,6 +179,7 @@ jobs:
             DEVELOPMENT_TEAM="$TEAM_ID" \
             PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
             archive
+
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<-EOF
           	<?xml version="1.0" encoding="UTF-8"?>
           	<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -170,6 +197,7 @@ jobs:
           	</dict>
           	</plist>
           	EOF
+
           EXPORT_DIR="$RUNNER_TEMP/export"
           rm -rf "$EXPORT_DIR"
           xcodebuild \
@@ -177,6 +205,7 @@ jobs:
             -archivePath "$ARCHIVE_PATH" \
             -exportPath "$EXPORT_DIR" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+
           IPA_PATH=$(find "$EXPORT_DIR" -maxdepth 1 -name '*.ipa' | head -n 1)
           if [ -z "$IPA_PATH" ]; then
             echo "No signed .ipa was exported from the archive." >&2
