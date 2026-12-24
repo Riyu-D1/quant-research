@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -57,7 +58,7 @@ from .tournament import (
     run_walk_forward_tournament,
 )
 
-app = FastAPI(title="Chart Agent Lab", version="9.0.0")
+app = FastAPI(title="Chart Agent Lab", version="10.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(agent_router)
 config_store = ConfigStore()
@@ -320,7 +321,7 @@ def dataset_format(payload: dict[str, Any]) -> str:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "version": "9.0.0",
+        "version": "10.0.0",
         "paper_only": True,
         "data_dir": str(get_data_dir()),
         "swarm_agents": len(swarm_manager.agents),
@@ -1498,6 +1499,34 @@ def broker_place_order(payload: dict[str, Any], authorization: str | None = Head
         if external_api._active_candles
         else {"session": "Off-hours", "regime": "Low-Vol Range"}
     )
+    strategy_tag = str(payload.get("strategy") or payload.get("notes") or "")
+    if strategy_tag.startswith("quant_confirm:") and not reduce_only:
+        if payload.get("stop_loss") is None or payload.get("take_profit") is None:
+            raise HTTPException(status_code=400, detail="Quant Confirm orders require stop_loss and take_profit.")
+        try:
+            sl_f = float(payload["stop_loss"])
+            tp_f = float(payload["take_profit"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid stop_loss/take_profit values.") from exc
+        entry_f = float(price) if price is not None else 0.0
+        if entry_f <= 0:
+            raise HTTPException(status_code=400, detail="Quant Confirm order requires a positive entry price.")
+        side_l = side.strip().lower()
+        if side_l in {"buy", "long"} and not (sl_f < entry_f < tp_f):
+            raise HTTPException(status_code=400, detail="Long Quant orders require stop_loss < entry < take_profit.")
+        if side_l not in {"buy", "long"} and not (tp_f < entry_f < sl_f):
+            raise HTTPException(status_code=400, detail="Short Quant orders require take_profit < entry < stop_loss.")
+        risk_dist = abs(entry_f - sl_f)
+        reward_dist = abs(tp_f - entry_f)
+        cfg_fees = config_store.load_raw()
+        cost_bps = (float(cfg_fees.get("default_fee_bps", 10.0)) + float(cfg_fees.get("default_slippage_bps", 5.0))) * 2.0
+        cost_pct = cost_bps / 10_000.0
+        net_rr = (reward_dist - cost_pct * entry_f) / max(risk_dist, 1e-9)
+        if net_rr < 1.5:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Quant Confirm order rejected: net after-fee R:R {net_rr:.2f} is below the 1.50R gate.",
+            )
     try:
         return pro_broker.place_order(
             symbol=symbol,
@@ -1825,7 +1854,7 @@ def system_diagnostics_endpoint(authorization: str | None = Header(default=None)
     of_collector = getattr(external_api, "_active_orderflow", None)
     ollama_models = config_store.discover_ollama_models()
     return {
-        "version": "9.0.0",
+        "version": "10.0.0",
         "paper_only": True,
         "backend": {
             "status": "ok",
@@ -1872,7 +1901,7 @@ def onboarding_status_endpoint() -> dict[str, Any]:
     ollama_info = config_store.discover_ollama_models()
     has_byok = bool(raw_cfg.get("llm_api_key") or os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENROUTER_API_KEY"))
     return {
-        "version": "9.0.0",
+        "version": "10.0.0",
         "zero_config_ready": True,
         "paper_only": True,
         "free_feeds": [
@@ -2022,6 +2051,565 @@ def tournament_v9_benchmark_endpoint(
             trades=st["trades"],
         )
     return res
+
+
+# --- v10 Vela-style Quant Live Markup, LuxAlgo PAC Engine, Position Controls & LAN Info ---
+
+
+@app.get("/api/pac/structure")
+def pac_structure_endpoint(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    limit: int = 200,
+    source: str = "auto",
+) -> dict[str, Any]:
+    """Return deterministic LuxAlgo-grade PAC structure + chart drawing primitives."""
+    from .patterns import build_pac_drawings, detect_market_structure
+
+    candles, used_source = _load_candles(symbol, interval, max(40, min(limit, 500)), source)
+    if not candles:
+        return {"symbol": symbol, "interval": interval, "source": used_source, "structure": {}, "drawings": []}
+    idx = len(candles) - 1
+    structure = detect_market_structure(candles, idx, lookback=min(120, len(candles)))
+    last_time = int(candles[idx].open_time)
+    drawings = build_pac_drawings(structure, last_time, atr=float(structure.get("atr14", 0.0)))
+    return {
+        "symbol": symbol.strip().upper(),
+        "interval": interval,
+        "source": used_source,
+        "bar_time": last_time,
+        "price": round(float(candles[idx].close), 6),
+        "structure": structure,
+        "drawings": drawings,
+    }
+
+
+_QUANT_AUTO_LOCK = threading.Lock()
+_QUANT_AUTO_LAST_MS: dict[str, int] = {}
+_QUANT_AUTO_MIN_INTERVAL_MS = 10_000
+
+
+def _detect_quant_focus(prompt: str) -> str:
+    """Map a natural-language prompt to a concrete analysis focus."""
+    p = (prompt or "").lower()
+    if any(k in p for k in ("breakout", "momentum", "expansion", "trend continuation")):
+        return "breakout"
+    if any(k in p for k in ("support", "resistance", "s/r", "s&r", "key level", "levels")):
+        return "sr"
+    if any(k in p for k in ("regime", "why flat", "explain", "market condition", "volatility")):
+        return "regime"
+    return "smc"
+
+
+def _quant_llm_commentary(
+    cfg: dict[str, Any],
+    model_id: str,
+    prompt: str,
+    focus: str,
+    symbol: str,
+    interval: str,
+    structure: dict[str, Any],
+    proposal: dict[str, Any] | None,
+) -> tuple[str | None, str]:
+    """Run a selected OpenAI-compatible / Ollama model over already-computed PAC structure.
+
+    The LLM only narrates structure that the backend computed; it never invents prices.
+    Returns (commentary, notice), falling back cleanly to (None, notice) on any failure.
+    """
+    from .llm import LLMSettings, OpenAICompatibleClient
+
+    model_name = model_id
+    saved_url = str(cfg.get("llm_base_url") or "").strip()
+    api_key = str(cfg.get("llm_api_key") or os.getenv("LLM_API_KEY") or "")
+    if model_id.startswith("ollama:"):
+        model_name = model_id[len("ollama:"):] or "llama3.2"
+        base_url = saved_url if saved_url.startswith(("http://localhost", "http://127.0.0.1")) else "http://localhost:11434/v1"
+        api_key = ""
+    else:
+        base_url = saved_url or "http://localhost:11434/v1"
+        if not cfg.get("llm_model"):
+            model_name = model_name or "llama3.2"
+
+    compact = {
+        "symbol": symbol,
+        "interval": interval,
+        "focus": focus,
+        "trend": structure.get("trend"),
+        "bos": structure.get("bos"),
+        "choch": structure.get("choch"),
+        "choch_plus": structure.get("choch_plus"),
+        "structure_events": structure.get("structure_events", [])[-3:],
+        "key_levels": structure.get("key_levels"),
+        "premium_discount": structure.get("premium_discount"),
+        "ote_fib": structure.get("ote_fib"),
+        "sr_clusters": structure.get("sr_clusters", [])[:4],
+        "order_blocks": len(structure.get("order_blocks", [])),
+        "fair_value_gaps": len(structure.get("fair_value_gaps", [])),
+        "liquidity_sweeps": structure.get("liquidity_sweeps", [])[-2:],
+        "breakout": structure.get("volatility_squeeze"),
+        "volume_ratio": structure.get("volume_ratio"),
+        "classical_patterns": structure.get("classical_patterns", []),
+        "proposal": (
+            {
+                "side": proposal.get("side"),
+                "entry": proposal.get("entry"),
+                "stop_loss": proposal.get("stop_loss"),
+                "take_profit": proposal.get("take_profit"),
+                "rr_ratio": proposal.get("rr_ratio"),
+                "passed_gate": proposal.get("passed_gate"),
+            }
+            if proposal
+            else None
+        ),
+    }
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are Quant, a paper-trading chart analyst. Narrate ONLY the provided PAC/SMC structure "
+                "and proposal in <= 80 words. Never invent, alter, or estimate prices or levels that are not in "
+                "the JSON. State whether the setup is gated, and never promise profits."
+            ),
+        },
+        {"role": "user", "content": f"User prompt: {prompt}\nFocus: {focus}\nStructure JSON: {json.dumps(compact, default=str)}"},
+    ]
+    try:
+        settings = LLMSettings(base_url=base_url, api_key=api_key, model=model_name, timeout_seconds=6.0)
+
+        async def _run() -> str:
+            client = OpenAICompatibleClient(settings=settings)
+            try:
+                return await client.chat(messages, model=model_name, max_tokens=220)
+            finally:
+                await client.close()
+
+        text = asyncio.run(_run())
+        if not text:
+            return None, f"LLM '{model_name}' returned an empty response; fell back to Algo PAC engine."
+        return text[:600], f"LLM '{model_name}' used."
+    except LLMConfigurationError as exc:
+        return None, f"LLM '{model_name}' unavailable ({exc}); fell back to Algo PAC engine."
+    except Exception as exc:  # noqa: BLE001 - any network/provider failure must degrade gracefully
+        return None, f"LLM '{model_name}' unreachable or errored ({type(exc).__name__}); fell back to Algo PAC engine."
+
+
+@app.post("/api/quant/analyze")
+def quant_analyze_endpoint(
+    payload: dict[str, Any],
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Analyze the active chart using PAC structure + v9 skill swarm and optionally execute paper trade."""
+    from .patterns import build_pac_drawings, detect_market_structure
+    from .sizing import compute_position_size, realized_bar_vol_pct
+    from .skills import evaluate_skill, load_skill_specs
+
+    body = payload or {}
+    symbol = str(body.get("symbol") or "BTCUSDT").strip().upper()
+    interval = str(body.get("interval") or "5m")
+    prompt = str(body.get("prompt") or "Analyze my chart using ICT concepts and draw me a trade idea").strip()
+    model = str(body.get("model") or "auto").strip()
+    reasoning_level = str(body.get("reasoning_level") or "medium").lower()
+    if reasoning_level not in ("low", "medium", "high"):
+        reasoning_level = "medium"
+    fast = bool(body.get("fast", False))
+    auto_execute = bool(body.get("auto_execute", False))
+    limit = max(40, min(int(body.get("limit", 200)), 500))
+    source = str(body.get("source") or "auto").strip().lower() or "auto"
+    focus = _detect_quant_focus(prompt)
+
+    candles, used_source = _load_candles(symbol, interval, limit, source)
+    if len(candles) < 25:
+        raise HTTPException(status_code=400, detail="Insufficient candle history for Quant analysis (need >= 25).")
+
+    idx = len(candles) - 1
+    last_bar = candles[idx]
+    entry_price = float(last_bar.close)
+    structure = detect_market_structure(candles, idx, lookback=min(120, len(candles)))
+    atr = max(float(structure.get("atr14", 0.0)), entry_price * 0.002)
+    drawings = build_pac_drawings(structure, int(last_bar.open_time), atr=atr)
+
+    # Evaluate enabled skill packs strictly causally (v9 5-factor confluence + >= 1.5R net RR)
+    cfg = config_store.load_raw()
+    fee_bps = float(cfg.get("default_fee_bps", 10.0))
+    slippage_bps = float(cfg.get("default_slippage_bps", 5.0))
+    enabled_ids = set(skill_registry.enabled_ids())
+    specs = load_skill_specs()
+    signals = []
+    for sid, spec in specs.items():
+        if sid not in enabled_ids:
+            continue
+        sig = evaluate_skill(
+            spec,
+            candles,
+            idx,
+            exec_interval=interval,
+            fee_bps=fee_bps,
+            slippage_bps=slippage_bps,
+        )
+        signals.append(sig)
+
+    active_signals = [s for s in signals if s.direction in ("long", "short")]
+    best_sig = None
+    if active_signals:
+        active_signals.sort(
+            key=lambda s: (
+                1 if (s.confluence and s.confluence.passed) else 0,
+                float(s.confluence.score if s.confluence else 0.0),
+                float(s.confluence.net_rr if s.confluence else 0.0),
+            ),
+            reverse=True,
+        )
+        best_sig = active_signals[0]
+
+    pd_info = structure.get("premium_discount") or {}
+    trend = str(structure.get("trend") or "neutral")
+    pd_zone = str(pd_info.get("zone") or "equilibrium")
+    kl = structure.get("key_levels") or {}
+    sr_clusters = structure.get("sr_clusters") or []
+    squeeze_info = structure.get("volatility_squeeze") or {}
+    volume_ratio = float(structure.get("volume_ratio") or 1.0)
+    cost_pct = (fee_bps + slippage_bps) * 2.0 / 10_000.0
+
+    # Focus-specific markup so prompt chips visibly change what gets analyzed/drawn.
+    if focus == "sr":
+        for lv in sr_clusters[:4]:
+            lv_price = float(lv.get("price", 0.0))
+            if lv_price <= 0:
+                continue
+            is_res = lv.get("kind") == "resistance"
+            drawings.append({
+                "layer": "key_levels",
+                "type": "level",
+                "label": f"{'R' if is_res else 'S'} {lv_price:.2f}",
+                "price": lv_price,
+                "color": "#f59e0b" if is_res else "#38bdf8",
+                "dashed": False,
+            })
+    elif focus == "breakout":
+        prior = candles[max(0, idx - 20):idx]
+        if prior:
+            prior_high = max(c.high for c in prior)
+            prior_low = min(c.low for c in prior)
+            drawings.append({
+                "layer": "key_levels", "type": "level", "label": "20-bar High", "price": round(prior_high, 6), "color": "#f59e0b",
+            })
+            drawings.append({
+                "layer": "key_levels", "type": "level", "label": "20-bar Low", "price": round(prior_low, 6), "color": "#38bdf8",
+            })
+
+    # Build deterministic trade idea (either from best active skill, or PAC-derived idea marked gated if < threshold)
+    if best_sig is not None:
+        side = best_sig.direction
+        stop_loss = float(best_sig.stop)
+        take_profit = float(best_sig.target)
+        conf_score = float(best_sig.confluence.score if best_sig.confluence else 0.0)
+        net_rr = float(best_sig.confluence.net_rr if best_sig.confluence else 0.0)
+        passed_gate = bool(best_sig.confluence and best_sig.confluence.passed and net_rr >= 1.5)
+        gate_reasons = list(best_sig.confluence.rejection_reasons) if best_sig.confluence else []
+        thesis = " ".join(best_sig.thesis_bullets[:2]) or f"{best_sig.skill_name} {side} setup on {symbol}."
+        skill_id = best_sig.skill_id
+    else:
+        # Derive an illustrative PAC idea anchored to real structure, shaped by the requested focus.
+        if focus == "breakout":
+            prior = candles[max(0, idx - 20):idx]
+            prior_high = max((c.high for c in prior), default=entry_price + atr)
+            prior_low = min((c.low for c in prior), default=entry_price - atr)
+            if entry_price > prior_high and volume_ratio >= 1.2:
+                side = "long"
+            elif entry_price < prior_low and volume_ratio >= 1.2:
+                side = "short"
+            else:
+                side = "long" if (trend == "bullish" or pd_zone == "discount") else "short"
+            thesis_extra = (
+                f"Breakout focus: 20-bar range {prior_low:.2f}–{prior_high:.2f}, "
+                f"volume ratio {volume_ratio:.2f} "
+                f"({'expansion confirmed' if volume_ratio >= 1.2 else 'no volume expansion — waiting for confirmation'})."
+            )
+        elif focus == "sr":
+            nearest_res = next((c for c in sr_clusters if c.get("kind") == "resistance"), None)
+            nearest_sup = next((c for c in sr_clusters if c.get("kind") == "support"), None)
+            side = "long" if (nearest_sup and (entry_price - float(nearest_sup["price"])) <= (float(nearest_res["price"]) - entry_price if nearest_res else 10**18)) else "short"
+            thesis_extra = (
+                f"S/R focus: nearest support {nearest_sup['price'] if nearest_sup else 'n/a'}, "
+                f"nearest resistance {nearest_res['price'] if nearest_res else 'n/a'}."
+            )
+        elif focus == "regime":
+            side = "long" if trend == "bullish" else "short"
+            thesis_extra = (
+                f"Regime focus: trend {trend}, {pd_zone} zone, squeeze "
+                f"{'active' if squeeze_info.get('in_squeeze') else 'inactive'} (ratio {squeeze_info.get('ratio')}), "
+                f"VWAP z-score {structure.get('vwap_zscore')} — explaining context, not forcing a trade."
+            )
+        else:
+            side = "long" if (trend == "bullish" or pd_zone == "discount") else "short"
+            sweeps_l = structure.get("liquidity_sweeps") or []
+            thesis_extra = (
+                f"SMC focus: {len(structure.get('order_blocks', []))} OB(s), "
+                f"{len(structure.get('fair_value_gaps', []))} FVG(s), "
+                f"{len(sweeps_l)} recent sweep(s), OTE {structure.get('ote_fib', {}).get('fib_62')}–"
+                f"{structure.get('ote_fib', {}).get('fib_79')}."
+            )
+
+        if side == "long":
+            stop_loss = round(entry_price - 1.3 * atr, 6)
+            take_profit = round(entry_price + 2.8 * atr, 6)
+        else:
+            stop_loss = round(entry_price + 1.3 * atr, 6)
+            take_profit = round(entry_price - 2.8 * atr, 6)
+        risk_dist = max(abs(entry_price - stop_loss), 1e-9)
+        gross_rr = abs(take_profit - entry_price) / risk_dist
+        net_rr = round(max(0.0, gross_rr - (cost_pct * entry_price) / risk_dist), 2)
+        conf_score = 48.0
+        passed_gate = False
+        gate_reasons = ["No active skill pack fired with >= 1.5R net confluence — staying flat / proposal only."]
+        thesis = (
+            f"PAC structure is {trend} in {pd_zone} zone "
+            f"(PDH {kl.get('pdh')}, PDL {kl.get('pdl')}). {thesis_extra} "
+            f"Illustrative {side.upper()} idea only — not gated for execution."
+        )
+        skill_id = "pac_structure"
+
+    # Fractional Kelly position sizing preview (v9 sizing API)
+    snap = pro_broker.snapshot()
+    equity = max(float(snap.get("equity", 10_000.0)), 100.0)
+    bar_vol = realized_bar_vol_pct(candles, idx)
+    stop_dist_pct = abs(entry_price - stop_loss) / max(entry_price, 1e-9)
+    size_res = compute_position_size(
+        equity=equity,
+        entry_price=entry_price,
+        stop_price=stop_loss,
+        realized_vol_pct=bar_vol,
+        posterior_win_rate=0.52,
+        payoff_ratio=max(net_rr, 1.5),
+        max_trade_risk_pct=2.0,
+    )
+    qty = round(max(float(size_res.get("qty", 0.0)), 0.0), 6)
+    notional = round(qty * entry_price, 2)
+    risk_usd = round(qty * abs(entry_price - stop_loss), 2)
+    reward_usd = round(qty * abs(take_profit - entry_price), 2)
+    rr_ratio = round(abs(take_profit - entry_price) / max(abs(entry_price - stop_loss), 1e-9), 2)
+    move_pct = round(((take_profit - entry_price) / max(entry_price, 1e-9)) * 100.0, 2)
+
+    # Append R:R trade box drawing primitive
+    drawings.append({
+        "layer": "trade_box",
+        "type": "trade_box",
+        "label": f"{side.upper()} · R:R {rr_ratio:.2f}",
+        "side": side,
+        "entry": round(entry_price, 6),
+        "stop": round(stop_loss, 6),
+        "target": round(take_profit, 6),
+        "rr": rr_ratio,
+        "move_pct": move_pct,
+        "t1": int(candles[max(0, idx - 14)].open_time),
+        "t2": int(last_bar.open_time),
+    })
+
+    # Automated Risk Protections + emergency kill switch (v9 API)
+    now_ms = int(time.time() * 1000)
+    prot_status = risk_guard.protections.check(symbol, now_ms=now_ms)
+    if risk_guard.emergency_paused:
+        passed_gate = False
+        gate_reasons.append("Emergency kill switch is active.")
+    if prot_status.get("blocked"):
+        passed_gate = False
+        gate_reasons.append(str(prot_status.get("reason") or "Automated risk protection active."))
+
+    proposal = {
+        "id": f"prop-{symbol}-{now_ms}",
+        "symbol": symbol,
+        "interval": interval,
+        "side": side,
+        "qty": qty,
+        "notional_usd": notional,
+        "entry": round(entry_price, 6),
+        "stop_loss": round(stop_loss, 6),
+        "take_profit": round(take_profit, 6),
+        "rr_ratio": rr_ratio,
+        "net_rr": round(net_rr, 2),
+        "risk_usd": risk_usd,
+        "reward_usd": reward_usd,
+        "move_pct": move_pct,
+        "confluence_score": round(conf_score, 1),
+        "stop_dist_pct": round(stop_dist_pct * 100.0, 2),
+        "passed_gate": passed_gate,
+        "gate_reasons": gate_reasons,
+        "thesis": thesis,
+        "skill_id": skill_id,
+        "created_at_ms": now_ms,
+        "expires_at_ms": now_ms + 180_000,  # 3-minute confirm card expiry
+    }
+
+    # Optional LLM narration over the computed PAC structure (model picker wiring)
+    is_llm_model = model not in ("", "auto", "algo-swarm-pac")
+    llm_commentary: str | None = None
+    llm_notice = "Algo PAC engine (deterministic, no external LLM)."
+    llm_used = False
+    if is_llm_model:
+        llm_commentary, llm_notice = _quant_llm_commentary(
+            cfg, model, prompt, focus, symbol, interval, structure, proposal
+        )
+        llm_used = llm_commentary is not None
+        if llm_used:
+            proposal["thesis"] = f"{llm_commentary} | {proposal['thesis']}"
+
+    auto_trade_result: dict[str, Any] | None = None
+    if auto_execute:
+        require_token(authorization)
+        if risk_guard.emergency_paused:
+            auto_trade_result = {"executed": False, "reason": "Emergency kill switch is active."}
+        elif prot_status.get("blocked"):
+            auto_trade_result = {"executed": False, "reason": str(prot_status.get("reason") or "Automated risk protection active.")}
+        else:
+            cur_ms = int(time.time() * 1000)
+            with _QUANT_AUTO_LOCK:
+                last_ms = _QUANT_AUTO_LAST_MS.get(symbol, 0)
+                throttled = (cur_ms - last_ms) < _QUANT_AUTO_MIN_INTERVAL_MS
+            existing = next((p for p in pro_broker.list_positions() if p["symbol"] == symbol), None)
+            if throttled:
+                auto_trade_result = {"executed": False, "reason": "Throttled: last auto paper trade was under 10s ago."}
+            elif existing is not None:
+                auto_trade_result = {"executed": False, "reason": f"Existing open paper position on {symbol}."}
+            elif passed_gate and qty > 0:
+                try:
+                    res = pro_broker.place_order(
+                        symbol=symbol,
+                        side=side,
+                        order_type="market",
+                        qty=qty,
+                        price=entry_price,
+                        stop_loss=stop_loss,
+                        take_profit=take_profit,
+                        breakeven_r=1.0,
+                        scale_out_r=1.35,
+                        scale_out_fraction=0.45,
+                        notes=f"quant_v10:{skill_id}",
+                    )
+                    with _QUANT_AUTO_LOCK:
+                        _QUANT_AUTO_LAST_MS[symbol] = int(time.time() * 1000)
+                    auto_trade_result = {"executed": True, "order": res}
+                except (ValueError, RuntimeError) as exc:
+                    auto_trade_result = {"executed": False, "reason": str(exc)}
+            else:
+                auto_trade_result = {
+                    "executed": False,
+                    "reason": gate_reasons[0] if gate_reasons else "Gated by v9/v10 confluence & risk checks.",
+                }
+
+    resolved_model = model if model and model != "auto" else "Algo Swarm (PAC + v9 Skills)"
+    summary = (
+        f"[{resolved_model} · {reasoning_level.title()}{' · Fast' if fast else ''}] "
+        f"{symbol} {interval} is {trend} in {pd_zone} zone ({pd_info.get('position_pct', 50)}% of range). "
+        f"Focus: {focus}. Marked {len(drawings)} real structure primitives (no guessed prices). "
+        + (f"Proposing {side.upper()} {symbol} at {entry_price:.2f} (R:R {rr_ratio:.2f})." if passed_gate else "Staying flat — confirm card shown for review.")
+        + ("" if not is_llm_model or llm_used else f" Notice: {llm_notice}")
+    )
+
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "source": used_source,
+        "prompt": prompt,
+        "focus": focus,
+        "model": resolved_model,
+        "reasoning_level": reasoning_level,
+        "fast": fast,
+        "summary": summary,
+        "drawings": drawings,
+        "structure": structure,
+        "proposal": proposal,
+        "llm_used": llm_used,
+        "llm_notice": llm_notice,
+        "llm_commentary": llm_commentary,
+        "auto_trade": auto_trade_result,
+        "paper_only": True,
+    }
+
+
+@app.patch("/api/broker/positions/{symbol}")
+def broker_update_position(
+    symbol: str,
+    payload: dict[str, Any],
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Update Entry/SL/TP on an active paper position (used by draggable chart lines)."""
+    require_token(authorization)
+    body = payload or {}
+    sl = float(body["stop_loss"]) if body.get("stop_loss") is not None else None
+    tp = float(body["take_profit"]) if body.get("take_profit") is not None else None
+    entry = float(body["entry_price"]) if body.get("entry_price") is not None else None
+    updated = pro_broker.update_position_levels(symbol, stop_loss=sl, take_profit=tp, entry_price=entry)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Open position not found")
+    return {"position": updated, "snapshot": pro_broker.snapshot()}
+
+
+@app.post("/api/broker/positions/{symbol}/reverse")
+def broker_reverse_position(
+    symbol: str,
+    payload: dict[str, Any] | None = None,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Close the active paper position and open the opposite side at current mark price."""
+    require_token(authorization)
+    if risk_guard.emergency_paused:
+        raise HTTPException(status_code=423, detail="Emergency kill switch is active.")
+    sym = symbol.strip().upper()
+    existing = next((p for p in pro_broker.list_positions() if p["symbol"] == sym), None)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Open position not found")
+    body = payload or {}
+    mark = float(body["price"]) if body.get("price") is not None else float(existing.get("mark_price") or existing["entry_price"])
+    qty = float(existing["qty"])
+    new_side = "short" if existing["side"] == "long" else "long"
+    closed = pro_broker.close_position(sym, price=mark, fraction=1.0, reason="reverse_close")
+    opened = pro_broker.place_order(
+        symbol=sym,
+        side=new_side,
+        order_type="market",
+        qty=qty,
+        price=mark,
+        notes="manual_reverse",
+    )
+    return {"closed": closed, "opened": opened, "snapshot": pro_broker.snapshot()}
+
+
+@app.get("/api/system/lan-info")
+def system_lan_info() -> dict[str, Any]:
+    """Detect local IPv4 LAN addresses for opt-in Mac LAN / iPhone Wi-Fi testing."""
+    import socket
+
+    ips: list[str] = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            primary = s.getsockname()[0]
+            if primary and not primary.startswith("127."):
+                ips.append(primary)
+        finally:
+            s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = str(info[4][0])
+            if ip and not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    port = int(os.getenv("CHART_LAB_PORT", "8765"))
+    host = os.getenv("CHART_LAB_HOST", "127.0.0.1")
+    lan_enabled = host == "0.0.0.0"
+    urls = [f"http://{ip}:{port}" for ip in ips]
+    return {
+        "host": host,
+        "port": port,
+        "lan_enabled": lan_enabled,
+        "lan_ips": ips,
+        "lan_urls": urls,
+        "primary_url": urls[0] if urls else f"http://127.0.0.1:{port}",
+    }
 
 
 # Serve built frontend dist on the same port when present

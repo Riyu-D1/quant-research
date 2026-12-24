@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { apiUrl } from './apiConfig'
 import { TournamentResult, TournamentTrade } from './types'
 
 type Props = {
@@ -42,7 +43,7 @@ export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToke
         .split(',')
         .map(s => s.trim())
         .filter(Boolean)
-      const res = await fetch('/api/tournament/run', {
+      const res = await fetch(apiUrl('/api/tournament/run'), {
         method: 'POST',
         headers: headers(),
         body: JSON.stringify({
@@ -74,7 +75,7 @@ export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToke
     setExporting(true)
     setError(null)
     try {
-      const res = await fetch('/api/tournament/export', {
+      const res = await fetch(apiUrl('/api/tournament/export'), {
         method: 'POST',
         headers: headers(),
         body: JSON.stringify({

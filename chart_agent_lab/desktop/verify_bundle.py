@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Automated cold-start smoke test for the Chart Agent Lab v8 desktop backend bundle.
+"""Automated cold-start smoke test for the Chart Agent Lab v10 desktop backend bundle.
 
 Verifies:
 1. Cold start with a brand-new empty CHART_LAB_DATA_DIR (zero pre-existing DBs or keys).
-2. /api/health returns 200 OK with version == "8.0.0", paper_only == True, and price_poller_running == True.
-3. All core v8 endpoints (/api/onboarding/status, /api/diagnostics, /api/autopilot/status,
+2. /api/health returns 200 OK with version == "10.0.0", paper_only == True, and price_poller_running == True.
+3. All core v10 endpoints (/api/onboarding/status, /api/diagnostics, /api/autopilot/status,
    /api/broker/state, /api/mtf/context, /api/regimes/current, /mcp/tools, /) return HTTP 200.
 4. SQLite persistence databases are created cleanly inside the empty user-data directory.
 5. Clean SIGTERM shutdown leaves zero orphan backend processes.
@@ -46,7 +46,7 @@ def _get_status(url: str, timeout: float = 5.0) -> int:
 def verify_bundle(binary_path: Path | None = None, *, use_python: bool = False, timeout_sec: float = 25.0) -> dict:
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
-    with tempfile.TemporaryDirectory(prefix="chart-lab-v8-coldstart-") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="chart-lab-v10-coldstart-") as tmp_dir:
         env = os.environ.copy()
         env["CHART_LAB_DATA_DIR"] = tmp_dir
         env["CHART_LAB_HOST"] = "127.0.0.1"
@@ -78,7 +78,7 @@ def verify_bundle(binary_path: Path | None = None, *, use_python: bool = False, 
             if health_payload is None:
                 raise RuntimeError(f"Backend did not respond to /api/health within {timeout_sec}s")
 
-            assert health_payload.get("version") == "9.0.0", f"Expected version 9.0.0, got {health_payload}"
+            assert health_payload.get("version") == "10.0.0", f"Expected version 10.0.0, got {health_payload}"
             assert health_payload.get("paper_only") is True, f"Expected paper_only=True, got {health_payload}"
             assert health_payload.get("price_poller_running") is True, f"Expected price_poller_running=True, got {health_payload}"
 
@@ -97,7 +97,7 @@ def verify_bundle(binary_path: Path | None = None, *, use_python: bool = False, 
             }
             assert checks["root_html"] == 200
             assert checks["onboarding"].get("zero_config_ready") is True
-            assert checks["diagnostics"].get("version") == "9.0.0"
+            assert checks["diagnostics"].get("version") == "10.0.0"
             assert len(checks["skills"].get("skills", [])) == 5
             for db_name in ("pro_broker.db", "autopilot.db", "alerts.db", "skills.db"):
                 assert (Path(tmp_dir) / db_name).exists(), f"Missing cold-start SQLite DB: {db_name}"
@@ -123,7 +123,7 @@ def verify_bundle(binary_path: Path | None = None, *, use_python: bool = False, 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Cold-start smoke test for Chart Agent Lab v8 bundle")
+    parser = argparse.ArgumentParser(description="Cold-start smoke test for Chart Agent Lab v10 bundle")
     parser.add_argument("--binary", type=Path, default=None, help="Path to PyInstaller chart-lab-backend binary")
     parser.add_argument("--python", action="store_true", help="Run via python -m chart_agent_lab.backend.desktop_entry")
     args = parser.parse_args()

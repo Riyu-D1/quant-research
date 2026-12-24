@@ -27,7 +27,7 @@ from .patterns import analyze_bar, detect_htf_context
 from .risk_guard import GlobalRiskGuard
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "chart-agent-lab-mcp", "version": "9.0.0"}
+SERVER_INFO = {"name": "chart-agent-lab-mcp", "version": "10.0.0"}
 
 
 def _tool_spec(name: str, description: str, properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:

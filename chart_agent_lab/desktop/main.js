@@ -30,24 +30,60 @@ function findFreePort() {
   })
 }
 
+function getLanConfigPath() {
+  return path.join(getDataDir(), 'lan-access.json')
+}
+
+function isLanAccessEnabled() {
+  if (process.env.CHART_LAB_HOST === '0.0.0.0') return true
+  try {
+    const raw = fs.readFileSync(getLanConfigPath(), 'utf-8')
+    return Boolean(JSON.parse(raw).enabled)
+  } catch {
+    return false
+  }
+}
+
+function setLanAccessEnabled(enabled) {
+  try {
+    fs.writeFileSync(getLanConfigPath(), JSON.stringify({ enabled: Boolean(enabled) }, null, 2))
+  } catch {
+    // ignore write error
+  }
+}
+
+function getLocalLanIp() {
+  const os = require('os')
+  const nets = os.networkInterfaces()
+  for (const list of Object.values(nets)) {
+    for (const addr of list || []) {
+      if (addr && addr.family === 'IPv4' && !addr.internal) {
+        return addr.address
+      }
+    }
+  }
+  return '127.0.0.1'
+}
+
 function resolveBackendCommand(port, dataDir) {
+  const bindHost = isLanAccessEnabled() ? '0.0.0.0' : '127.0.0.1'
   const env = {
     ...process.env,
     CHART_LAB_DATA_DIR: dataDir,
-    CHART_LAB_HOST: '127.0.0.1',
+    CHART_LAB_HOST: bindHost,
     CHART_LAB_PORT: String(port),
   }
 
   // Packaged app: bundled PyInstaller sidecar in Contents/Resources/bin/chart-lab-backend
   const packagedBin = path.join(process.resourcesPath || '', 'bin', 'chart-lab-backend')
   if (app.isPackaged && fs.existsSync(packagedBin)) {
-    return { cmd: packagedBin, args: ['--host', '127.0.0.1', '--port', String(port)], env }
+    return { cmd: packagedBin, args: ['--host', bindHost, '--port', String(port)], env }
   }
 
   // Local built sidecar inside desktop/bin/chart-lab-backend
   const localBin = path.join(__dirname, 'bin', 'chart-lab-backend')
   if (fs.existsSync(localBin)) {
-    return { cmd: localBin, args: ['--host', '127.0.0.1', '--port', String(port)], env }
+    return { cmd: localBin, args: ['--host', bindHost, '--port', String(port)], env }
   }
 
   // Dev fallback: run python uvicorn directly from repo root
@@ -56,7 +92,7 @@ function resolveBackendCommand(port, dataDir) {
   const py = fs.existsSync(venvPy) ? venvPy : 'python3'
   return {
     cmd: py,
-    args: ['-m', 'chart_agent_lab.backend.desktop_entry', '--host', '127.0.0.1', '--port', String(port)],
+    args: ['-m', 'chart_agent_lab.backend.desktop_entry', '--host', bindHost, '--port', String(port)],
     env: { ...env, PYTHONPATH: repoRoot },
     cwd: repoRoot,
   }
@@ -162,6 +198,27 @@ function buildMenu(dataDir) {
         {
           label: 'Open Data Folder',
           click: () => shell.openPath(dataDir),
+        },
+        {
+          label: 'Allow LAN / iPhone Access (0.0.0.0)',
+          type: 'checkbox',
+          checked: isLanAccessEnabled(),
+          click: (menuItem) => {
+            const next = Boolean(menuItem.checked)
+            setLanAccessEnabled(next)
+            const ip = getLocalLanIp()
+            const port = activePort || 8765
+            dialog.showMessageBox({
+              type: 'info',
+              title: 'LAN / iPhone Access',
+              message: next
+                ? `LAN access enabled. Restart Chart Agent Lab to bind 0.0.0.0:${port}.`
+                : 'LAN access disabled. Restart Chart Agent Lab to return to local-only 127.0.0.1.',
+              detail: next
+                ? `After restarting, enter http://${ip}:${port} in Settings -> Server URL on your iPhone (same Wi-Fi network).`
+                : 'Only this Mac will be able to reach the local paper-trading backend.',
+            })
+          },
         },
       ],
     },

@@ -36,7 +36,7 @@ TOOLS = [{"type": "function", "function": {"name": name, "description": descript
     ("get_higher_timeframe_context", "Read strictly causal multi-timeframe confluence (closed HTF bars only: trend, swing S/R, FVGs, order blocks, alignment score -1..+1).", {"type": "object", "properties": {"exec_interval": {"type": "string"}, "htf_intervals": {"type": "array", "items": {"type": "string"}}}, "required": []}),
     ("get_indicators", "Read causal indicators for the current bar.", {"type": "object", "properties": {}, "required": []}),
     ("get_patterns", "Read detected candlestick patterns, market structure, zones, squeeze, VWAP deviation, and HTF context.", {"type": "object", "properties": {"htf_factor": {"type": "integer"}}, "required": []}),
-    ("get_market_structure", "Read causal swing highs/lows, BOS/CHoCH, FVGs, order blocks, and liquidity sweeps.", {"type": "object", "properties": {}, "required": []}),
+    ("get_market_structure", "Read causal LuxAlgo-grade PAC structure: HH/HL/LH/LL swings, internal+swing BOS/CHoCH/CHoCH+/MSS, volumetric Order Blocks & Breakers, auto-trimmed FVGs & Inverse FVGs, BSL/SSL/EQH/EQL liquidity, PDH/PDL/Midnight Open, Premium/Discount/OTE Fib (0.62/0.705/0.79), auto trendlines, and classical patterns.", {"type": "object", "properties": {}, "required": []}),
     ("recall_memory", "Retrieve top-K similar past closed trade episodes with recency decay.", {"type": "object", "properties": {"query_regime": {"type": "object"}}, "required": []}),
     ("draw_level", "Draw a horizontal price level on the shared chart.", {"type": "object", "properties": {"price": {"type": "number"}, "label": {"type": "string"}}, "required": ["price", "label"]}),
     ("draw_zone", "Draw a shaded supply/demand/FVG zone on the shared chart.", {"type": "object", "properties": {"low": {"type": "number"}, "high": {"type": "number"}, "label": {"type": "string"}}, "required": ["low", "high", "label"]}),
@@ -67,6 +67,33 @@ class OpenAICompatibleClient:
 
     async def close(self) -> None:
         await self.client.aclose()
+
+    async def chat(
+        self,
+        messages: list[dict[str, Any]],
+        model: str | None = None,
+        max_tokens: int = 220,
+        temperature: float = 0.2,
+    ) -> str:
+        """Plain chat completion without tools (used for Quant commentary narration)."""
+        self.settings.validate()
+        response = await self.client.post(
+            self.settings.base_url.rstrip("/") + "/chat/completions",
+            headers={"Authorization": f"Bearer {self.settings.api_key}"} if self.settings.api_key else {},
+            json={
+                "model": model or self.settings.model,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+        choices = data.get("choices") or []
+        if not choices:
+            return ""
+        message = choices[0].get("message") or {}
+        return str(message.get("content") or "").strip()
 
     async def complete(self, messages: list[dict[str, Any]], model: str | None = None) -> dict[str, Any]:
         self.settings.validate()

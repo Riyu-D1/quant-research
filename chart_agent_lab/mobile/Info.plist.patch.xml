@@ -1,0 +1,8 @@
+<!-- Add inside <dict> of ios/App/App/Info.plist so iPhone can connect to your Mac on LAN (http://<lan-ip>:8765) -->
+<key>NSAppTransportSecurity</key>
+<dict>
+  <key>NSAllowsLocalNetworking</key>
+  <true/>
+</dict>
+<key>NSLocalNetworkUsageDescription</key>
+<string>Chart Agent Lab connects to your local Mac paper-trading backend over Wi-Fi.</string>

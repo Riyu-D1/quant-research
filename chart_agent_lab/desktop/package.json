@@ -1,8 +1,8 @@
 {
   "name": "chart-agent-lab-desktop",
   "productName": "ChartAgentLab",
-  "version": "9.0.0",
-  "description": "Standalone macOS desktop app for Chart Agent Lab v9 — TradingView/Hyperliquid-grade chart-first UI, pluggable Agent Trading Skill Packs, 5-factor confluence & fractional Kelly sizing, asymmetric exits, Freqtrade-style protections, Bayesian self-pruning, and native MCP server.",
+  "version": "10.0.0",
+  "description": "Standalone macOS desktop app for Chart Agent Lab v10 — Vela-style Quant live chart-drawing trader, LuxAlgo-grade PAC & pattern engine, confirm cards, live auto-trade paper mode, Mac LAN access, and shared Capacitor iOS companion app.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

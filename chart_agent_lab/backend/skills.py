@@ -24,6 +24,7 @@ from .confluence import ConfluenceResult, evaluate_confluence
 from .engine import Candle
 from .mtf import get_higher_timeframe_context
 from .orderflow import compute_orderflow_at, estimate_orderbook_walls_from_candles
+from .patterns import detect_market_structure
 from .regimes import tag_bar_regime
 from .sizing import compute_position_size, realized_bar_vol_pct
 
@@ -297,8 +298,13 @@ def evaluate_skill(
     orderflow_snap: dict[str, Any] | None = None,
     fee_bps: float = 4.0,
     slippage_bps: float = 3.0,
+    use_pac: bool = True,
 ) -> SkillSignal:
-    """Evaluate a single Skill Pack strictly causally at `candles[index]`."""
+    """Evaluate a single Skill Pack strictly causally at `candles[index]`.
+
+    `use_pac=False` reproduces the pre-v10 (v9) scoring path so benchmarks can compare
+    the v10 PAC alignment boost against a like-for-like v9 baseline.
+    """
     if not candles or index < 20 or index >= len(candles):
         return SkillSignal(
             skill_id=spec.id,
@@ -528,6 +534,43 @@ def evaluate_skill(
             exit_template=spec.to_dict()["exit_template"],
         )
 
+    # v10 PAC/SMC structure alignment boost (strictly causal)
+    pac = detect_market_structure(candles, index, lookback=80) if use_pac else {}
+    if pac:
+        pac_notes: list[str] = []
+        pd_zone = (pac.get("premium_discount") or {}).get("zone")
+        if direction == "long" and pd_zone == "discount":
+            structure_score = min(1.0, structure_score + 0.08)
+            pac_notes.append("discount zone")
+        elif direction == "short" and pd_zone == "premium":
+            structure_score = min(1.0, structure_score + 0.08)
+            pac_notes.append("premium zone")
+
+        want_dir = "bullish" if direction == "long" else "bearish"
+        cp_flag = str(pac.get("choch_plus") or "")
+        bos_flag = str(pac.get("bos") or "")
+        choch_flag = str(pac.get("choch") or "")
+        if cp_flag.startswith(want_dir):
+            structure_score = min(1.0, structure_score + 0.10)
+            pac_notes.append("CHoCH+/MSS")
+        elif choch_flag.startswith(want_dir):
+            structure_score = min(1.0, structure_score + 0.07)
+            pac_notes.append("CHoCH")
+        elif bos_flag.startswith(want_dir):
+            structure_score = min(1.0, structure_score + 0.05)
+            pac_notes.append("BOS")
+
+        has_ob = any(ob.get("direction") == want_dir for ob in pac.get("order_blocks", []))
+        has_fvg = any(f.get("direction") == want_dir for f in pac.get("fair_value_gaps", []))
+        has_br = any(b.get("direction") == want_dir for b in pac.get("breaker_blocks", []))
+        if has_ob or has_fvg or has_br:
+            structure_score = min(1.0, structure_score + 0.05)
+            parts = [p for p, ok in (("OB", has_ob), ("FVG", has_fvg), ("Breaker", has_br)) if ok]
+            pac_notes.append("/".join(parts))
+
+        if pac_notes:
+            bullets = [*bullets[:2], f"PAC alignment: {', '.join(pac_notes)}."]
+
     conf = evaluate_confluence(
         direction=direction,
         entry=entry,
@@ -631,6 +674,13 @@ class SkillRegistry:
                 )
                 out.append(item)
             return out
+
+    def enabled_ids(self) -> list[str]:
+        """Return IDs of currently enabled (non-pruned) skill packs."""
+        with self._lock:
+            rows = self.conn.execute("SELECT skill_id, enabled FROM skill_state").fetchall()
+            enabled = {str(r["skill_id"]) for r in rows if bool(r["enabled"])}
+            return [sid for sid in self.specs if sid in enabled]
 
     def toggle_skill(self, skill_id: str, enabled: bool | None = None) -> dict[str, Any]:
         if skill_id not in self.specs:

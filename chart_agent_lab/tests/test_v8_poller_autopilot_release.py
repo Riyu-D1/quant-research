@@ -186,7 +186,7 @@ def test_v8_fastapi_endpoints():
 
     h = client.get("/api/health")
     assert h.status_code == 200
-    assert h.json()["version"] == "9.0.0"
+    assert h.json()["version"] == "10.0.0"
     assert h.json()["paper_only"] is True
 
     ob = client.get("/api/onboarding/status")
@@ -197,7 +197,7 @@ def test_v8_fastapi_endpoints():
     diag = client.get("/api/diagnostics")
     assert diag.status_code == 200
     d = diag.json()
-    assert d["version"] == "9.0.0"
+    assert d["version"] == "10.0.0"
     assert d["sqlite"]["pro_broker_db"]["exists"] is True
     assert d["sqlite"]["autopilot_db"]["exists"] is True
     assert d["mcp_server"]["tools_count"] >= 23
@@ -238,7 +238,7 @@ def test_v8_cold_start_verify_bundle_python_mode():
     """Run the automated cold-start & zero-orphan shutdown smoke test against an empty data dir."""
     summary = verify_bundle(use_python=True, timeout_sec=20.0)
     assert summary["ok"] is True
-    assert summary["version"] == "9.0.0"
+    assert summary["version"] == "10.0.0"
     assert summary["paper_only"] is True
     assert summary["price_poller_running"] is True
     assert summary["mcp_tools"] >= 23

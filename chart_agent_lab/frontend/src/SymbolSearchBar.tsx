@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MarketProfile } from './types'
 
-const API = import.meta.env.VITE_API_URL ?? ''
+import { apiUrl } from './apiConfig'
 
 type Props = {
   symbol: string
@@ -36,7 +36,7 @@ export function SymbolSearchBar({ symbol, onSelectMarket }: Props) {
   const boxRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    fetch(`${API}/api/markets/profile?symbol=${encodeURIComponent(symbol)}`)
+    fetch(apiUrl(`/api/markets/profile?symbol=${encodeURIComponent(symbol)}`))
       .then(r => (r.ok ? r.json() : null))
       .then((p: MarketProfile | null) => {
         if (p) setActiveProfile(p)
@@ -47,7 +47,7 @@ export function SymbolSearchBar({ symbol, onSelectMarket }: Props) {
   useEffect(() => {
     if (!open) return
     const ctrl = new AbortController()
-    fetch(`${API}/api/markets/search?q=${encodeURIComponent(query)}`, { signal: ctrl.signal })
+    fetch(apiUrl(`/api/markets/search?q=${encodeURIComponent(query)}`), { signal: ctrl.signal })
       .then(r => (r.ok ? r.json() : null))
       .then((data: { groups?: Record<string, MarketProfile[]> } | null) => {
         if (data?.groups) setGroups(data.groups)
@@ -84,7 +84,7 @@ export function SymbolSearchBar({ symbol, onSelectMarket }: Props) {
       }
     }
     // Load custom ticker profile from backend
-    fetch(`${API}/api/markets/profile?symbol=${encodeURIComponent(trimmed)}`)
+    fetch(apiUrl(`/api/markets/profile?symbol=${encodeURIComponent(trimmed)}`))
       .then(r => (r.ok ? r.json() : null))
       .then((p: MarketProfile | null) => {
         if (p) pick(p)

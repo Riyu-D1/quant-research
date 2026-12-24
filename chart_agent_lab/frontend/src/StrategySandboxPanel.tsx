@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { SandboxBacktestResult, SandboxPlot, SandboxTemplate } from './types'
 
-const API = import.meta.env.VITE_API_URL ?? ''
+import { apiUrl } from './apiConfig'
 
 type Props = {
   symbol: string
@@ -31,7 +31,7 @@ export function StrategySandboxPanel({
   const [btResult, setBtResult] = useState<SandboxBacktestResult | null>(null)
 
   useEffect(() => {
-    fetch(`${API}/api/sandbox/templates`)
+    fetch(apiUrl(`/api/sandbox/templates`))
       .then(r => (r.ok ? r.json() : null))
       .then((d: { templates?: SandboxTemplate[] } | null) => {
         if (d?.templates?.length) setTemplates(d.templates)
@@ -49,7 +49,7 @@ export function StrategySandboxPanel({
     setBusy(true)
     setError(null)
     try {
-      const r = await fetch(`${API}/api/sandbox/run`, {
+      const r = await fetch(apiUrl(`/api/sandbox/run`), {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({ code, symbol, interval }),
@@ -74,7 +74,7 @@ export function StrategySandboxPanel({
     setBusy(true)
     setError(null)
     try {
-      const r = await fetch(`${API}/api/sandbox/backtest`, {
+      const r = await fetch(apiUrl(`/api/sandbox/backtest`), {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({

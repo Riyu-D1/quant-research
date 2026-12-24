@@ -768,8 +768,12 @@ def _simulate_v9_skills_oos(
     slippage_bps: float = 3.0,
     cost_mult: float = 1.0,
     skill_ids: list[str] | None = None,
+    pac_boost: bool = True,
 ) -> dict[str, Any]:
-    """Strictly causal OOS simulation of the v9 Skills + Confluence + Sizing + Asymmetric Exits engine."""
+    """Strictly causal OOS simulation of the Skills + Confluence + Sizing + Asymmetric Exits engine.
+
+    `pac_boost=True` runs the v10 PAC-aligned scoring; `pac_boost=False` reproduces the v9 baseline.
+    """
     from .mtf import get_higher_timeframe_context
     from .orderflow import compute_orderflow_at
     from .regimes import tag_bar_regime
@@ -916,6 +920,7 @@ def _simulate_v9_skills_oos(
                         orderflow_snap=of,
                         fee_bps=eff_fee,
                         slippage_bps=eff_slip,
+                        use_pac=pac_boost,
                     )
                     if (
                         sig.direction != "flat"
@@ -1082,4 +1087,99 @@ def run_v9_vs_v8_benchmark(
         "splits": base_tourney["splits"],
         "comparison": comparison,
         "per_skill_oos": per_skill_oos,
+    }
+
+
+def _build_benchmark_row(
+    row_id: str,
+    name: str,
+    kind: str,
+    one_x: dict[str, Any],
+    two_x: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a comparison row with the strict PASS / BORDERLINE / KILL honesty badge."""
+    dsr = compute_deflated_sharpe(one_x["sharpe"], one_x["bar_returns"], n_trials=3)
+    badge, reason = assign_honesty_badge(
+        one_x["sharpe"], two_x["sharpe"], one_x["oos_net_return"], dsr, one_x["trade_count"]
+    )
+    return {
+        "id": row_id,
+        "name": name,
+        "kind": kind,
+        "oos_net_return": one_x["oos_net_return"],
+        "net_sharpe_1x": one_x["sharpe"],
+        "stress_sharpe_2x": two_x["sharpe"],
+        "max_drawdown": one_x["max_drawdown"],
+        "win_rate": one_x["win_rate"],
+        "profit_factor": one_x["profit_factor"],
+        "trade_count": one_x["trade_count"],
+        "deflated_sharpe": dsr,
+        "badge": badge,
+        "badge_reason": reason,
+    }
+
+
+def run_v10_vs_v9_benchmark(
+    candles: list[Candle],
+    *,
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    source: str = "binance",
+    fee_bps: float = 4.0,
+    slippage_bps: float = 3.0,
+    n_folds: int = 3,
+    purge_bars: int = 5,
+) -> dict[str, Any]:
+    """Honest purged walk-forward + 2x-cost + DSR comparison: v10 PAC vs v9 vs Buy-and-Hold.
+
+    v10 and v9 use identical candles, splits, filters, sizing and exit templates; the ONLY
+    difference is the `use_pac` alignment boost added in v10. KILL rule: trade_count < 3,
+    negative OOS net return, 1x net Sharpe < 0.7, or dies at 2x cost stress.
+    """
+    splits = build_purged_splits(len(candles), n_splits=n_folds, purge_bars=purge_bars)
+
+    v10_1x = _simulate_v9_skills_oos(
+        candles, splits, interval=interval, fee_bps=fee_bps, slippage_bps=slippage_bps, cost_mult=1.0, pac_boost=True
+    )
+    v10_2x = _simulate_v9_skills_oos(
+        candles, splits, interval=interval, fee_bps=fee_bps, slippage_bps=slippage_bps, cost_mult=2.0, pac_boost=True
+    )
+    v9_1x = _simulate_v9_skills_oos(
+        candles, splits, interval=interval, fee_bps=fee_bps, slippage_bps=slippage_bps, cost_mult=1.0, pac_boost=False
+    )
+    v9_2x = _simulate_v9_skills_oos(
+        candles, splits, interval=interval, fee_bps=fee_bps, slippage_bps=slippage_bps, cost_mult=2.0, pac_boost=False
+    )
+
+    v10_row = _build_benchmark_row("v10_pac_skills_swarm", "v10 PAC-Aligned Skills Swarm", "v10_skills", v10_1x, v10_2x)
+    v9_row = _build_benchmark_row("v9_skills_swarm", "v9 Skills + Confluence Swarm", "v9_skills", v9_1x, v9_2x)
+
+    # Buy-and-Hold baseline on the exact same purged splits
+    base_tourney = run_walk_forward_tournament(
+        candles,
+        symbol=symbol,
+        interval=interval,
+        source=source,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        n_splits=n_folds,
+        purge_bars=purge_bars,
+        preset_ids=["smc_orderflow_5"],
+    )
+    bh_row = next((r for r in base_tourney["leaderboard"] if r.get("id") == "buy_and_hold"), None)
+
+    comparison = [v10_row, v9_row]
+    if bh_row:
+        comparison.append(bh_row)
+
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "source": source,
+        "total_bars": len(candles),
+        "fee_bps": fee_bps,
+        "slippage_bps": slippage_bps,
+        "splits": base_tourney["splits"],
+        "comparison": comparison,
+        "killed": any(r.get("badge") == "KILL" for r in comparison if r.get("id") in {"v10_pac_skills_swarm", "v9_skills_swarm"}),
     }

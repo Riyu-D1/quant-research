@@ -39,7 +39,15 @@ import type {
   SandboxPlot,
 } from './types'
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+import { getApiBase, wsUrl } from './apiConfig'
+import {
+  DEFAULT_PAC_LAYERS,
+  PacLayerToggles,
+  QuantDrawing,
+  QuantPanel,
+  QuantProposal,
+} from './QuantPanel'
+const API_BASE = getApiBase()
 
 type NavView = 'trade' | 'skills' | 'replay' | 'analytics' | 'lab'
 type TrayTab = 'positions' | 'orders' | 'history'
@@ -91,6 +99,14 @@ function App() {
   const [ofLayers, setOfLayers] = useState<OrderflowLayers>(DEFAULT_OF_LAYERS)
   const [sandboxPlots, setSandboxPlots] = useState<SandboxPlot[]>([])
 
+  // v10 Quant live markup, Undo stack, Confirm Card & mobile 5-tab navigation
+  const [pacDrawings, setPacDrawings] = useState<QuantDrawing[]>([])
+  const [pacHistory, setPacHistory] = useState<QuantDrawing[][]>([])
+  const [pacLayers, setPacLayers] = useState<PacLayerToggles>(DEFAULT_PAC_LAYERS)
+  const [activeProposal, setActiveProposal] = useState<QuantProposal | null>(null)
+  const [autoTradeMode, setAutoTradeMode] = useState(false)
+  const [mobileTab, setMobileTab] = useState<'watchlist' | 'chart' | 'quant' | 'positions' | 'menu'>('chart')
+
   // Bottom tray state (3 tabs)
   const [trayTab, setTrayTab] = useState<TrayTab>('positions')
   const [trayCollapsed, setTrayCollapsed] = useState(false)
@@ -128,6 +144,17 @@ function App() {
   }, [apiToken])
 
   const symbolInputRef = useRef<HTMLInputElement>(null)
+
+  // v10 Live Auto-Trade paper mode refs (used inside the /ws/live handler without re-subscribing)
+  const autoTradeModeRef = useRef(false)
+  const apiTokenRef = useRef('')
+  const autoTradeLastRef = useRef<Record<string, number>>({})
+  useEffect(() => {
+    autoTradeModeRef.current = autoTradeMode
+  }, [autoTradeMode])
+  useEffect(() => {
+    apiTokenRef.current = apiToken
+  }, [apiToken])
 
   // Fetch candles + HTF zones + Decision Card
   const loadMarketData = useCallback(async () => {
@@ -206,10 +233,8 @@ function App() {
     let ws: WebSocket | null = null
     let closed = false
     try {
-      const origin = API_BASE || window.location.origin
-      const wsBase = origin.replace(/^http/, 'ws')
       ws = new WebSocket(
-        `${wsBase}/ws/live?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&swarm=true`
+        wsUrl(`/ws/live?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&swarm=true`)
       )
       ws.onmessage = ev => {
         if (closed) return
@@ -246,6 +271,39 @@ function App() {
               })
               .catch(() => {})
             loadBroker()
+
+            // v10 Live Auto-Trade (Paper Only): throttled scan on each closed candle.
+            // Backend enforces 5-factor confluence, >=1.5R net after fees, fractional Kelly sizing,
+            // Automated Risk Protections and a per-symbol throttle.
+            if (autoTradeModeRef.current) {
+              const nowMs = Date.now()
+              const lastMs = autoTradeLastRef.current[symbol] || 0
+              if (nowMs - lastMs >= 15_000) {
+                autoTradeLastRef.current[symbol] = nowMs
+                const autoHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
+                if (apiTokenRef.current) autoHeaders.Authorization = `Bearer ${apiTokenRef.current}`
+                fetch(`${API_BASE}/api/quant/analyze`, {
+                  method: 'POST',
+                  headers: autoHeaders,
+                  body: JSON.stringify({
+                    symbol,
+                    interval,
+                    prompt: 'Live Auto-Trade paper scan',
+                    auto_execute: true,
+                    fast: true,
+                    limit: 200,
+                  }),
+                })
+                  .then(r => (r.ok ? r.json() : null))
+                  .then(qd => {
+                    if (closed || !qd) return
+                    if (Array.isArray(qd.drawings)) setPacDrawings(qd.drawings)
+                    if (qd.proposal) setActiveProposal(qd.proposal)
+                    if (qd.auto_trade?.executed) loadBroker()
+                  })
+                  .catch(() => {})
+              }
+            }
           }
         } catch {
           // ignore malformed frames
@@ -668,6 +726,33 @@ function App() {
                   htfZones={htfZones}
                   showHtfZones={showHtfZones}
                   showAgentOverlays={showAgentOverlays}
+                  pacDrawings={pacDrawings}
+                  pacLayers={pacLayers}
+                  activePosition={positions.find(p => p.symbol.toUpperCase() === symbol.toUpperCase()) || null}
+                  onPositionScaleClose={async (sym, frac) => {
+                    await fetch(`${API_BASE}/api/broker/positions/${encodeURIComponent(sym)}/close`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', ...authHeaders },
+                      body: JSON.stringify({ fraction: frac }),
+                    })
+                    loadBroker()
+                  }}
+                  onPositionReverse={async sym => {
+                    await fetch(`${API_BASE}/api/broker/positions/${encodeURIComponent(sym)}/reverse`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', ...authHeaders },
+                      body: JSON.stringify({}),
+                    })
+                    loadBroker()
+                  }}
+                  onPositionLevelsChange={async (sym, levels) => {
+                    await fetch(`${API_BASE}/api/broker/positions/${encodeURIComponent(sym)}`, {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json', ...authHeaders },
+                      body: JSON.stringify(levels),
+                    })
+                    loadBroker()
+                  }}
                   decisionSetup={
                     decision
                       ? {
@@ -678,6 +763,69 @@ function App() {
                         }
                       : null
                   }
+                />
+              </div>
+
+              {/* v10 Vela-style Quant Live Chart-Drawing & Paper Confirm Card */}
+              <div className={`quant-stage-wrap ${mobileTab === 'quant' ? 'mobile-active' : ''}`}>
+                <QuantPanel
+                  symbol={symbol}
+                  interval={interval}
+                  apiToken={apiToken}
+                  layers={pacLayers}
+                  onLayersChange={setPacLayers}
+                  drawingsCount={pacDrawings.length}
+                  canUndo={pacHistory.length > 0}
+                  onUndo={() => {
+                    setPacHistory(prev => {
+                      if (prev.length === 0) return prev
+                      const nextStack = prev.slice(0, -1)
+                      setPacDrawings(prev[prev.length - 1] || [])
+                      return nextStack
+                    })
+                  }}
+                  onClear={() => {
+                    if (pacDrawings.length > 0) {
+                      setPacHistory(h => [...h.slice(-19), pacDrawings])
+                    }
+                    setPacDrawings([])
+                    setActiveProposal(null)
+                  }}
+                  onResult={res => {
+                    setPacHistory(h => [...h.slice(-19), pacDrawings])
+                    setPacDrawings(res.drawings)
+                    setActiveProposal(res.proposal)
+                    if (res.autoTrade?.executed) loadBroker()
+                  }}
+                  activeProposal={activeProposal}
+                  onDismissProposal={() => setActiveProposal(null)}
+                  onApproveProposal={async prop => {
+                    const res = await fetch(`${API_BASE}/api/broker/orders`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', ...authHeaders },
+                      body: JSON.stringify({
+                        symbol: prop.symbol,
+                        side: prop.side,
+                        order_type: 'market',
+                        qty: prop.qty,
+                        price: prop.entry,
+                        stop_loss: prop.stop_loss,
+                        take_profit: prop.take_profit,
+                        breakeven_r: 1.0,
+                        scale_out_r: 1.35,
+                        scale_out_fraction: 0.45,
+                        notes: `quant_confirm:${prop.skill_id}`,
+                      }),
+                    })
+                    if (!res.ok) {
+                      const body = await res.json().catch(() => ({}))
+                      throw new Error(body.detail || `Paper order rejected (HTTP ${res.status})`)
+                    }
+                    setActiveProposal(null)
+                    loadBroker()
+                  }}
+                  autoTradeMode={autoTradeMode}
+                  onAutoTradeModeChange={setAutoTradeMode}
                 />
               </div>
 
@@ -1021,6 +1169,62 @@ function App() {
           setSettingsOpen(true)
         }}
       />
+
+      {/* v10 Vela-style Mobile 5-Tab Bottom Navigation Bar (<= 768px) */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile Navigation" data-testid="mobile-bottom-nav">
+        <button
+          type="button"
+          className={`mobile-tab ${mobileTab === 'watchlist' ? 'active' : ''}`}
+          onClick={() => {
+            setMobileTab('watchlist')
+            setSymbolModalOpen(true)
+          }}
+        >
+          <span>Watchlist</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-tab ${mobileTab === 'chart' && view === 'trade' ? 'active' : ''}`}
+          onClick={() => {
+            setView('trade')
+            setMobileTab('chart')
+          }}
+        >
+          <span>Chart</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-tab ${mobileTab === 'quant' && view === 'trade' ? 'active' : ''}`}
+          onClick={() => {
+            setView('trade')
+            setMobileTab('quant')
+          }}
+        >
+          <span>Quant</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-tab ${mobileTab === 'positions' ? 'active' : ''}`}
+          onClick={() => {
+            setView('trade')
+            setMobileTab('positions')
+            setTrayTab('positions')
+            setTrayCollapsed(false)
+          }}
+        >
+          <span>Positions</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-tab ${mobileTab === 'menu' ? 'active' : ''}`}
+          onClick={() => {
+            setMobileTab('menu')
+            setSettingsOpen(true)
+          }}
+        >
+          <span>Menu</span>
+        </button>
+      </nav>
     </div>
   )
 }

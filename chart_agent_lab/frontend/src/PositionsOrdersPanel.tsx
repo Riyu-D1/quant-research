@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ProBrokerSnapshot } from './types'
 
-const API = import.meta.env.VITE_API_URL ?? ''
+import { apiUrl } from './apiConfig'
 
 type Props = {
   symbol: string
@@ -29,7 +29,7 @@ export function PositionsOrdersPanel({ symbol, currentPrice, apiToken }: Props) 
   }, [apiToken])
 
   const load = useCallback(() => {
-    fetch(`${API}/api/broker/state`, { headers: headers() })
+    fetch(apiUrl(`/api/broker/state`), { headers: headers() })
       .then(r => (r.ok ? r.json() : null))
       .then((d: ProBrokerSnapshot | null) => {
         if (d) setSnap(d)
@@ -60,7 +60,7 @@ export function PositionsOrdersPanel({ symbol, currentPrice, apiToken }: Props) 
       if (stopLoss.trim()) body.stop_loss = Number(stopLoss)
       if (trailingPct.trim()) body.trailing_stop_pct = Number(trailingPct)
 
-      const r = await fetch(`${API}/api/broker/orders`, {
+      const r = await fetch(apiUrl(`/api/broker/orders`), {
         method: 'POST',
         headers: headers(),
         body: JSON.stringify(body),
@@ -80,7 +80,7 @@ export function PositionsOrdersPanel({ symbol, currentPrice, apiToken }: Props) 
   }
 
   const cancelOrder = async (orderId: string) => {
-    const r = await fetch(`${API}/api/broker/orders/${encodeURIComponent(orderId)}`, {
+    const r = await fetch(apiUrl(`/api/broker/orders/${encodeURIComponent(orderId)}`), {
       method: 'DELETE',
       headers: headers(),
     })
@@ -92,7 +92,7 @@ export function PositionsOrdersPanel({ symbol, currentPrice, apiToken }: Props) 
   }
 
   const closePos = async (sym: string, fraction: number) => {
-    const r = await fetch(`${API}/api/broker/positions/${encodeURIComponent(sym)}/close`, {
+    const r = await fetch(apiUrl(`/api/broker/positions/${encodeURIComponent(sym)}/close`), {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ fraction, price: sym === symbol && currentPrice > 0 ? currentPrice : undefined }),
@@ -105,7 +105,7 @@ export function PositionsOrdersPanel({ symbol, currentPrice, apiToken }: Props) 
   }
 
   const flattenAll = async () => {
-    const r = await fetch(`${API}/api/broker/flatten`, {
+    const r = await fetch(apiUrl(`/api/broker/flatten`), {
       method: 'POST',
       headers: headers(),
     })

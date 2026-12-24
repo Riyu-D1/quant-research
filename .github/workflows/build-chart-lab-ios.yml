@@ -1,0 +1,186 @@
+name: Build Chart Agent Lab iOS App
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: 'Upload signed build to TestFlight (requires Apple Developer secrets)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build shared frontend
+        working-directory: chart_agent_lab/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install Capacitor & sync iOS project
+        working-directory: chart_agent_lab/mobile
+        run: |
+          npm install
+          if [ ! -d ios ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: Enable NSAllowsLocalNetworking in Info.plist
+        run: |
+          PLIST="chart_agent_lab/mobile/ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :NSAppTransportSecurity:NSAllowsLocalNetworking true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'Chart Agent Lab connects to your local Mac paper-trading backend over Wi-Fi.'" "$PLIST" || true
+
+      - name: Verify iOS Simulator build
+        working-directory: chart_agent_lab/mobile/ios/App
+        run: |
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Archive unsigned .ipa
+        working-directory: chart_agent_lab/mobile/ios/App
+        run: |
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/ChartAgentLab.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            archive
+          mkdir -p "$PWD/build/Payload"
+          cp -R "$PWD/build/ChartAgentLab.xcarchive/Products/Applications/App.app" "$PWD/build/Payload/"
+          cd "$PWD/build"
+          zip -r ChartAgentLab-unsigned.ipa Payload
+
+      - name: Upload unsigned .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChartAgentLab-ios-unsigned
+          path: chart_agent_lab/mobile/ios/App/build/ChartAgentLab-unsigned.ipa
+          if-no-files-found: error
+
+  export_testflight:
+    needs: build-ios
+    if: inputs.upload_testflight == true
+    runs-on: macos-15
+    env:
+      APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+      APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+      APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+      ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+      ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+      ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+    steps:
+      - name: Check Apple Developer secrets
+        id: check_secrets
+        run: |
+          if [ -z "$APPLE_CERT_P12" ] || [ -z "$APPLE_CERT_PASSWORD" ] || [ -z "$APPLE_PROVISIONING_PROFILE" ] || \
+             [ -z "$ASC_API_KEY_ID" ] || [ -z "$ASC_API_ISSUER_ID" ] || [ -z "$ASC_API_KEY_P8" ]; then
+            echo "Apple Developer secrets are not configured — skipping TestFlight upload cleanly."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build, sign & export IPA for TestFlight
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          echo "Signing and uploading Chart Agent Lab v10.0.0 to TestFlight..."
+          cd chart_agent_lab/frontend && npm ci && npm run build
+          cd ../mobile && npm install && ( [ -d ios ] || npx cap add ios ) && npx cap sync ios
+          cd "$GITHUB_WORKSPACE"
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          security create-keychain -p "$APPLE_CERT_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$APPLE_CERT_PASSWORD" "$KEYCHAIN_PATH"
+          echo "$APPLE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILE_DIR"
+          PROFILE_PATH="$PROFILE_DIR/app.mobileprovision"
+          echo "$APPLE_PROVISIONING_PROFILE" | base64 --decode > "$PROFILE_PATH"
+          security cms -D -i "$PROFILE_PATH" > "$RUNNER_TEMP/profile.plist"
+          TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$RUNNER_TEMP/profile.plist")
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$RUNNER_TEMP/profile.plist")
+          cp "$PROFILE_PATH" "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
+          mkdir -p "$RUNNER_TEMP/private_keys"
+          printf "%s" "$ASC_API_KEY_P8" > "$RUNNER_TEMP/private_keys/AuthKey_${ASC_API_KEY_ID}.p8"
+          ARCHIVE_PATH="$RUNNER_TEMP/ChartAgentLab.xcarchive"
+          xcodebuild \
+            -project chart_agent_lab/mobile/ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
+            archive
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<-EOF
+          	<?xml version="1.0" encoding="UTF-8"?>
+          	<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          	<plist version="1.0">
+          	<dict>
+          	  <key>method</key><string>app-store-connect</string>
+          	  <key>signingStyle</key><string>manual</string>
+          	  <key>teamID</key><string>${TEAM_ID}</string>
+          	  <key>destination</key><string>export</string>
+          	  <key>uploadSymbols</key><true/>
+          	  <key>provisioningProfiles</key>
+          	  <dict>
+          	    <key>com.riyansh.chartagentlab</key><string>${PROFILE_UUID}</string>
+          	  </dict>
+          	</dict>
+          	</plist>
+          	EOF
+          EXPORT_DIR="$RUNNER_TEMP/export"
+          rm -rf "$EXPORT_DIR"
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_DIR" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          IPA_PATH=$(find "$EXPORT_DIR" -maxdepth 1 -name '*.ipa' | head -n 1)
+          if [ -z "$IPA_PATH" ]; then
+            echo "No signed .ipa was exported from the archive." >&2
+            exit 1
+          fi
+          xcrun altool --upload-app --type ios --file "$IPA_PATH" \
+            --apiKey "$ASC_API_KEY_ID" --apiIssuer "$ASC_API_ISSUER_ID"

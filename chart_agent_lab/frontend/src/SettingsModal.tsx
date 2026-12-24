@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { apiUrl, getSavedServerUrl, pingServerHealth, setSavedServerUrl } from './apiConfig'
 import { AppSettings, OllamaModel } from './types'
 
 type Props = {
@@ -26,13 +27,16 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
   const [ollamaModels, setOllamaModels] = useState<OllamaModel[]>([])
   const [ollamaMsg, setOllamaMsg] = useState('')
   const [ollamaLoading, setOllamaLoading] = useState(false)
+  const [serverUrl, setServerUrl] = useState(() => getSavedServerUrl())
+  const [serverPing, setServerPing] = useState<{ ok: boolean; latencyMs: number; version?: string; error?: string } | null>(null)
+  const [lanInfo, setLanInfo] = useState<{ lan_enabled: boolean; primary_url: string; lan_urls: string[] } | null>(null)
 
   const refreshOllama = useCallback(async () => {
     setOllamaLoading(true)
     try {
       const headers: Record<string, string> = {}
       if (apiToken) headers.Authorization = `Bearer ${apiToken}`
-      const r = await fetch('/api/settings/ollama-models', { headers })
+      const r = await fetch(apiUrl('/api/settings/ollama-models'), { headers })
       const data = await r.json()
       setOllamaModels(Array.isArray(data.models) ? data.models : [])
       setOllamaMsg(data.message || '')
@@ -47,8 +51,13 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
   useEffect(() => {
     if (!open) return
     setStatusMsg(null)
+    setServerPing(null)
     refreshOllama()
-    fetch('/api/settings')
+    fetch(apiUrl('/api/system/lan-info'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setLanInfo(d))
+      .catch(() => setLanInfo(null))
+    fetch(apiUrl('/api/settings'))
       .then((r) => r.json())
       .then((cfg: AppSettings) => {
         setLlmBaseUrl(cfg.llm_base_url || '')
@@ -79,7 +88,7 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
     setSaving(true)
     setStatusMsg(null)
     try {
-      const res = await fetch('/api/settings', {
+      const res = await fetch(apiUrl('/api/settings'), {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
@@ -118,7 +127,7 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
     setTesting(true)
     setStatusMsg(null)
     try {
-      const res = await fetch('/api/settings/test-llm', {
+      const res = await fetch(apiUrl('/api/settings/test-llm'), {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
@@ -258,6 +267,61 @@ export const SettingsModal: React.FC<Props> = ({ open, apiToken, onTokenChange, 
                 onChange={(e) => setSlippageBps(Number(e.target.value))}
               />
             </label>
+          </div>
+
+          {/* v10 Server URL & Connection Test (for iPhone / LAN / Remote backend) */}
+          <div className="settings-section-box">
+            <div className="settings-section-title">Server URL &amp; iPhone Connection</div>
+            <div className="field-row" style={{ alignItems: 'flex-end', gap: 8 }}>
+              <label className="field" style={{ flex: 1 }}>
+                <span>Backend Server URL (blank = same origin)</span>
+                <input
+                  type="text"
+                  value={serverUrl}
+                  placeholder="http://192.168.1.42:8765"
+                  onChange={(e) => setServerUrl(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await pingServerHealth(serverUrl)
+                  setServerPing(res)
+                }}
+              >
+                Ping /api/health
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSavedServerUrl(serverUrl)
+                  setStatusMsg({ ok: true, text: 'Server URL saved. Reloading data connection...' })
+                }}
+              >
+                Apply URL
+              </button>
+            </div>
+            {serverPing && (
+              <div className={`settings-status ${serverPing.ok ? 'ok' : 'err'}`} style={{ marginTop: 6 }}>
+                {serverPing.ok
+                  ? `Connected · v${serverPing.version || '10.0.0'} · ${serverPing.latencyMs}ms`
+                  : `Failed (${serverPing.error || 'unreachable'}) · ${serverPing.latencyMs}ms`}
+              </div>
+            )}
+            {lanInfo && (
+              <div className="lan-info-box">
+                <div>
+                  <strong>LAN / iPhone Access:</strong>{' '}
+                  {lanInfo.lan_enabled ? 'Enabled (0.0.0.0)' : 'Local only (127.0.0.1 safe default)'}
+                </div>
+                <div className="lan-url-text">
+                  Local Wi-Fi URL: <code>{lanInfo.primary_url}</code>
+                </div>
+                <small style={{ color: '#94a3b8' }}>
+                  To allow iPhone access from the Mac app, enable &ldquo;Allow LAN / iPhone Access&rdquo; in the macOS menu bar or launch with <code>CHART_LAB_HOST=0.0.0.0</code>.
+                </small>
+              </div>
+            )}
           </div>
 
           {statusMsg && (
