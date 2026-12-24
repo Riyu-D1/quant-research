@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+import { getApiBase } from './apiConfig'
+const API_BASE = getApiBase()
 
 interface Props {
   open: boolean
@@ -50,7 +51,7 @@ export const OnboardingModal: React.FC<Props> = ({ open, onDismiss, onOpenSettin
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <strong style={{ fontSize: 16 }}>Welcome to Chart Agent Lab v8.0 (Paper Only)</strong>
+          <strong style={{ fontSize: 16 }}>Welcome to Chart Agent Lab v10.0 (Paper Only)</strong>
           <span style={{ background: '#14532d', color: '#86efac', padding: '2px 8px', borderRadius: 99, fontSize: 10, fontWeight: 700 }}>
             ZERO API KEYS NEEDED
           </span>

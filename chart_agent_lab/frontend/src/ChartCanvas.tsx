@@ -20,6 +20,18 @@ import {
   ReplayData,
   SandboxPlot,
 } from './types'
+import { DEFAULT_PAC_LAYERS, PacLayerToggles, QuantDrawing } from './QuantPanel'
+
+type ActivePositionProp = {
+  symbol: string
+  side: 'long' | 'short'
+  qty: number
+  entry_price: number
+  mark_price?: number
+  stop_loss?: number | null
+  take_profit?: number | null
+  unrealized_pnl?: number
+}
 
 type Props = {
   candles: Candle[]
@@ -43,6 +55,12 @@ type Props = {
     stop: number | null
     target: number | null
   } | null
+  pacDrawings?: QuantDrawing[]
+  pacLayers?: PacLayerToggles
+  activePosition?: ActivePositionProp | null
+  onPositionScaleClose?: (symbol: string, fraction: number) => void
+  onPositionReverse?: (symbol: string) => void
+  onPositionLevelsChange?: (symbol: string, levels: { stop_loss?: number; take_profit?: number }) => void
 }
 
 const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]
@@ -69,6 +87,12 @@ export function ChartCanvas({
   compact = false,
   showAgentOverlays = false,
   decisionSetup = null,
+  pacDrawings = [],
+  pacLayers = DEFAULT_PAC_LAYERS,
+  activePosition = null,
+  onPositionScaleClose,
+  onPositionReverse,
+  onPositionLevelsChange,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -81,6 +105,7 @@ export function ChartCanvas({
   onCrosshairRef.current = onCrosshairTime
   const [renderTick, setRenderTick] = useState(0)
   const [dims, setDims] = useState({ width: 800, height: height || 540 })
+  const [dragLine, setDragLine] = useState<{ field: 'stop_loss' | 'take_profit'; price: number } | null>(null)
   const colorOf = (name: string, fallback = '#68d5bc') => replay?.agents[name]?.color || AGENT_COLORS[name] || fallback
 
   // Initialize lightweight-charts once
@@ -783,6 +808,292 @@ export function ChartCanvas({
         })()}
       </svg>
       )}
+
+      {/* v10 LuxAlgo-grade PAC & Risk/Reward Trade Box SVG Overlay */}
+      {pacDrawings.length > 0 && (
+        <svg
+          className="chart-overlay pac-overlay"
+          style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+          width={dims.width}
+          height={dims.height}
+          viewBox={`0 0 ${dims.width} ${dims.height}`}
+        >
+          {pacDrawings.map((d, i) => {
+            if (!pacLayers[d.layer]) return null
+
+            // Shaded zones: Order Blocks, Breakers, FVGs, Inverse FVGs, OTE
+            if (d.type === 'zone' && d.high !== undefined && d.low !== undefined) {
+              const yTop = yOf(d.high)
+              const yBot = yOf(d.low)
+              if (yTop === null || yBot === null) return null
+              const x1 = d.is_ote ? Math.max(40, plotRight - 220) : (xOf(d.t1) ?? 40)
+              const x2 = Math.min(plotRight, Math.max(x1 + 56, plotRight - 4))
+              const top = Math.min(yTop, yBot)
+              const h = Math.max(5, Math.abs(yBot - yTop))
+              const isBull = d.direction === 'bullish'
+              const stroke = d.is_ote
+                ? '#a78bfa'
+                : d.is_breaker
+                  ? '#f59e0b'
+                  : d.is_inverse
+                    ? '#38bdf8'
+                    : isBull
+                      ? '#22c55e'
+                      : '#ef4444'
+              const fillOp = d.mitigated ? 0.06 : d.is_ote ? 0.12 : 0.15
+              return (
+                <g key={`pac-zone-${i}`} className="pac-anim-in">
+                  <rect
+                    x={x1}
+                    y={top}
+                    width={Math.max(24, x2 - x1)}
+                    height={h}
+                    fill={stroke}
+                    fillOpacity={fillOp}
+                    stroke={stroke}
+                    strokeOpacity={0.6}
+                    strokeDasharray={d.is_breaker || d.is_inverse ? '4 3' : undefined}
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={x1 + 5}
+                    y={Math.min(top + h - 3, top + 11)}
+                    fill={stroke}
+                    fontSize={9}
+                    fontWeight={600}
+                    fontFamily="ui-monospace, SF Mono, Menlo, monospace"
+                  >
+                    {d.label}
+                  </text>
+                </g>
+              )
+            }
+
+            // Structure break lines (BOS / CHoCH / CHoCH+ / EQH / EQL)
+            if (d.type === 'structure_break' && d.price !== undefined) {
+              const y = yOf(d.price)
+              if (y === null) return null
+              const x1 = xOf(d.t1) ?? 40
+              const x2 = Math.min(plotRight, Math.max(x1 + 36, xOf(d.t2) ?? plotRight - 10))
+              const color = d.direction === 'bullish' ? '#22c55e' : '#ef4444'
+              return (
+                <g key={`pac-sb-${i}`} className="pac-anim-in">
+                  <line x1={x1} y1={y} x2={x2} y2={y} stroke={color} strokeWidth={1.2} strokeDasharray="3 3" strokeOpacity={0.85} />
+                  <text
+                    x={(x1 + x2) / 2}
+                    y={Math.max(11, y - 4)}
+                    textAnchor="middle"
+                    fill={color}
+                    fontSize={9}
+                    fontWeight={700}
+                    fontFamily="ui-monospace, SF Mono, Menlo, monospace"
+                  >
+                    {d.label}
+                  </text>
+                </g>
+              )
+            }
+
+            // Swing HH / HL / LH / LL labels
+            if (d.type === 'swing_label' && d.price !== undefined) {
+              const x = xOf(d.time)
+              const y = yOf(d.price)
+              if (x === null || y === null || x < 8 || x > plotRight) return null
+              const isHigh = d.kind === 'high'
+              const color = isHigh ? '#f87171' : '#4ade80'
+              return (
+                <text
+                  key={`pac-sl-${i}`}
+                  x={x}
+                  y={isHigh ? Math.max(12, y - 7) : Math.min(dims.height - 6, y + 13)}
+                  textAnchor="middle"
+                  fill={color}
+                  fontSize={9}
+                  fontWeight={700}
+                  fontFamily="ui-monospace, SF Mono, Menlo, monospace"
+                  className="pac-anim-in"
+                >
+                  {d.label}
+                </text>
+              )
+            }
+
+            // Horizontal liquidity & key levels (BSL / SSL / PDH / PDL / Midnight Open / EQ 50%)
+            if (d.type === 'level' && d.price !== undefined) {
+              const y = yOf(d.price)
+              if (y === null) return null
+              const color = d.color || (d.direction === 'bullish' ? '#22c55e' : '#ef4444')
+              return (
+                <g key={`pac-lvl-${i}`} className="pac-anim-in">
+                  <line
+                    x1={0}
+                    y1={y}
+                    x2={plotRight}
+                    y2={y}
+                    stroke={color}
+                    strokeOpacity={0.55}
+                    strokeDasharray={d.dashed ? '4 4' : undefined}
+                    strokeWidth={1}
+                  />
+                  <rect x={plotRight - 66} y={y - 8} width={62} height={15} rx={3} fill="#0b0e14" fillOpacity={0.86} stroke={color} strokeOpacity={0.55} strokeWidth={0.8} />
+                  <text
+                    x={plotRight - 35}
+                    y={y + 3}
+                    textAnchor="middle"
+                    fill={color}
+                    fontSize={8.5}
+                    fontWeight={700}
+                    fontFamily="ui-monospace, SF Mono, Menlo, monospace"
+                  >
+                    {d.label}
+                  </text>
+                </g>
+              )
+            }
+
+            // Auto Trendlines
+            if (d.type === 'trendline' && d.p1 !== undefined && d.p2 !== undefined) {
+              const x1 = xOf(d.t1)
+              const x2 = xOf(d.t2)
+              const y1 = yOf(d.p1)
+              const y2 = yOf(d.p2)
+              if (x1 === null || x2 === null || y1 === null || y2 === null) return null
+              const color = d.kind === 'support' ? '#38bdf8' : '#f59e0b'
+              return (
+                <line
+                  key={`pac-tl-${i}`}
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke={color}
+                  strokeWidth={1.4}
+                  strokeOpacity={0.8}
+                  className="pac-anim-in"
+                />
+              )
+            }
+
+            // Liquidity Sweep badge
+            if (d.type === 'note' && d.price !== undefined) {
+              const x = xOf(d.time)
+              const y = yOf(d.price)
+              if (x === null || y === null || x < 10 || x > plotRight) return null
+              const color = d.direction === 'bullish' ? '#22c55e' : '#ef4444'
+              return (
+                <g key={`pac-note-${i}`} className="pac-anim-in">
+                  <circle cx={x} cy={y} r={3.5} fill={color} />
+                  <text x={x + 6} y={y + 3} fill={color} fontSize={9} fontWeight={700} fontFamily="ui-monospace, SF Mono, Menlo, monospace">
+                    {d.label}
+                  </text>
+                </g>
+              )
+            }
+
+            // Vela-style Risk/Reward Trade Box
+            if (d.type === 'trade_box' && d.entry !== undefined && d.stop !== undefined && d.target !== undefined) {
+              const yEntry = yOf(d.entry)
+              const yStop = yOf(d.stop)
+              const yTarget = yOf(d.target)
+              if (yEntry === null || yStop === null || yTarget === null) return null
+              const boxW = Math.min(200, Math.max(100, plotRight * 0.24))
+              const left = Math.max(24, plotRight - boxW - 8)
+              const rewardTop = Math.min(yEntry, yTarget)
+              const rewardH = Math.max(6, Math.abs(yTarget - yEntry))
+              const riskTop = Math.min(yEntry, yStop)
+              const riskH = Math.max(6, Math.abs(yStop - yEntry))
+              const badgeY = Math.max(16, rewardTop - 18)
+              return (
+                <g key={`pac-rr-${i}`} className="pac-anim-in">
+                  {/* Reward / Target Zone */}
+                  <rect x={left} y={rewardTop} width={boxW} height={rewardH} fill="#22c55e" fillOpacity={0.18} stroke="#22c55e" strokeOpacity={0.75} strokeWidth={1} />
+                  {/* Risk / Stop Zone */}
+                  <rect x={left} y={riskTop} width={boxW} height={riskH} fill="#ef4444" fillOpacity={0.18} stroke="#ef4444" strokeOpacity={0.75} strokeWidth={1} />
+                  {/* Entry line */}
+                  <line x1={left} y1={yEntry} x2={left + boxW} y2={yEntry} stroke="#e2e8f0" strokeWidth={1.3} strokeDasharray="3 2" />
+                  {/* R:R Badge */}
+                  <rect x={left} y={badgeY} width={boxW} height={17} rx={4} fill="#0f172a" stroke={d.side === 'long' ? '#22c55e' : '#ef4444'} strokeWidth={1} />
+                  <text x={left + 7} y={badgeY + 12} fill="#f8fafc" fontSize={9.5} fontWeight={700} fontFamily="ui-monospace, SF Mono, Menlo, monospace">
+                    {d.label} ({(d.move_pct ?? 0) >= 0 ? '+' : ''}{(d.move_pct ?? 0).toFixed(2)}%)
+                  </text>
+                  <text x={left + 6} y={rewardTop + 12} fill="#86efac" fontSize={8.5} fontFamily="ui-monospace, SF Mono, Menlo, monospace">
+                    TP {d.target.toFixed(2)}
+                  </text>
+                  <text x={left + 6} y={riskTop + riskH - 4} fill="#fca5a5" fontSize={8.5} fontFamily="ui-monospace, SF Mono, Menlo, monospace">
+                    SL {d.stop.toFixed(2)}
+                  </text>
+                </g>
+              )
+            }
+
+            return null
+          })}
+        </svg>
+      )}
+
+      {/* v10 On-Chart Active Position Controls (draggable SL/TP + quick close + Reverse) */}
+      {activePosition && (
+        <div
+          className="onchart-pos-controls"
+          data-testid="onchart-pos-controls"
+          onPointerMove={e => {
+            if (!dragLine || !seriesRef.current || !wrapRef.current) return
+            const rect = wrapRef.current.getBoundingClientRect()
+            const y = Math.max(8, Math.min(rect.height - 8, e.clientY - rect.top))
+            const nextPrice = seriesRef.current.coordinateToPrice(y)
+            if (nextPrice !== null && nextPrice > 0) {
+              setDragLine({ field: dragLine.field, price: Number(nextPrice) })
+            }
+          }}
+          onPointerUp={() => {
+            if (dragLine && onPositionLevelsChange) {
+              onPositionLevelsChange(activePosition.symbol, { [dragLine.field]: Number(dragLine.price.toFixed(4)) })
+            }
+            setDragLine(null)
+          }}
+        >
+          <span className={`pos-chip ${activePosition.side}`}>
+            {activePosition.side.toUpperCase()} {activePosition.qty} {activePosition.symbol}
+          </span>
+          {[0.25, 0.5, 0.75, 1.0].map(frac => (
+            <button
+              key={frac}
+              type="button"
+              className="pos-ctrl-btn"
+              onClick={() => onPositionScaleClose?.(activePosition.symbol, frac)}
+            >
+              {Math.round(frac * 100)}%
+            </button>
+          ))}
+          <button
+            type="button"
+            className="pos-ctrl-btn reverse"
+            onClick={() => onPositionReverse?.(activePosition.symbol)}
+          >
+            Reverse
+          </button>
+        </div>
+      )}
+
+      {/* Draggable SL / TP handles on active paper position */}
+      {activePosition && onPositionLevelsChange && (['stop_loss', 'take_profit'] as const).map(field => {
+        const val = dragLine?.field === field ? dragLine.price : activePosition[field]
+        if (!val) return null
+        const y = yOf(val)
+        if (y === null || y < 8 || y > dims.height - 8) return null
+        const isSl = field === 'stop_loss'
+        return (
+          <div
+            key={field}
+            className={`drag-level-handle ${isSl ? 'sl' : 'tp'}`}
+            style={{ top: `${y - 10}px`, right: '72px' }}
+            onPointerDown={() => setDragLine({ field, price: val })}
+            title={`Drag to adjust ${isSl ? 'Stop Loss' : 'Take Profit'}`}
+          >
+            {isSl ? 'SL' : 'TP'} {val.toFixed(2)} ⋮
+          </div>
+        )
+      })}
 
       {/* Synchronized CVD & Bar Delta Sub-Pane */}
       {orderflowLayers.cvdPane && orderflow && orderflow.bars.length > 0 && (() => {

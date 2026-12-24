@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Candle, EdgeAnalytics, Trade } from './types'
 
-const API = import.meta.env.VITE_API_URL ?? ''
+import { apiUrl } from './apiConfig'
 
 type Props = {
   trades: Trade[]
@@ -17,7 +17,7 @@ export function EdgeAnalyticsPanel({ trades, candles, equityCurve, buyHoldCurve,
   useEffect(() => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (apiToken) headers.Authorization = `Bearer ${apiToken}`
-    fetch(`${API}/api/analytics/edge`, {
+    fetch(apiUrl(`/api/analytics/edge`), {
       method: 'POST',
       headers,
       body: JSON.stringify({ trades, candles, equity_curve: equityCurve }),
