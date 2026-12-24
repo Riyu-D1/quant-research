@@ -748,6 +748,32 @@ class ProPaperBroker:
         self.conn.commit()
         return res
 
+    def update_position_levels(
+        self,
+        symbol: str,
+        *,
+        stop_loss: float | None = None,
+        take_profit: float | None = None,
+        entry_price: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Update SL/TP (and optional entry display reference) on an active paper position."""
+        sym = symbol.strip().upper()
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM positions WHERE symbol = ?", (sym,)).fetchone()
+            if row is None:
+                return None
+            new_sl = float(stop_loss) if stop_loss is not None else row["stop_loss"]
+            new_tp = float(take_profit) if take_profit is not None else row["take_profit"]
+            new_entry = float(entry_price) if (entry_price is not None and entry_price > 0) else row["entry_price"]
+            now_ms = int(time.time() * 1000)
+            self.conn.execute(
+                "UPDATE positions SET stop_loss = ?, take_profit = ?, entry_price = ?, updated_at = ? WHERE symbol = ?",
+                (new_sl, new_tp, new_entry, now_ms, sym),
+            )
+            self.conn.commit()
+            updated = [p for p in self.list_positions() if p["symbol"] == sym]
+            return updated[0] if updated else None
+
     def flatten_all(
         self,
         mark_prices: dict[str, float] | None = None,
