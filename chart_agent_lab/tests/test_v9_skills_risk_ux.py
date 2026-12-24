@@ -230,7 +230,7 @@ def test_v9_rest_mcp_endpoints_and_oos_benchmark() -> None:
 
     h = client.get("/api/health")
     assert h.status_code == 200
-    assert h.json()["version"] == "9.0.0"
+    assert h.json()["version"] == "10.0.0"
 
     sk = client.get("/api/skills")
     assert sk.status_code == 200
