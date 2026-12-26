@@ -22,6 +22,7 @@ import {
   IconStep,
 } from './Icons'
 import { OnboardingModal } from './OnboardingModal'
+import { PositionsOrdersPanel } from './PositionsOrdersPanel'
 import { SettingsModal } from './SettingsModal'
 import { SkillsAutopilotView } from './SkillsAutopilotView'
 import { StrategySandboxPanel } from './StrategySandboxPanel'
@@ -463,13 +464,44 @@ function App() {
   const orders = brokerSnap?.working_orders || []
   const closedTrades = brokerSnap?.closed_trades || []
   const winCount = closedTrades.filter(t => t.net_pnl > 0).length
-  const winRatePct = closedTrades.length ? (winCount / closedTrades.length) * 100 : 0
+  const winRatePct = brokerSnap?.win_rate != null
+    ? brokerSnap.win_rate * 100
+    : closedTrades.length
+      ? (winCount / closedTrades.length) * 100
+      : 0
   const unrealized = brokerSnap?.unrealized_pnl ?? 0
   const realized = brokerSnap?.realized_pnl ?? 0
   const equity = brokerSnap?.equity ?? 10000
-  const drawdownPct = brokerSnap?.initial_equity
-    ? Math.max(0, ((brokerSnap.initial_equity - equity) / brokerSnap.initial_equity) * 100)
-    : 0
+  const drawdownPct = brokerSnap?.drawdown_pct ?? (
+    brokerSnap?.initial_equity
+      ? Math.max(0, ((brokerSnap.initial_equity - equity) / brokerSnap.initial_equity) * 100)
+      : 0
+  )
+  const maxDrawdownPct = brokerSnap?.max_drawdown_pct ?? drawdownPct
+  const dailyRealized = brokerSnap?.daily_realized_pnl ?? 0
+  const edgeTrades = closedTrades.map(t => ({
+    side: (t.side === 'short' ? 'short' : 'long') as 'long' | 'short',
+    size_pct: 0,
+    entry: t.entry_price,
+    exit: t.exit_price,
+    stop_loss: null,
+    take_profit: null,
+    reason: t.reason,
+    fee: t.fees,
+    pnl: t.net_pnl,
+    pnl_pct: null,
+    r_multiple: null,
+    opened_index: 0,
+    closed_index: null,
+    opened_time: t.opened_at,
+    closed_time: t.closed_at,
+    patterns: [],
+    regime_label: t.regime || 'unknown',
+  }))
+  const edgeEquityCurve = (brokerSnap?.equity_curve || []).map(pt => ({
+    time: pt.ts > 1e12 ? Math.floor(pt.ts / 1000) : pt.ts,
+    equity: pt.equity,
+  }))
 
   const filteredSymbols = QUICK_SYMBOLS.filter(
     s =>
@@ -871,6 +903,15 @@ function App() {
                     <span>
                       Drawdown<strong className={drawdownPct > 0 ? 'neg-text' : ''}>{drawdownPct.toFixed(1)}%</strong>
                     </span>
+                    <span>
+                      Max DD<strong>{maxDrawdownPct.toFixed(1)}%</strong>
+                    </span>
+                    <span>
+                      Day realized
+                      <strong className={dailyRealized >= 0 ? 'pos-text' : 'neg-text'}>
+                        {dailyRealized >= 0 ? '+' : ''}${dailyRealized.toFixed(2)}
+                      </strong>
+                    </span>
                   </div>
                 </div>
 
@@ -1049,9 +1090,9 @@ function App() {
             </div>
             <section className="panel-section">
               <EdgeAnalyticsPanel
-                trades={[]}
+                trades={edgeTrades}
                 candles={candles}
-                equityCurve={[]}
+                equityCurve={edgeEquityCurve}
                 apiToken={apiToken}
               />
             </section>
@@ -1078,6 +1119,9 @@ function App() {
                 apiToken={apiToken}
                 onPlotsChange={setSandboxPlots}
               />
+            </section>
+            <section className="panel-section">
+              <PositionsOrdersPanel symbol={symbol} currentPrice={lastPrice} apiToken={apiToken} />
             </section>
             <section className="panel-section">
               <AlertsPanel symbol={symbol} currentPrice={lastPrice} apiToken={apiToken} />

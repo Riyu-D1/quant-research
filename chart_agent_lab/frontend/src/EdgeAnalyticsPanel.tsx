@@ -74,13 +74,13 @@ export function EdgeAnalyticsPanel({ trades, candles, equityCurve, buyHoldCurve,
       <h4>Edge Analytics &amp; Underwater Drawdown</h4>
       <div className="edge-charts-box">
         <div className="muted-tiny">Equity vs Buy-and-Hold (dashed) · Max DD {data.max_drawdown_pct.toFixed(2)}%</div>
-        <svg viewBox="0 0 280 62" className="edge-svg">
-          {bhLine && <polyline fill="none" stroke="#94a3b8" strokeDasharray="3,3" strokeWidth="1.2" points={bhLine} />}
-          {eqLine && <polyline fill="none" stroke="#38bdf8" strokeWidth="1.8" points={eqLine} />}
+        <svg viewBox="0 0 280 62" className="edge-svg" preserveAspectRatio="none">
+          {bhLine && <polyline fill="none" stroke="#94a3b8" strokeDasharray="3,3" strokeWidth="1.2" vectorEffect="non-scaling-stroke" points={bhLine} />}
+          {eqLine && <polyline fill="none" stroke="#38bdf8" strokeWidth="1.8" vectorEffect="non-scaling-stroke" points={eqLine} />}
         </svg>
         <div className="muted-tiny">Underwater Drawdown (%)</div>
-        <svg viewBox="0 0 280 52" className="edge-svg">
-          {ddArea && <polygon fill="rgba(239,68,68,0.32)" stroke="#ef4444" strokeWidth="1.1" points={ddArea} />}
+        <svg viewBox="0 0 280 52" className="edge-svg" preserveAspectRatio="none">
+          {ddArea && <polygon fill="rgba(239,68,68,0.32)" stroke="#ef4444" strokeWidth="1.1" vectorEffect="non-scaling-stroke" points={ddArea} />}
         </svg>
       </div>
 

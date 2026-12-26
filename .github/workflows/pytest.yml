@@ -34,3 +34,5 @@ jobs:
           --no-install-package optuna --no-install-package cvxpy
       - name: pytest
         run: uv run --no-sync python -m pytest tests/ -q
+      - name: Chart Agent Lab tests
+        run: uv run --no-sync python -m pytest chart_agent_lab/tests -q

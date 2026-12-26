@@ -44,6 +44,7 @@ hiddenimports = [
     "chart_agent_lab.backend.app",
     "chart_agent_lab.backend.api",
     "chart_agent_lab.backend.autopilot",
+    "chart_agent_lab.backend.autopilot_runner",
     "chart_agent_lab.backend.config_store",
     "chart_agent_lab.backend.confluence",
     "chart_agent_lab.backend.engine",

@@ -101,7 +101,9 @@ class AutopilotDesk:
                     active_promotion_id TEXT,
                     paused INTEGER NOT NULL DEFAULT 0,
                     pause_reason TEXT NOT NULL DEFAULT '',
-                    updated_at REAL NOT NULL
+                    updated_at REAL NOT NULL,
+                    last_bar_close_ms INTEGER NOT NULL DEFAULT 0,
+                    last_bar_symbol TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS promoted_swarms (
                     id TEXT PRIMARY KEY,
@@ -146,8 +148,29 @@ class AutopilotDesk:
                     severity TEXT NOT NULL,
                     message TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS autopilot_decisions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    promotion_id TEXT,
+                    symbol TEXT NOT NULL,
+                    interval TEXT NOT NULL,
+                    bar_open_ms INTEGER NOT NULL,
+                    bar_close_ms INTEGER NOT NULL,
+                    action TEXT NOT NULL,
+                    direction TEXT NOT NULL DEFAULT '',
+                    conviction_pct REAL NOT NULL DEFAULT 0,
+                    skip_reason TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT '',
+                    consensus_json TEXT NOT NULL DEFAULT '{}',
+                    order_json TEXT NOT NULL DEFAULT '{}'
+                );
                 """
             )
+            cols = {row[1] for row in self.conn.execute("PRAGMA table_info(autopilot_state)").fetchall()}
+            if "last_bar_close_ms" not in cols:
+                self.conn.execute("ALTER TABLE autopilot_state ADD COLUMN last_bar_close_ms INTEGER NOT NULL DEFAULT 0")
+            if "last_bar_symbol" not in cols:
+                self.conn.execute("ALTER TABLE autopilot_state ADD COLUMN last_bar_symbol TEXT NOT NULL DEFAULT ''")
             row = self.conn.execute("SELECT id FROM autopilot_state WHERE id = 1").fetchone()
             if row is None:
                 self.conn.execute(
@@ -419,6 +442,119 @@ class AutopilotDesk:
                 "reasons": reasons,
             }
 
+    def claim_bar(self, symbol: str, bar_close_ms: int) -> bool:
+        """Atomically claim a closed bar for Autopilot evaluation. Returns False if already processed."""
+        sym = symbol.strip().upper()
+        close_ms = int(bar_close_ms)
+        with self._lock:
+            st = self.conn.execute(
+                "SELECT last_bar_close_ms, last_bar_symbol FROM autopilot_state WHERE id = 1"
+            ).fetchone()
+            prev_sym = str(st["last_bar_symbol"] or "") if st else ""
+            prev_close = int(st["last_bar_close_ms"] or 0) if st else 0
+            if prev_sym == sym and close_ms <= prev_close:
+                return False
+            self.conn.execute(
+                "UPDATE autopilot_state SET last_bar_close_ms = ?, last_bar_symbol = ?, updated_at = ? WHERE id = 1",
+                (close_ms, sym, time.time()),
+            )
+            self.conn.commit()
+            return True
+
+    def last_claimed_bar(self) -> tuple[str, int]:
+        with self._lock:
+            st = self.conn.execute(
+                "SELECT last_bar_close_ms, last_bar_symbol FROM autopilot_state WHERE id = 1"
+            ).fetchone()
+            if st is None:
+                return "", 0
+            return str(st["last_bar_symbol"] or ""), int(st["last_bar_close_ms"] or 0)
+
+    def record_decision(
+        self,
+        *,
+        promotion_id: str | None,
+        symbol: str,
+        interval: str,
+        bar_open_ms: int,
+        bar_close_ms: int,
+        action: str,
+        direction: str = "",
+        conviction_pct: float = 0.0,
+        skip_reason: str = "",
+        source: str = "",
+        consensus: dict[str, Any] | None = None,
+        order: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        payload = {
+            "ts": time.time(),
+            "promotion_id": promotion_id,
+            "symbol": symbol.strip().upper(),
+            "interval": interval,
+            "bar_open_ms": int(bar_open_ms),
+            "bar_close_ms": int(bar_close_ms),
+            "action": action,
+            "direction": direction,
+            "conviction_pct": round(float(conviction_pct), 2),
+            "skip_reason": skip_reason,
+            "source": source,
+            "consensus": consensus or {},
+            "order": order or {},
+        }
+        with self._lock:
+            self.conn.execute(
+                """INSERT INTO autopilot_decisions(
+                       ts, promotion_id, symbol, interval, bar_open_ms, bar_close_ms,
+                       action, direction, conviction_pct, skip_reason, source, consensus_json, order_json
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    payload["ts"],
+                    promotion_id,
+                    payload["symbol"],
+                    interval,
+                    payload["bar_open_ms"],
+                    payload["bar_close_ms"],
+                    action,
+                    direction,
+                    payload["conviction_pct"],
+                    skip_reason,
+                    source,
+                    json.dumps(payload["consensus"]),
+                    json.dumps(payload["order"]),
+                ),
+            )
+            severity = "warning" if action in {"skip", "error"} else "info"
+            summary = skip_reason or f"{action} {direction} conviction {payload['conviction_pct']:.0f}%"
+            self._log_event("decision", f"{payload['symbol']} {interval}: {summary}", promotion_id=promotion_id, severity=severity)
+            self.conn.commit()
+        return payload
+
+    def list_decisions(self, limit: int = 40) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT * FROM autopilot_decisions ORDER BY id DESC LIMIT ?",
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            out.append({
+                "id": int(r["id"]),
+                "ts": float(r["ts"]),
+                "promotion_id": str(r["promotion_id"]) if r["promotion_id"] else None,
+                "symbol": str(r["symbol"]),
+                "interval": str(r["interval"]),
+                "bar_open_ms": int(r["bar_open_ms"]),
+                "bar_close_ms": int(r["bar_close_ms"]),
+                "action": str(r["action"]),
+                "direction": str(r["direction"] or ""),
+                "conviction_pct": float(r["conviction_pct"] or 0.0),
+                "skip_reason": str(r["skip_reason"] or ""),
+                "source": str(r["source"] or ""),
+                "consensus": json.loads(str(r["consensus_json"] or "{}")),
+                "order": json.loads(str(r["order_json"] or "{}")),
+            })
+        return out
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             st = self.conn.execute("SELECT * FROM autopilot_state WHERE id = 1").fetchone()
@@ -457,6 +593,7 @@ class AutopilotDesk:
                 }
                 for r in self.conn.execute("SELECT * FROM autopilot_events ORDER BY id DESC LIMIT 30").fetchall()
             ]
+            decisions = self.list_decisions(40)
             return {
                 "enabled": bool(st["enabled"]) if st else False,
                 "paused": bool(st["paused"]) if st else False,
@@ -466,6 +603,10 @@ class AutopilotDesk:
                 "latest_drift": drifts[0] if drifts else None,
                 "drift_history": drifts,
                 "events": events,
+                "decisions": decisions,
+                "latest_decision": decisions[0] if decisions else None,
+                "last_bar_symbol": str(st["last_bar_symbol"] or "") if st else "",
+                "last_bar_close_ms": int(st["last_bar_close_ms"] or 0) if st else 0,
                 "max_drawdown_limit_pct": self.max_drawdown_limit_pct,
                 "db_path": str(self.db_path),
             }
