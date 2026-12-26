@@ -416,6 +416,7 @@ class SwarmManager:
         learner: PatternRegimeLearner,
         g_state: dict[str, Any],
         orderflow_collector: LiveOrderflowCollector | None = None,
+        allow_llm: bool = True,
     ) -> tuple[SwarmAgentConfig, dict[str, Any] | None, str, str, list[dict[str, Any]]]:
         from .engine import AgentTools
 
@@ -433,7 +434,7 @@ class SwarmManager:
             llm_proposal: dict[str, Any] | None = None
             llm_action: str | None = None
             llm_msg: str | None = None
-            if agent.engine == "llm":
+            if allow_llm and agent.engine == "llm":
                 try:
                     saved_cfg = ConfigStore().load_raw()
                     base_url = str(saved_cfg.get("llm_base_url") or "")
@@ -562,6 +563,7 @@ class SwarmManager:
         liquidate_open: bool = True,
         db_path: str = ":memory:",
         orderflow_collector: LiveOrderflowCollector | None = None,
+        llm_latest_bar_only: bool = False,
     ) -> dict[str, Any]:
         """Run the active swarm over candles using asyncio.gather + concurrency semaphore."""
         if not candles:
@@ -623,6 +625,9 @@ class SwarmManager:
                 for a in roster
             }
 
+            # Live/Autopilot paths keep LLM calls on the latest closed bar so a
+            # 180-bar warmup cannot stall overnight paper trading on remote models.
+            allow_llm = (not llm_latest_bar_only) or index == len(candles) - 1
             # Evaluate all active swarm agents concurrently under semaphore
             coros = [
                 self._evaluate_single_agent_async(
@@ -639,6 +644,7 @@ class SwarmManager:
                     learner,
                     guard_states[a.name],
                     orderflow_collector,
+                    allow_llm=allow_llm,
                 )
                 for a in active_agents
             ]

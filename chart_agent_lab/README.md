@@ -9,6 +9,7 @@ A standalone, downloadable macOS desktop app and web lab for real-time & replay-
 - Autopilot refuses synthetic demo candles, shares one bar-claim with the live WebSocket path, and persists the last processed bar across restarts.
 - Paper broker snapshots now include peak equity, current/max drawdown, UTC-day realized P&L, win rate, and closed-trade count. Order notes (for example `autopilot:<id>`) persist on the position.
 - LLM calls retry HTTP 429/5xx and timeouts; remote providers default to a 30s timeout. Failures still fall back to the causal algo persona.
+- Live chart and Autopilot swarm evaluation call LLM agents only on the latest closed bar. Historical warmup bars use the causal algo persona so a remote model cannot stall overnight paper trading. Lab swarm replay still evaluates LLM agents on every bar.
 
 ## What's new in v8
 

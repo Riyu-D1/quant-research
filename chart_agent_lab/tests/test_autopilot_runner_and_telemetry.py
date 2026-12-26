@@ -64,12 +64,13 @@ def test_autopilot_skip_reasons_and_bar_claim_survive_reload(tmp_path: Path) -> 
         symbol="BTCUSDT",
         interval="5m",
         history=candles,
-        consensus={"direction": "neutral", "conviction_pct": 12.0},
+        consensus={"direction": "neutral", "conviction_pct": 12.0, "participating": 0, "total_active": 6},
         source="binance",
         bar_duration_ms=300_000,
     )
     assert decision["action"] == "skip"
     assert "neutral" in decision["skip_reason"]
+    assert "directional votes" in decision["skip_reason"]
     dup = apply_autopilot_decision(
         desk=desk,
         broker=broker,
@@ -180,6 +181,43 @@ def test_autopilot_runner_evaluates_without_websocket(tmp_path: Path) -> None:
     assert again is not None
     assert again["action"] == "duplicate"
     desk.close_db()
+
+
+def test_swarm_llm_latest_bar_only_skips_historical_llm_calls(monkeypatch) -> None:
+    calls = {"n": 0}
+
+    class BoomClient:
+        def __init__(self, settings=None, client=None) -> None:
+            calls["n"] += 1
+
+        async def run_tool_loop(self, *args, **kwargs):
+            raise TimeoutError("should only be attempted on the latest bar")
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("chart_agent_lab.backend.swarm.OpenAICompatibleClient", BoomClient)
+    monkeypatch.setattr(
+        "chart_agent_lab.backend.swarm.LLMSettings.validate",
+        lambda self: None,
+    )
+
+    from chart_agent_lab.backend.swarm import SwarmManager
+
+    mgr = SwarmManager(concurrency=2, llm_timeout_s=1.0, llm_rate_limit_s=0.0)
+    mgr.load_preset("hybrid_llm_algo_8")
+    candles = synthetic_candles(40)
+    result = asyncio.run(
+        mgr.run_swarm_async(
+            candles,
+            enable_committee=False,
+            liquidate_open=False,
+            llm_latest_bar_only=True,
+        )
+    )
+    assert result["consensus"]["direction"] in {"bullish", "bearish", "neutral"}
+    # 3 LLM agents, latest bar only.
+    assert calls["n"] == 3
 
 
 def test_llm_retries_rate_limit_then_succeeds() -> None:

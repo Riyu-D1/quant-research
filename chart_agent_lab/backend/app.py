@@ -1003,6 +1003,7 @@ async def _build_live_agent_update(
             enable_committee=committee,
             liquidate_open=False,
             orderflow_collector=collector,
+            llm_latest_bar_only=True,
         )
     else:
         replay = await asyncio.to_thread(

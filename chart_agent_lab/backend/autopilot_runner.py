@@ -185,6 +185,7 @@ class AutopilotRunner:
             slippage_bps=self.slippage_bps,
             enable_committee=True,
             liquidate_open=False,
+            llm_latest_bar_only=True,
         )
         return replay.get("consensus") or runner.last_consensus.to_dict()
 
@@ -263,7 +264,15 @@ def apply_autopilot_decision(
     if latest.close <= 0:
         return _record("skip", "Latest close is not a positive price.")
     if direction not in {"long", "short"}:
-        return _record("skip", f"Swarm consensus is {raw_dir or 'neutral'} (need bullish/bearish).")
+        participating = consensus.get("participating")
+        total_active = consensus.get("total_active")
+        vote_txt = ""
+        if participating is not None and total_active is not None:
+            vote_txt = f", {participating}/{total_active} directional votes"
+        return _record(
+            "skip",
+            f"Swarm consensus is {raw_dir or 'neutral'} (conviction {conviction:.1f}%{vote_txt}; need bullish/bearish).",
+        )
     if conviction < MIN_CONVICTION_PCT:
         return _record("skip", f"Conviction {conviction:.1f}% is below the {MIN_CONVICTION_PCT:.0f}% Autopilot threshold.")
 
