@@ -2,6 +2,15 @@
 
 A standalone, downloadable macOS desktop app and web lab for real-time & replay-first, paper-only multi-asset charting (**Crypto + US Stocks/ETFs + FX/Metals**), **deduplicated background stop-poller**, **Autonomous Paper-Trading Desk with Tournament-to-Paper honesty gates & Live Drift Monitor**, **zero-config onboarding & System Diagnostics**, **causal multi-timeframe confluence**, **bar-by-bar historical chart replay**, **SQLite-persisted Pro Paper Broker**, **session & volatility regime-aware online learning**, **AST-validated strategy sandbox**, **edge analytics & alerts**, **native local MCP**, **causal orderflow**, **Trade Autopsy**, and **purged walk-forward swarm tournaments**. Everything lives strictly inside `chart_agent_lab/`; it does not touch the existing `quant_research/` ledger, strategies, or trading workflows.
 
+## Autopilot reliability (paper-only)
+
+- A background Autopilot runner evaluates the promoted symbol on every newly closed bar, even when no chart pane or `/ws/live` client is connected. Overnight paper sessions no longer depend on the UI staying open.
+- Every evaluated bar writes a SQLite decision row (`trade` / `skip` / `hold` / `error`) with consensus, conviction, and the skip reason. Missed bars after a restart are logged and never backfilled as trades.
+- Autopilot refuses synthetic demo candles, shares one bar-claim with the live WebSocket path, and persists the last processed bar across restarts.
+- Paper broker snapshots now include peak equity, current/max drawdown, UTC-day realized P&L, win rate, and closed-trade count. Order notes (for example `autopilot:<id>`) persist on the position.
+- LLM calls retry HTTP 429/5xx and timeouts; remote providers default to a 30s timeout. Failures still fall back to the causal algo persona.
+- Live chart and Autopilot swarm evaluation call LLM agents only on the latest closed bar. Historical warmup bars use the causal algo persona so a remote model cannot stall overnight paper trading. Lab swarm replay still evaluates LLM agents on every bar.
+
 ## What's new in v8
 
 - **Background Price & Stop Poller (`backend/price_poller.py`)**:

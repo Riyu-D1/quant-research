@@ -23,6 +23,7 @@ from .api import _auth as require_token
 from .api import clear_active_orderflow, set_active_candles, set_active_orderflow
 from .api import router as agent_router
 from .autopilot import AutopilotDesk, evaluate_promotion_gate
+from .autopilot_runner import AutopilotRunner, apply_autopilot_decision
 from .config_store import ConfigStore, get_data_dir, get_db_path
 from .engine import Candle, run_replay, synthetic_candles
 from .export_dataset import export_jsonl
@@ -70,7 +71,6 @@ risk_guard = GlobalRiskGuard(get_db_path())
 alert_engine = AlertEngine(get_data_dir() / "alerts.db")
 pro_broker = ProPaperBroker(get_data_dir() / "pro_broker.db")
 autopilot_desk = AutopilotDesk(get_data_dir() / "autopilot.db")
-_last_autopilot_bar_close: dict[str, int] = {}
 skill_registry = SkillRegistry(get_data_dir() / "skills.db")
 replay_manager = ReplayManager()
 regime_learner = PatternRegimeLearner()
@@ -84,13 +84,47 @@ price_poller = BackgroundPricePoller(
 )
 
 
+def _autopilot_process_closed_bar(symbol: str, interval: str, bar: Candle) -> None:
+    """Advance paper stops for the promoted symbol even when no chart pane is open."""
+    bar_dur = interval_milliseconds(interval) if interval else 60_000
+    if not price_poller.mark_bar_processed(symbol, int(bar.open_time), bar_duration_ms=bar_dur):
+        return
+    cfg = config_store.load_raw()
+    risk_guard.process_candle(
+        symbol,
+        high=bar.high,
+        low=bar.low,
+        close=bar.close,
+        candle_open_ms=int(bar.open_time),
+        fee_bps=float(cfg.get("default_fee_bps", 10.0)),
+        slippage_bps=float(cfg.get("default_slippage_bps", 5.0)),
+    )
+    allow_new = not risk_guard.protections.check(symbol)["blocked"]
+    for ev in pro_broker.process_bar(symbol, bar, bar_duration_ms=bar_dur, allow_new_entries=allow_new):
+        if ev.get("event") == "position_closed":
+            _run_autopilot_drift_check()
+
+
+autopilot_runner = AutopilotRunner(
+    autopilot_desk,
+    pro_broker,
+    risk_guard,
+    load_candles=lambda symbol, interval, limit, source: _load_candles(symbol, interval, limit, source),
+    interval_ms=lambda interval: interval_milliseconds(interval),
+    process_closed_bar=_autopilot_process_closed_bar,
+    on_trade=lambda: _run_autopilot_drift_check(),
+)
+
+
 @app.on_event("startup")
 async def _start_background_services() -> None:
     price_poller.start()
+    autopilot_runner.start()
 
 
 @app.on_event("shutdown")
 async def _stop_background_services() -> None:
+    await autopilot_runner.stop()
     await price_poller.stop()
 mcp_server = MCPChartServer(
     get_risk_guard=lambda: risk_guard,
@@ -330,6 +364,7 @@ def health() -> dict[str, Any]:
         "alert_rules": len(alert_engine.list_rules()),
         "price_poller_running": price_poller._running,
         "autopilot_enabled": autopilot_desk.status()["enabled"],
+        "autopilot_runner_running": autopilot_runner.status()["running"],
         "server_ts_ms": int(time.time() * 1000),
     }
 
@@ -968,6 +1003,7 @@ async def _build_live_agent_update(
             enable_committee=committee,
             liquidate_open=False,
             orderflow_collector=collector,
+            llm_latest_bar_only=True,
         )
     else:
         replay = await asyncio.to_thread(
@@ -1008,64 +1044,23 @@ async def _build_live_agent_update(
             patterns=pat_names,
             consensus=consensus_dict,
         )
-        # Paper-only Autopilot execution: when an active unpaused promotion matches this symbol,
-        # route high-conviction consensus decisions into ProPaperBroker with causal regime tagging.
-        if expose_alerts and not risk_guard.emergency_paused:
+        # Paper-only Autopilot execution: claim this closed bar and persist the accept/skip reason.
+        if expose_alerts:
             ap_st = autopilot_desk.status()
-            promo = ap_st.get("active_promotion")
-            bar_close_ms = int(latest.open_time) + bar_dur
-            sym_u = symbol.strip().upper()
-            promo_iv = str(promo.get("interval") or "").strip() if promo else ""
-            if (
-                promo
-                and promo.get("status") == "active"
-                and not ap_st.get("paused")
-                and str(promo.get("symbol") or "").upper() == sym_u
-                and (not promo_iv or not interval or promo_iv == interval)
-                and bar_close_ms > _last_autopilot_bar_close.get(sym_u, -1)
-            ):
-                _last_autopilot_bar_close[sym_u] = bar_close_ms
-                raw_dir = str(consensus_dict.get("direction") or "").lower()
-                direction = {"bullish": "long", "long": "long", "bearish": "short", "short": "short"}.get(raw_dir, "")
-                conviction = float(consensus_dict.get("conviction_pct", 0.0) or 0.0)
-                if direction in {"long", "short"} and conviction >= 60.0 and latest.close > 0:
-                    existing_pos = next(
-                        (p for p in pro_broker.list_positions() if str(p.get("symbol") or "").upper() == symbol.strip().upper()),
-                        None,
-                    )
-                    if existing_pos is not None and str(existing_pos.get("side")) != direction:
-                        pro_broker.close_position(
-                            symbol,
-                            latest.close,
-                            ts_ms=latest_time,
-                            reason="autopilot_flip",
-                        )
-                        existing_pos = None
-                        _run_autopilot_drift_check()
-                    if existing_pos is None and not risk_guard.protections.check(symbol)["blocked"]:
-                        snap = pro_broker.snapshot()
-                        risk_notional = max(float(snap.get("equity", 10_000.0)) * 0.02, 10.0)
-                        qty = round(risk_notional / latest.close, 6)
-                        if qty > 0:
-                            reg = tag_bar_regime(history, len(history) - 1)
-                            sl = latest.close * (0.985 if direction == "long" else 1.015)
-                            tp = latest.close * (1.03 if direction == "long" else 0.97)
-                            pro_broker.place_order(
-                                symbol=symbol,
-                                side=direction,
-                                order_type="bracket",
-                                qty=qty,
-                                price=latest.close,
-                                stop_loss=round(sl, 6),
-                                take_profit=round(tp, 6),
-                                session=str(reg.get("session") or "Off-hours"),
-                                regime=str(reg.get("regime") or "Low-Vol Range"),
-                                ts_ms=latest_time,
-                                breakeven_r=1.0,
-                                scale_out_r=1.35,
-                                scale_out_fraction=0.45,
-                                notes=f"autopilot:{promo.get('id')}",
-                            )
+            apply_autopilot_decision(
+                desk=autopilot_desk,
+                broker=pro_broker,
+                risk_guard=risk_guard,
+                promo=ap_st.get("active_promotion"),
+                paused=bool(ap_st.get("paused")),
+                symbol=symbol,
+                interval=interval,
+                history=history,
+                consensus=consensus_dict,
+                source="live_ws",
+                bar_duration_ms=bar_dur,
+                on_trade=_run_autopilot_drift_check,
+            )
     return {
         "agents": replay["agents"],
         "cursors": cursors,
@@ -1081,12 +1076,14 @@ async def _build_live_agent_update(
 
 
 def _ws_alerts_authorized(websocket: WebSocket) -> bool:
-    """Allow live WS alert events when no API token is configured or the WS sent a valid Bearer header."""
+    """Allow live WS alert events when no API token is configured or the WS sent a valid token."""
     expected = str(os.environ.get("LAB_API_TOKEN") or config_store.load_raw().get("lab_api_token") or "").strip()
     if not expected:
         return True
     auth_hdr = (websocket.headers.get("authorization") or "").strip()
-    candidate = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    header_tok = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    query_tok = str(websocket.query_params.get("token") or "").strip()
+    candidate = header_tok or query_tok
     return bool(candidate) and hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
 
 
@@ -1133,6 +1130,37 @@ async def live_socket(
 
     last_of_push = 0.0
     try:
+        if not profile.supports_live_ws:
+            last_closed_time = history[-1].open_time if history else 0
+            while True:
+                candles, poll_source = await asyncio.to_thread(_load_candles, symbol, interval, 8, "auto")
+                closed_bars = closed_candles(candles, interval) if candles else []
+                if closed_bars and closed_bars[-1].open_time > last_closed_time:
+                    new_closed = closed_bars[-1]
+                    last_closed_time = new_closed.open_time
+                    if not history or new_closed.open_time > history[-1].open_time:
+                        history.append(new_closed)
+                    elif history[-1].open_time == new_closed.open_time:
+                        history[-1] = new_closed
+                    snapshot = await _build_live_agent_update(
+                        history, fee_bps, slippage_bps, committee, use_swarm=swarm, collector=collector, runner=_resolve_swarm_runner(preset_id, symbol=symbol), symbol=symbol, process_stops=True, interval=interval, expose_alerts=_ws_alerts_authorized(websocket)
+                    )
+                    await websocket.send_json({
+                        "event": "closed_candle",
+                        "source": poll_source,
+                        "is_closed": True,
+                        "candle": new_closed.__dict__,
+                        "snapshot": snapshot,
+                    })
+                elif candles:
+                    latest_bar = candles[-1]
+                    await websocket.send_json({
+                        "event": "candle_tick",
+                        "source": poll_source,
+                        "is_closed": False,
+                        "candle": latest_bar.__dict__,
+                    })
+                await asyncio.sleep(5)
         try:
             async with websockets.connect(stream_url, open_timeout=6, ping_interval=20) as upstream:
                 # Backfill any candle that closed between initial seed and WS subscription
@@ -1500,6 +1528,7 @@ def broker_place_order(payload: dict[str, Any], authorization: str | None = Head
         else {"session": "Off-hours", "regime": "Low-Vol Range"}
     )
     strategy_tag = str(payload.get("strategy") or payload.get("notes") or "")
+    order_notes = str(payload.get("notes") or strategy_tag or "")
     if strategy_tag.startswith("quant_confirm:") and not reduce_only:
         if payload.get("stop_loss") is None or payload.get("take_profit") is None:
             raise HTTPException(status_code=400, detail="Quant Confirm orders require stop_loss and take_profit.")
@@ -1559,6 +1588,7 @@ def broker_place_order(payload: dict[str, Any], authorization: str | None = Head
                 if payload.get("scale_out_fraction") is not None
                 else (0.45 if order_type == "bracket" and payload.get("stop_loss") is not None else None)
             ),
+            notes=order_notes,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1649,6 +1679,7 @@ def autopilot_status_endpoint(authorization: str | None = Header(default=None)) 
     return {
         **autopilot_desk.status(),
         "poller": price_poller.status(),
+        "runner": autopilot_runner.status(),
         "emergency_paused": risk_guard.emergency_paused,
     }
 
@@ -1839,6 +1870,19 @@ def autopilot_resume_endpoint(authorization: str | None = Header(default=None)) 
     return autopilot_desk.resume()
 
 
+@app.get("/api/autopilot/decisions")
+def autopilot_decisions_endpoint(
+    limit: int = 40,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    require_token(authorization)
+    return {
+        "paper_only": True,
+        "decisions": autopilot_desk.list_decisions(limit),
+        "runner": autopilot_runner.status(),
+    }
+
+
 @app.get("/api/diagnostics")
 def system_diagnostics_endpoint(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     require_token(authorization)
@@ -1890,6 +1934,8 @@ def system_diagnostics_endpoint(authorization: str | None = Header(default=None)
         "autopilot": {
             "enabled": autopilot_desk.status()["enabled"],
             "paused": autopilot_desk.status()["paused"],
+            "runner": autopilot_runner.status(),
+            "latest_decision": autopilot_desk.status().get("latest_decision"),
         },
     }
 
@@ -2174,7 +2220,14 @@ def _quant_llm_commentary(
         {"role": "user", "content": f"User prompt: {prompt}\nFocus: {focus}\nStructure JSON: {json.dumps(compact, default=str)}"},
     ]
     try:
-        settings = LLMSettings(base_url=base_url, api_key=api_key, model=model_name, timeout_seconds=6.0)
+        from .llm import default_timeout_seconds
+
+        settings = LLMSettings(
+            base_url=base_url,
+            api_key=api_key,
+            model=model_name,
+            timeout_seconds=default_timeout_seconds(base_url),
+        )
 
         async def _run() -> str:
             client = OpenAICompatibleClient(settings=settings)

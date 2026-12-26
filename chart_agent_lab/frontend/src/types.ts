@@ -675,12 +675,20 @@ export type ProBrokerSnapshot = {
   equity: number
   realized_pnl: number
   unrealized_pnl: number
+  peak_equity?: number
+  drawdown_pct?: number
+  max_drawdown_pct?: number
+  daily_realized_pnl?: number
+  closed_trade_count?: number
+  win_rate?: number
+  open_positions?: number
   maker_fee_bps: number
   taker_fee_bps: number
   slippage_bps: number
   positions: BrokerPosition[]
   working_orders: BrokerOrder[]
   closed_trades: BrokerClosedTrade[]
+  equity_curve?: { ts: number; equity: number; cash: number; unrealized_pnl: number; realized_pnl: number }[]
 }
 
 export type ReplaySummary = {
