@@ -23,6 +23,7 @@ import {
 } from './Icons'
 import { OnboardingModal } from './OnboardingModal'
 import { PositionsOrdersPanel } from './PositionsOrdersPanel'
+import { RegimeStrip } from './RegimeStrip'
 import { SettingsModal } from './SettingsModal'
 import { SkillsAutopilotView } from './SkillsAutopilotView'
 import { StrategySandboxPanel } from './StrategySandboxPanel'
@@ -1066,6 +1067,7 @@ function App() {
               authHeaders={authHeaders}
             />
             <section className="panel-section">
+              <RegimeStrip symbol={symbol} interval={interval} showStrategies />
               <TournamentPanel
                 symbol={symbol}
                 interval={interval}
@@ -1111,6 +1113,7 @@ function App() {
               </div>
             </div>
             <section className="panel-section">
+              <RegimeStrip symbol={symbol} interval={interval} showStrategies />
               <StrategySandboxPanel
                 symbol={symbol}
                 interval={interval}

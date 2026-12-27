@@ -35,7 +35,10 @@ from .engine import (
 )
 from .learner import PatternRegimeLearner
 from .memory import SelfHealingGuard, TradeMemory
+from .mtf import interval_to_ms
 from .patterns import analyze_bar
+from .regime_context import derivatives_asof, fetch_derivatives_history
+from .rule_strategies import RULE_STRATEGIES, evaluate_rule_strategy
 from .swarm import SWARM_PRESETS
 
 
@@ -415,6 +418,67 @@ def _aggregate_oos_brokers(
     }
 
 
+def _run_rule_strategy_slice(
+    candles: list[Candle],
+    strategy_id: str,
+    fee_bps: float,
+    slippage_bps: float,
+    interval: str,
+    derivatives_history: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Score one rule strategy on a candle slice with 1x and 2x cost brokers."""
+    broker = PaperBroker(fee_bps=fee_bps, slippage_bps=slippage_bps)
+    stress = PaperBroker(fee_bps=fee_bps * 2.0, slippage_bps=slippage_bps * 2.0)
+    events: list[dict[str, Any]] = []
+    bar_ms = interval_to_ms(interval)
+    for idx, candle in enumerate(candles):
+        closed = broker.process_bar(candle, idx)
+        stress.process_bar(candle, idx)
+        if closed is not None:
+            events.append(_build_dataset_event(strategy_id, closed))
+        bar_close = int(candle.open_time) + bar_ms
+        deriv = derivatives_asof(derivatives_history, bar_close) if derivatives_history else None
+        signal = evaluate_rule_strategy(
+            strategy_id,
+            candles,
+            idx,
+            interval=interval,
+            fee_bps=fee_bps,
+            slippage_bps=slippage_bps,
+            derivatives=deriv,
+        )
+        if signal.get("side") in {"long", "short"} and broker.position is None:
+            broker.queue_trade(
+                signal["side"],
+                float(signal.get("size_pct") or 0.2),
+                signal.get("stop_loss"),
+                signal.get("take_profit"),
+                str(signal.get("reason") or strategy_id),
+                ["rule_strategy", strategy_id],
+                str((signal.get("features") or {}).get("regime") or "unknown"),
+                {"htf_alignment": float((signal.get("features") or {}).get("htf_alignment") or 0.0)},
+                signal_index=idx,
+            )
+            stress.queue_trade(
+                signal["side"],
+                float(signal.get("size_pct") or 0.2),
+                signal.get("stop_loss"),
+                signal.get("take_profit"),
+                str(signal.get("reason") or strategy_id),
+                ["rule_strategy", strategy_id],
+                str((signal.get("features") or {}).get("regime") or "unknown"),
+                {"htf_alignment": float((signal.get("features") or {}).get("htf_alignment") or 0.0)},
+                signal_index=idx,
+            )
+    last_c = candles[-1]
+    last_i = len(candles) - 1
+    closed = broker.finalize(last_c.close, last_i, last_c.open_time)
+    stress.finalize(last_c.close, last_i, last_c.open_time)
+    if closed is not None:
+        events.append(_build_dataset_event(strategy_id, closed))
+    return {"broker_1x": broker, "broker_2x": stress, "events": events}
+
+
 def run_walk_forward_tournament(
     candles: list[Candle],
     symbol: str = "BTCUSDT",
@@ -439,7 +503,9 @@ def run_walk_forward_tournament(
         for p in presets
         for a in p["agents"]
     }
-    n_configs_tested = len(presets) + len(unique_agent_names) + len(clean_models) + 1  # +1 for Buy-and-Hold
+    n_configs_tested = (
+        len(presets) + len(unique_agent_names) + len(clean_models) + len(RULE_STRATEGIES) + 1
+    )  # + rule strategies + Buy-and-Hold
 
     rows: list[dict[str, Any]] = []
     oos_events_by_config: dict[str, list[dict[str, Any]]] = {}
@@ -608,6 +674,70 @@ def run_walk_forward_tournament(
                     "badge": "KILL",
                     "badge_reason": f"Local model endpoint unavailable ({type(exc).__name__})",
                 })
+
+    deriv_hist = None
+    if source not in {"synthetic", "synthetic_demo"} and candles:
+        try:
+            deriv_hist = fetch_derivatives_history(symbol, int(candles[0].open_time), int(candles[-1].open_time) + 86_400_000)
+        except Exception:  # noqa: BLE001 - tournament must still score candle-only regimes
+            deriv_hist = None
+
+    for strategy_id, spec in RULE_STRATEGIES.items():
+        folds_1x: list[PaperBroker] = []
+        folds_2x: list[PaperBroker] = []
+        strat_events: list[dict[str, Any]] = []
+        for sp in splits:
+            test_candles = candles[sp.test_start : sp.test_end]
+            oos = _run_rule_strategy_slice(
+                test_candles,
+                strategy_id,
+                fee_bps,
+                slippage_bps,
+                interval,
+                deriv_hist,
+            )
+            folds_1x.append(oos["broker_1x"])
+            folds_2x.append(oos["broker_2x"])
+            for ev in oos["events"]:
+                obs = ev.get("observation")
+                if isinstance(obs, dict):
+                    local_idx = max(0, min(int(obs.get("bar_index", 0)), len(test_candles) - 1))
+                    obs["open_time"] = int(test_candles[local_idx].open_time)
+                    obs["global_bar_index"] = int(sp.test_start + local_idx)
+                strat_events.append(ev)
+            for t in oos["broker_1x"].trades:
+                if t.pnl is not None and len(oos_trades_sample) < 40:
+                    oos_trades_sample.append({
+                        "agent": strategy_id,
+                        "side": t.side,
+                        "entry": t.entry,
+                        "exit": t.exit,
+                        "stop_loss": t.stop_loss,
+                        "take_profit": t.take_profit,
+                        "size_pct": t.size_pct,
+                        "pnl": round(t.pnl, 4),
+                        "pnl_pct": round(t.pnl_pct or 0.0, 6),
+                        "r_multiple": t.r_multiple,
+                        "fee": round(t.fee, 4),
+                        "reason": t.reason,
+                        "opened_index": sp.test_start + t.opened_index,
+                        "closed_index": sp.test_start + (t.closed_index if t.closed_index is not None else t.opened_index),
+                        "fold_start": sp.test_start,
+                        "fold_end": sp.test_end,
+                        "patterns": list(t.patterns),
+                        "regime_label": t.regime_label,
+                    })
+        metrics = _aggregate_oos_brokers(folds_1x, folds_2x, n_trials=n_configs_tested)
+        rows.append({
+            "id": strategy_id,
+            "name": spec["name"],
+            "kind": "rule_strategy",
+            "preset_id": strategy_id,
+            "horizon": spec.get("horizon"),
+            "uses_llm_calls": False,
+            **metrics,
+        })
+        oos_events_by_config[strategy_id] = strat_events
 
     # Passive Buy-and-Hold baseline across exact same OOS folds
     bh_rets: list[float] = []

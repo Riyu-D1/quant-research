@@ -317,7 +317,7 @@ export type OrderflowData = {
 export type TournamentRow = {
   id: string
   name: string
-  kind: 'swarm_preset' | 'individual_agent' | 'local_model' | 'baseline'
+  kind: 'swarm_preset' | 'individual_agent' | 'local_model' | 'baseline' | 'rule_strategy' | 'v9_skills'
   preset_id: string
   oos_net_return: number
   net_sharpe_1x: number

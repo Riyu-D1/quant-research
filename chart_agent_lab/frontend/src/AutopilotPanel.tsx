@@ -90,6 +90,22 @@ interface AutopilotStatus {
   runner?: { running: boolean; ticks: number; last_error: string | null; last_source: string | null; poll_sec: number }
 }
 
+interface RegimeSnapshot {
+  features?: {
+    regime?: string
+    vol_regime?: string
+    chop?: boolean
+    htf_label?: string
+    htf_alignment?: number
+    adx?: number
+    funding_rate?: number | null
+    oi_change_pct?: number | null
+    derivatives_available?: boolean
+  }
+  gate?: { blocked?: boolean; reason?: string }
+  derivatives?: { available?: boolean; funding_rate?: number | null; open_interest?: number | null; oi_change_pct?: number | null; reason?: string }
+}
+
 interface Props {
   symbol: string
   interval: string
@@ -104,6 +120,7 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
   const [allowOverride, setAllowOverride] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [regime, setRegime] = useState<RegimeSnapshot | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -114,7 +131,13 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
     } catch (e: any) {
       setError(e?.message || 'Failed to load autopilot status')
     }
-  }, [])
+    try {
+      const rg = await fetch(`${API_BASE}/api/regime/context?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`)
+      if (rg.ok) setRegime(await rg.json())
+    } catch {
+      /* regime strip is optional */
+    }
+  }, [symbol, interval])
 
   useEffect(() => {
     refresh()
@@ -254,6 +277,18 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
       </div>
 
       {error && <div style={{ background: '#7f1d1d', color: '#fecaca', padding: '6px 10px', borderRadius: 4 }}>{error}</div>}
+      {regime?.features && (
+        <div style={{ color: '#94a3b8', fontSize: 11 }}>
+          Regime: <strong style={{ color: '#e2e8f0' }}>{regime.features.regime}</strong>
+          {' · '}vol {regime.features.vol_regime}
+          {' · '}HTF {regime.features.htf_label} ({(regime.features.htf_alignment ?? 0).toFixed(2)})
+          {regime.features.chop ? ' · chop' : ''}
+          {regime.derivatives?.available
+            ? ` · funding ${((regime.derivatives.funding_rate ?? 0) * 100).toFixed(4)}% · OI Δ ${(regime.derivatives.oi_change_pct ?? 0).toFixed(2)}%`
+            : ' · funding/OI unavailable'}
+          {regime.gate?.blocked ? ` · ${regime.gate.reason}` : ''}
+        </div>
+      )}
       {notice && <div style={{ background: '#1e3a5f', color: '#bfdbfe', padding: '6px 10px', borderRadius: 4 }}>{notice}</div>}
 
       {/* Active Promoted Swarm Card */}

@@ -100,7 +100,7 @@ export function TournamentPanel({ symbol, interval, feeBps, slippageBps, apiToke
     <div className="tournament-panel">
       <div className="tournament-head">
         <strong>Purged Walk-Forward Swarm Tournament</strong>
-        <span className="muted-tiny">Zero-lookahead OOS benchmark (1x &amp; 2x costs + DSR)</span>
+        <span className="muted-tiny">Zero-lookahead OOS benchmark (1x &amp; 2x costs + DSR) · includes HTF/funding, vol-breakout, and EMA-pullback rule strategies</span>
       </div>
 
       <div className="tournament-controls">

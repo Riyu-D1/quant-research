@@ -40,9 +40,11 @@ from .orderflow import (
 )
 from .paper_broker import ProPaperBroker
 from .price_poller import BackgroundPricePoller
+from .regime_context import build_live_regime_snapshot, fetch_live_derivatives
 from .regimes import tag_bar_regime
 from .replay import ReplayManager, speed_to_delay_sec
 from .risk_guard import GlobalRiskGuard, build_trade_autopsy_snapshot
+from .rule_strategies import RULE_STRATEGIES, evaluate_rule_strategy, rule_signal_to_consensus
 from .skills import SkillRegistry
 from .strategy_sandbox import (
     BUILTIN_TEMPLATES,
@@ -1047,19 +1049,37 @@ async def _build_live_agent_update(
         # Paper-only Autopilot execution: claim this closed bar and persist the accept/skip reason.
         if expose_alerts:
             ap_st = autopilot_desk.status()
+            promo = ap_st.get("active_promotion")
+            live_consensus = consensus_dict
+            preset_id = str((promo or {}).get("preset_id") or "")
+            if preset_id in RULE_STRATEGIES and history:
+                live_consensus = rule_signal_to_consensus(
+                    evaluate_rule_strategy(
+                        preset_id,
+                        history,
+                        len(history) - 1,
+                        interval=interval,
+                        fee_bps=fee_bps,
+                        slippage_bps=slippage_bps,
+                        derivatives=fetch_live_derivatives(symbol),
+                    )
+                )
             apply_autopilot_decision(
                 desk=autopilot_desk,
                 broker=pro_broker,
                 risk_guard=risk_guard,
-                promo=ap_st.get("active_promotion"),
+                promo=promo,
                 paused=bool(ap_st.get("paused")),
                 symbol=symbol,
                 interval=interval,
                 history=history,
-                consensus=consensus_dict,
+                consensus=live_consensus,
                 source="live_ws",
                 bar_duration_ms=bar_dur,
                 on_trade=_run_autopilot_drift_check,
+                fee_bps=fee_bps,
+                slippage_bps=slippage_bps,
+                derivatives=fetch_live_derivatives(symbol),
             )
     return {
         "agents": replay["agents"],
@@ -1684,6 +1704,27 @@ def autopilot_status_endpoint(authorization: str | None = Header(default=None)) 
     }
 
 
+@app.get("/api/regime/context")
+def regime_context_endpoint(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    limit: int = 180,
+) -> dict[str, Any]:
+    profile = classify_symbol(symbol)
+    source_pref = "synthetic" if os.getenv("CHART_LAB_OFFLINE_REGIME", "").strip().lower() in {"1", "true", "yes"} else "auto"
+    candles, source = _load_candles(symbol, interval, max(40, min(limit, 500)), source_pref)
+    snap = build_live_regime_snapshot(
+        candles,
+        symbol=symbol,
+        interval=interval,
+        fee_bps=float(profile.fee_bps),
+        slippage_bps=float(profile.slippage_bps),
+    )
+    snap["source"] = source
+    snap["rule_strategies"] = list(RULE_STRATEGIES.values())
+    return snap
+
+
 @app.post("/api/autopilot/run-tournament")
 def autopilot_run_tournament_endpoint(
     payload: dict[str, Any] | None = None,
@@ -1715,7 +1756,8 @@ def autopilot_run_tournament_endpoint(
     for entry in result.get("leaderboard", []):
         preset_key = str(entry.get("preset_id") or "")
         preset_spec = SWARM_PRESETS.get(preset_key)
-        if (
+        is_rule = entry.get("kind") == "rule_strategy" and preset_key in RULE_STRATEGIES
+        if not is_rule and (
             entry.get("kind") not in {"swarm", "swarm_preset"}
             or preset_spec is None
             or any(str(a.get("engine") or "algo") != "algo" for a in preset_spec.get("agents", []))

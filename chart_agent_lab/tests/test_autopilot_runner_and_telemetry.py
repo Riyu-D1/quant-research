@@ -54,7 +54,10 @@ def test_autopilot_skip_reasons_and_bar_claim_survive_reload(tmp_path: Path) -> 
     desk = AutopilotDesk(tmp_path / "autopilot.db")
     broker = ProPaperBroker(tmp_path / "broker.db")
     risk = GlobalRiskGuard(tmp_path / "risk.db")
-    candles = synthetic_candles(40)
+    candles = [
+        Candle(open_time=1_700_000_000_000 + i * 300_000, open=100 + i, high=101.4 + i, low=99.7 + i, close=100.8 + i, volume=20)
+        for i in range(50)
+    ]
     decision = apply_autopilot_decision(
         desk=desk,
         broker=broker,

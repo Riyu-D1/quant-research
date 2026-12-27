@@ -13,7 +13,9 @@ from collections.abc import Callable
 from typing import Any
 
 from .engine import Candle
+from .regime_context import compute_regime_features, fetch_live_derivatives, no_trade_gate
 from .regimes import tag_bar_regime
+from .rule_strategies import RULE_STRATEGIES, evaluate_rule_strategy, rule_signal_to_consensus
 from .swarm import SWARM_PRESETS, SwarmManager
 
 MIN_CONVICTION_PCT = 60.0
@@ -152,7 +154,7 @@ class AutopilotRunner:
                 )
         if self._process_closed_bar is not None:
             self._process_closed_bar(symbol, interval, latest)
-        consensus = await self._consensus_for(promo, candles)
+        consensus = await self._consensus_for(promo, candles, interval)
         result = apply_autopilot_decision(
             desk=self.desk,
             broker=self.broker,
@@ -166,12 +168,27 @@ class AutopilotRunner:
             source=source,
             bar_duration_ms=bar_dur,
             on_trade=self._on_trade,
+            fee_bps=self.fee_bps,
+            slippage_bps=self.slippage_bps,
+            derivatives=fetch_live_derivatives(symbol),
         )
         self.last_error = None
         return result
 
-    async def _consensus_for(self, promo: dict[str, Any], candles: list[Candle]) -> dict[str, Any]:
+    async def _consensus_for(self, promo: dict[str, Any], candles: list[Candle], interval: str) -> dict[str, Any]:
         preset_id = str(promo.get("preset_id") or "")
+        if preset_id in RULE_STRATEGIES:
+            deriv = fetch_live_derivatives(str(promo.get("symbol") or ""))
+            signal = evaluate_rule_strategy(
+                preset_id,
+                candles,
+                len(candles) - 1,
+                interval=interval,
+                fee_bps=self.fee_bps,
+                slippage_bps=self.slippage_bps,
+                derivatives=deriv,
+            )
+            return rule_signal_to_consensus(signal)
         runner = SwarmManager(concurrency=4)
         if preset_id in SWARM_PRESETS:
             runner.load_preset(preset_id)
@@ -204,6 +221,9 @@ def apply_autopilot_decision(
     source: str,
     bar_duration_ms: int,
     on_trade: Callable[[], Any] | None = None,
+    fee_bps: float = 10.0,
+    slippage_bps: float = 5.0,
+    derivatives: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Claim the closed bar, then paper-trade or persist a skip reason."""
     if not history:
@@ -263,7 +283,19 @@ def apply_autopilot_decision(
             return _record("skip", str(prot.get("reason") or "Automated risk protection active."))
     if latest.close <= 0:
         return _record("skip", "Latest close is not a positive price.")
+    features = compute_regime_features(
+        history,
+        len(history) - 1,
+        interval=interval,
+        derivatives=derivatives,
+    )
+    gate = no_trade_gate(features, fee_bps=fee_bps, slippage_bps=slippage_bps)
+    if gate.get("blocked"):
+        return _record("skip", str(gate.get("reason") or "NO TRADE: regime abstention."))
     if direction not in {"long", "short"}:
+        rule_reason = str(consensus.get("rule_reason") or "").strip()
+        if rule_reason:
+            return _record("skip", rule_reason)
         participating = consensus.get("participating")
         total_active = consensus.get("total_active")
         vote_txt = ""
