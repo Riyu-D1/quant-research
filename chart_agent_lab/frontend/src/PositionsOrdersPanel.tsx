@@ -132,6 +132,10 @@ export function PositionsOrdersPanel({ symbol, currentPrice, apiToken }: Props) 
             <b>${snap.equity.toFixed(2)}</b>
           </div>
           <div>
+            <span>Cash</span>
+            <b>${snap.cash.toFixed(2)}</b>
+          </div>
+          <div>
             <span>Unrealized</span>
             <b className={snap.unrealized_pnl >= 0 ? 'pos' : 'neg'}>
               {snap.unrealized_pnl >= 0 ? '+' : ''}${snap.unrealized_pnl.toFixed(2)}
@@ -147,6 +151,30 @@ export function PositionsOrdersPanel({ symbol, currentPrice, apiToken }: Props) 
             <span>Maker / Taker</span>
             <b>
               {snap.maker_fee_bps}/{snap.taker_fee_bps} bps
+            </b>
+          </div>
+          <div>
+            <span>Drawdown</span>
+            <b className={(snap.drawdown_pct || 0) > 0 ? 'neg' : 'pos'}>
+              {(snap.drawdown_pct ?? 0).toFixed(2)}%
+            </b>
+          </div>
+          <div>
+            <span>Max DD</span>
+            <b>{(snap.max_drawdown_pct ?? 0).toFixed(2)}%</b>
+          </div>
+          <div>
+            <span>Day realized</span>
+            <b className={(snap.daily_realized_pnl || 0) >= 0 ? 'pos' : 'neg'}>
+              {(snap.daily_realized_pnl || 0) >= 0 ? '+' : ''}${(snap.daily_realized_pnl ?? 0).toFixed(2)}
+            </b>
+          </div>
+          <div>
+            <span>Win rate</span>
+            <b>
+              {snap.closed_trade_count
+                ? `${((snap.win_rate || 0) * 100).toFixed(1)}% (${snap.closed_trade_count})`
+                : '—'}
             </b>
           </div>
         </div>

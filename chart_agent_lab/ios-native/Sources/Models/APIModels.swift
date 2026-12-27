@@ -468,6 +468,13 @@ struct BrokerSnapshot: Codable, Sendable {
     var equity: Double?
     var realizedPnl: Double?
     var unrealizedPnl: Double?
+    var peakEquity: Double?
+    var drawdownPct: Double?
+    var maxDrawdownPct: Double?
+    var dailyRealizedPnl: Double?
+    var closedTradeCount: Int?
+    var winRate: Double?
+    var openPositions: Int?
     var positions: [BrokerPosition]?
     var workingOrders: [BrokerOrder]?
     var closedTrades: [BrokerClosedTrade]?
@@ -478,6 +485,13 @@ struct BrokerSnapshot: Codable, Sendable {
         case initialEquity = "initial_equity"
         case realizedPnl = "realized_pnl"
         case unrealizedPnl = "unrealized_pnl"
+        case peakEquity = "peak_equity"
+        case drawdownPct = "drawdown_pct"
+        case maxDrawdownPct = "max_drawdown_pct"
+        case dailyRealizedPnl = "daily_realized_pnl"
+        case closedTradeCount = "closed_trade_count"
+        case winRate = "win_rate"
+        case openPositions = "open_positions"
         case workingOrders = "working_orders"
         case closedTrades = "closed_trades"
     }

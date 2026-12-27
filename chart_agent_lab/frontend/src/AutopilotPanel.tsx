@@ -64,6 +64,18 @@ interface DriftSnapshot {
   reasons: string[]
 }
 
+interface AutopilotDecision {
+  id: number
+  ts: number
+  symbol: string
+  interval: string
+  action: string
+  direction: string
+  conviction_pct: number
+  skip_reason: string
+  source: string
+}
+
 interface AutopilotStatus {
   enabled: boolean
   paused: boolean
@@ -71,8 +83,27 @@ interface AutopilotStatus {
   active_promotion: PromotedSwarm | null
   promoted_swarms: PromotedSwarm[]
   latest_drift: DriftSnapshot | null
+  latest_decision?: AutopilotDecision | null
+  decisions?: AutopilotDecision[]
   events: { id: number; ts: number; event_type: string; severity: string; message: string }[]
   poller?: { running: boolean; tracked_symbols: string[]; unwatched_symbols: string[]; ticks: number }
+  runner?: { running: boolean; ticks: number; last_error: string | null; last_source: string | null; poll_sec: number }
+}
+
+interface RegimeSnapshot {
+  features?: {
+    regime?: string
+    vol_regime?: string
+    chop?: boolean
+    htf_label?: string
+    htf_alignment?: number
+    adx?: number
+    funding_rate?: number | null
+    oi_change_pct?: number | null
+    derivatives_available?: boolean
+  }
+  gate?: { blocked?: boolean; reason?: string }
+  derivatives?: { available?: boolean; funding_rate?: number | null; open_interest?: number | null; oi_change_pct?: number | null; reason?: string }
 }
 
 interface Props {
@@ -89,6 +120,7 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
   const [allowOverride, setAllowOverride] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [regime, setRegime] = useState<RegimeSnapshot | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -99,10 +131,18 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
     } catch (e: any) {
       setError(e?.message || 'Failed to load autopilot status')
     }
-  }, [])
+    try {
+      const rg = await fetch(`${API_BASE}/api/regime/context?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`)
+      if (rg.ok) setRegime(await rg.json())
+    } catch {
+      /* regime strip is optional */
+    }
+  }, [symbol, interval])
 
   useEffect(() => {
     refresh()
+    const id = window.setInterval(refresh, 4000)
+    return () => window.clearInterval(id)
   }, [refresh])
 
   // Clear stale tournament candidates whenever the chart symbol or timeframe changes
@@ -237,6 +277,18 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
       </div>
 
       {error && <div style={{ background: '#7f1d1d', color: '#fecaca', padding: '6px 10px', borderRadius: 4 }}>{error}</div>}
+      {regime?.features && (
+        <div style={{ color: '#94a3b8', fontSize: 11 }}>
+          Regime: <strong style={{ color: '#e2e8f0' }}>{regime.features.regime}</strong>
+          {' · '}vol {regime.features.vol_regime}
+          {' · '}HTF {regime.features.htf_label} ({(regime.features.htf_alignment ?? 0).toFixed(2)})
+          {regime.features.chop ? ' · chop' : ''}
+          {regime.derivatives?.available
+            ? ` · funding ${((regime.derivatives.funding_rate ?? 0) * 100).toFixed(4)}% · OI Δ ${(regime.derivatives.oi_change_pct ?? 0).toFixed(2)}%`
+            : ' · funding/OI unavailable'}
+          {regime.gate?.blocked ? ` · ${regime.gate.reason}` : ''}
+        </div>
+      )}
       {notice && <div style={{ background: '#1e3a5f', color: '#bfdbfe', padding: '6px 10px', borderRadius: 4 }}>{notice}</div>}
 
       {/* Active Promoted Swarm Card */}
@@ -278,6 +330,20 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
             {status?.paused && status.pause_reason && (
               <div style={{ background: '#7f1d1d', color: '#fecaca', padding: '4px 8px', borderRadius: 4, fontSize: 11 }}>
                 Pause Reason: {status.pause_reason}
+              </div>
+            )}
+            <div style={{ color: '#94a3b8', fontSize: 11 }}>
+              Background runner: {status?.runner?.running ? 'ON' : 'OFF'}
+              {status?.runner?.last_source ? ` · feed ${status.runner.last_source}` : ''}
+              {status?.runner?.last_error ? ` · error ${status.runner.last_error}` : ''}
+              {' · '}evaluates every closed bar even if this chart is closed
+            </div>
+            {status?.latest_decision && (
+              <div style={{ background: '#1e293b', padding: '6px 8px', borderRadius: 4, fontSize: 11, color: '#e2e8f0' }}>
+                Last bar: <strong>{status.latest_decision.action.toUpperCase()}</strong>
+                {status.latest_decision.direction ? ` ${status.latest_decision.direction}` : ''}
+                {status.latest_decision.conviction_pct ? ` · ${status.latest_decision.conviction_pct.toFixed(0)}% conviction` : ''}
+                {status.latest_decision.skip_reason ? ` — ${status.latest_decision.skip_reason}` : ''}
               </div>
             )}
             {drift && (
@@ -364,6 +430,22 @@ export const AutopilotPanel: React.FC<Props> = ({ symbol, interval }) => {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {status && (status.decisions || []).length > 0 && (
+        <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 6, padding: 8 }}>
+          <strong style={{ color: '#94a3b8', fontSize: 11 }}>Bar-by-bar Autopilot decisions</strong>
+          <div style={{ maxHeight: 160, overflowY: 'auto', marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {(status.decisions || []).slice(0, 12).map((d) => (
+              <div key={d.id} style={{ fontSize: 11, color: d.action === 'trade' ? '#86efac' : d.action === 'error' ? '#fca5a5' : '#cbd5e1' }}>
+                [{d.action}] {d.symbol} {d.interval}
+                {d.direction ? ` ${d.direction}` : ''}
+                {d.conviction_pct ? ` ${d.conviction_pct.toFixed(0)}%` : ''}
+                {d.skip_reason ? ` — ${d.skip_reason}` : ''}
+              </div>
+            ))}
           </div>
         </div>
       )}

@@ -1,6 +1,7 @@
 """OpenAI-compatible async client with deterministic tool-call parsing."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections.abc import Awaitable, Callable
@@ -14,12 +15,24 @@ class LLMConfigurationError(RuntimeError):
     pass
 
 
+def default_timeout_seconds(base_url: str) -> float:
+    env = os.getenv("LLM_TIMEOUT_SECONDS", "").strip()
+    if env:
+        return float(env)
+    local = "localhost" in base_url or "127.0.0.1" in base_url
+    return 12.0 if local else 30.0
+
+
 @dataclass
 class LLMSettings:
     base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
     api_key: str = os.getenv("LLM_API_KEY", "")
     model: str = os.getenv("LLM_MODEL", "llama3.2")
-    timeout_seconds: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "8"))
+    timeout_seconds: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not self.timeout_seconds:
+            self.timeout_seconds = default_timeout_seconds(self.base_url)
 
     @property
     def local(self) -> bool:
@@ -60,6 +73,16 @@ def parse_json_fallback(content: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _retry_wait_seconds(response: httpx.Response, attempt: int) -> float:
+    raw = (response.headers.get("Retry-After") or "").strip()
+    try:
+        if raw:
+            return min(8.0, max(0.2, float(raw)))
+    except ValueError:
+        pass
+    return min(8.0, 0.5 * (2 ** attempt))
+
+
 class OpenAICompatibleClient:
     def __init__(self, settings: LLMSettings | None = None, client: httpx.AsyncClient | None = None) -> None:
         self.settings = settings or LLMSettings()
@@ -67,6 +90,40 @@ class OpenAICompatibleClient:
 
     async def close(self) -> None:
         await self.client.aclose()
+
+    async def _post_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST /chat/completions with retries on timeout, 429, and 5xx."""
+        self.settings.validate()
+        url = self.settings.base_url.rstrip("/") + "/chat/completions"
+        headers = {"Authorization": f"Bearer {self.settings.api_key}"} if self.settings.api_key else {}
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = await self.client.post(url, headers=headers, json=payload)
+                if response.status_code == 429 or response.status_code >= 500:
+                    last_error = httpx.HTTPStatusError(
+                        f"LLM HTTP {response.status_code}",
+                        request=response.request,
+                        response=response,
+                    )
+                    if attempt < 2:
+                        await asyncio.sleep(_retry_wait_seconds(response, attempt))
+                        continue
+                    response.raise_for_status()
+                response.raise_for_status()
+                data = response.json()
+                if not isinstance(data, dict):
+                    raise TypeError("LLM response was not a JSON object")
+                return data
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+                last_error = exc
+                if attempt < 2:
+                    await asyncio.sleep(min(8.0, 0.4 * (2 ** attempt)))
+                    continue
+                raise
+        if last_error is not None:
+            raise last_error
+        raise httpx.HTTPError("LLM request failed after retries")
 
     async def chat(
         self,
@@ -76,19 +133,12 @@ class OpenAICompatibleClient:
         temperature: float = 0.2,
     ) -> str:
         """Plain chat completion without tools (used for Quant commentary narration)."""
-        self.settings.validate()
-        response = await self.client.post(
-            self.settings.base_url.rstrip("/") + "/chat/completions",
-            headers={"Authorization": f"Bearer {self.settings.api_key}"} if self.settings.api_key else {},
-            json={
-                "model": model or self.settings.model,
-                "messages": messages,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-            },
-        )
-        response.raise_for_status()
-        data = response.json()
+        data = await self._post_chat({
+            "model": model or self.settings.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+        })
         choices = data.get("choices") or []
         if not choices:
             return ""
@@ -96,14 +146,12 @@ class OpenAICompatibleClient:
         return str(message.get("content") or "").strip()
 
     async def complete(self, messages: list[dict[str, Any]], model: str | None = None) -> dict[str, Any]:
-        self.settings.validate()
-        response = await self.client.post(
-            self.settings.base_url.rstrip("/") + "/chat/completions",
-            headers={"Authorization": f"Bearer {self.settings.api_key}"} if self.settings.api_key else {},
-            json={"model": model or self.settings.model, "messages": messages, "tools": TOOLS, "tool_choice": "auto"},
-        )
-        response.raise_for_status()
-        return response.json()
+        return await self._post_chat({
+            "model": model or self.settings.model,
+            "messages": messages,
+            "tools": TOOLS,
+            "tool_choice": "auto",
+        })
 
     async def run_tool_loop(self, system: str, observation: dict[str, Any], execute: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]], model: str | None = None, max_turns: int = 6) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(observation, sort_keys=True)}]
@@ -120,7 +168,13 @@ class OpenAICompatibleClient:
             messages.append(choice)
             for call in tool_calls:
                 name = call.get("function", {}).get("name", "")
-                args = json.loads(call.get("function", {}).get("arguments", "{}"))
+                raw_args = call.get("function", {}).get("arguments", "{}")
+                try:
+                    args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                except json.JSONDecodeError:
+                    args = {}
+                if not isinstance(args, dict):
+                    args = {}
                 result = await execute(name, args)
                 trace.append({"type": "tool", "name": name, "args": args, "result": result})
                 messages.append({"role": "tool", "tool_call_id": call.get("id", name), "content": json.dumps(result)})

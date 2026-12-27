@@ -50,12 +50,16 @@ struct OrdersTabView: View {
         let cash = store.broker?.cash
         let unreal = store.broker?.unrealizedPnl ?? 0
         let real = store.broker?.realizedPnl ?? 0
+        let dd = store.broker?.drawdownPct ?? 0
+        let day = store.broker?.dailyRealizedPnl ?? 0
 
         return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
             statCard("EQUITY", LabFormat.currency(eq), LabColors.textPrimary, tint: LabColors.quant)
             statCard("CASH", LabFormat.currency(cash), LabColors.textPrimary)
             statCard("UNREALIZED P&L", LabFormat.currency(unreal, signed: true), unreal >= 0 ? LabColors.bullish : LabColors.bearish)
             statCard("REALIZED P&L", LabFormat.currency(real, signed: true), real >= 0 ? LabColors.bullish : LabColors.bearish)
+            statCard("DRAWDOWN", String(format: "%.2f%%", dd), dd > 0 ? LabColors.bearish : LabColors.bullish)
+            statCard("DAY REALIZED", LabFormat.currency(day, signed: true), day >= 0 ? LabColors.bullish : LabColors.bearish)
         }
     }
 

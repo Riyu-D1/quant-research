@@ -318,6 +318,23 @@ class ProPaperBroker:
         positions = self.list_positions()
         unreal = sum(p["unrealized_pnl"] for p in positions)
         equity = st["cash"] + self._open_cost_basis() + unreal
+        curve = self.get_equity_curve(2000)
+        peak = float(st["initial_equity"])
+        max_dd = 0.0
+        for pt in curve:
+            peak = max(peak, float(pt["equity"]))
+            if peak > 0:
+                max_dd = max(max_dd, (peak - float(pt["equity"])) / peak * 100.0)
+        peak = max(peak, equity)
+        drawdown_pct = max(0.0, (peak - equity) / max(peak, 1e-9) * 100.0)
+        closed = self.list_closed_trades(500)
+        wins = sum(1 for t in closed if float(t.get("net_pnl") or 0.0) > 0)
+        day_start_ms = int(time.time() // 86_400 * 86_400 * 1000)
+        daily_realized = sum(
+            float(t.get("net_pnl") or 0.0)
+            for t in closed
+            if int(t.get("closed_at") or 0) >= day_start_ms
+        )
         return {
             "paper_only": True,
             "initial_equity": round(st["initial_equity"], 2),
@@ -325,13 +342,20 @@ class ProPaperBroker:
             "equity": round(equity, 2),
             "realized_pnl": round(st["realized_pnl"], 2),
             "unrealized_pnl": round(unreal, 2),
+            "peak_equity": round(peak, 2),
+            "drawdown_pct": round(drawdown_pct, 3),
+            "max_drawdown_pct": round(max(max_dd, drawdown_pct), 3),
+            "daily_realized_pnl": round(daily_realized, 2),
+            "closed_trade_count": len(closed),
+            "win_rate": round((wins / len(closed)) if closed else 0.0, 4),
+            "open_positions": len(positions),
             "maker_fee_bps": self.maker_fee_bps,
             "taker_fee_bps": self.taker_fee_bps,
             "slippage_bps": self.slippage_bps,
             "positions": positions,
             "working_orders": self.list_orders("open"),
-            "closed_trades": self.list_closed_trades(50),
-            "equity_curve": self.get_equity_curve(120),
+            "closed_trades": closed[:50],
+            "equity_curve": curve[-120:],
         }
 
     def place_order(
@@ -358,7 +382,6 @@ class ProPaperBroker:
         notes: str = "",
     ) -> dict[str, Any]:
         """Submit a Market, Limit, Stop-Limit, or Bracket paper order."""
-        _ = notes
         with self._lock:
             return self._place_order_locked(
                 symbol=symbol,
@@ -379,6 +402,7 @@ class ProPaperBroker:
                 breakeven_r=breakeven_r,
                 scale_out_r=scale_out_r,
                 scale_out_fraction=scale_out_fraction,
+                notes=notes,
             )
 
     def _place_order_locked(
@@ -402,6 +426,7 @@ class ProPaperBroker:
         breakeven_r: float | None = None,
         scale_out_r: float | None = None,
         scale_out_fraction: float | None = None,
+        notes: str = "",
     ) -> dict[str, Any]:
         sym = symbol.strip().upper()
         norm_side = "long" if side.strip().lower() in {"buy", "long"} else "short"
@@ -434,6 +459,7 @@ class ProPaperBroker:
                 regime=regime,
                 reduce_only=reduce_only,
                 reason="market_fill",
+                notes=notes,
                 breakeven_r=breakeven_r,
                 scale_out_r=scale_out_r,
                 scale_out_fraction=scale_out_fraction,
@@ -507,6 +533,7 @@ class ProPaperBroker:
         regime: str,
         reduce_only: bool,
         reason: str,
+        notes: str = "",
         breakeven_r: float | None = None,
         scale_out_r: float | None = None,
         scale_out_fraction: float | None = None,
@@ -586,7 +613,7 @@ class ProPaperBroker:
                     ts_ms,
                     session,
                     regime,
-                    reason,
+                    (notes or "").strip() or reason,
                     fee_usd,
                     init_risk,
                     float(breakeven_r) if breakeven_r is not None else None,

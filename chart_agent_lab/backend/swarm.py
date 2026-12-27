@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import secrets
 import time
@@ -238,7 +239,7 @@ def compute_swarm_consensus(
 class SwarmManager:
     """Manages a live roster of 3..16 concurrent trading agents."""
 
-    def __init__(self, concurrency: int = 4, llm_timeout_s: float = 8.0, llm_rate_limit_s: float = 0.25) -> None:
+    def __init__(self, concurrency: int = 4, llm_timeout_s: float = 30.0, llm_rate_limit_s: float = 0.25) -> None:
         self.concurrency = max(1, min(16, int(concurrency)))
         self.llm_timeout_s = llm_timeout_s
         self.llm_rate_limit_s = llm_rate_limit_s
@@ -415,6 +416,7 @@ class SwarmManager:
         learner: PatternRegimeLearner,
         g_state: dict[str, Any],
         orderflow_collector: LiveOrderflowCollector | None = None,
+        allow_llm: bool = True,
     ) -> tuple[SwarmAgentConfig, dict[str, Any] | None, str, str, list[dict[str, Any]]]:
         from .engine import AgentTools
 
@@ -432,14 +434,15 @@ class SwarmManager:
             llm_proposal: dict[str, Any] | None = None
             llm_action: str | None = None
             llm_msg: str | None = None
-            if agent.engine == "llm":
+            if allow_llm and agent.engine == "llm":
                 try:
                     saved_cfg = ConfigStore().load_raw()
+                    base_url = str(saved_cfg.get("llm_base_url") or "")
                     settings = LLMSettings(
-                        base_url=str(saved_cfg.get("llm_base_url") or ""),
+                        base_url=base_url,
                         api_key=str(saved_cfg.get("llm_api_key") or ""),
                         model=agent.model_override or str(saved_cfg.get("llm_model") or "gpt-4o-mini"),
-                        timeout_seconds=self.llm_timeout_s,
+                        timeout_seconds=self.llm_timeout_s if self.llm_timeout_s > 0 else 0.0,
                     )
                     settings.validate()
                     # Rate-limit guard for free-tier endpoints
@@ -527,7 +530,7 @@ class SwarmManager:
                         )
                     finally:
                         await client.close()
-                except (LLMConfigurationError, TimeoutError, httpx.HTTPError, OSError) as exc:
+                except (LLMConfigurationError, TimeoutError, httpx.HTTPError, OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
                     logger.debug("Swarm agent %s falling back to causal persona: %s", agent.name, exc)
 
             if llm_proposal is not None or llm_action == "hold":
@@ -560,6 +563,7 @@ class SwarmManager:
         liquidate_open: bool = True,
         db_path: str = ":memory:",
         orderflow_collector: LiveOrderflowCollector | None = None,
+        llm_latest_bar_only: bool = False,
     ) -> dict[str, Any]:
         """Run the active swarm over candles using asyncio.gather + concurrency semaphore."""
         if not candles:
@@ -621,6 +625,9 @@ class SwarmManager:
                 for a in roster
             }
 
+            # Live/Autopilot paths keep LLM calls on the latest closed bar so a
+            # 180-bar warmup cannot stall overnight paper trading on remote models.
+            allow_llm = (not llm_latest_bar_only) or index == len(candles) - 1
             # Evaluate all active swarm agents concurrently under semaphore
             coros = [
                 self._evaluate_single_agent_async(
@@ -637,6 +644,7 @@ class SwarmManager:
                     learner,
                     guard_states[a.name],
                     orderflow_collector,
+                    allow_llm=allow_llm,
                 )
                 for a in active_agents
             ]
